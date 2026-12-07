@@ -172,6 +172,76 @@ public class EngineImeLogTests : IDisposable
     }
 
     [Fact]
+    public void Detection_passes_after_a_failed_install_are_no_new_attempt_and_leave_the_failure_as_the_newest()
+    {
+        var now = DateTime.UtcNow;
+        var failed = now.AddHours(-3);
+        string Detection(string app) => "[Win32App][DetectionActionHandler] Detection for policy with id: " + app + " resulted in action status: Success and detection state: NotDetected.";
+        var lines = new List<string>
+        {
+            CmLine("[Win32App][V3Processor] Processing subgraph with app ids: " + AppA, failed, 5),
+            CmLine(Detection(AppA), failed.AddSeconds(1), 5),
+            CmLine("[Win32App][ExecutionActionHandler] Handler invoked with execution type: Install for policy with id: " + AppA + " and version: 2.", failed.AddSeconds(2), 5),
+            CmLine("[Win32App] lpExitCode 1603", failed.AddSeconds(3), 5),
+            CmLine("[Win32App] lpExitCode is defined as Failed", failed.AddSeconds(4), 5),
+            // A detection on the same thread after the failed install is not that install's result.
+            CmLine(Detection(AppA), failed.AddSeconds(5), 5),
+            // B: only detection passes in the part of the log that was read.
+            CmLine(Detection(AppB), failed.AddMinutes(10), 6),
+        };
+        // The IME's own detection passes over the next hours: a block start and a detection, nothing else.
+        for (var pass = 1; pass <= 3; pass++)
+        {
+            var at = failed.AddMinutes(50 * pass);
+            lines.Add(CmLine("[Win32App][V3Processor] Processing subgraph with app ids: " + AppA, at, 7 + pass));
+            lines.Add(CmLine(Detection(AppA), at.AddSeconds(1), 7 + pass));
+            lines.Add(CmLine("[Win32App][V3Processor] Processing subgraph with app ids: " + AppB, at.AddSeconds(2), 7 + pass));
+            lines.Add(CmLine(Detection(AppB), at.AddSeconds(3), 7 + pass));
+        }
+        var folder = _folder.Combine("detection-passes");
+        Directory.CreateDirectory(folder);
+        File.WriteAllLines(Path.Combine(folder, "AppWorkload.log"), lines);
+        _h.Services.Clock = new SystemClock();
+        _h.Services.ImePaths.LogsFolder = folder;
+
+        var r = ImeLog.Attempts(_h.NewRun(), new[] { AppA, AppB });
+        var a = r.Attempts[AppA];
+        Assert.Equal("Install", a.Phase);
+        Assert.Equal("Failed", a.Result);
+        Assert.Null(a.Detected);
+        Assert.Equal("install failed with exit code 1603", ImeLog.FormatPhase(a));
+        Assert.Equal(failed.AddSeconds(4), a.LastSeenUtc, TimeSpan.FromSeconds(1));
+        // An app with block starts and detection passes only has no step recorded; nothing more is claimed.
+        Assert.Equal("started, no step recorded yet", ImeLog.FormatPhase(r.Attempts[AppB]));
+    }
+
+    [Fact]
+    public void A_detection_that_finds_the_app_after_a_failed_install_counts()
+    {
+        var failed = DateTime.UtcNow.AddHours(-2);
+        var lines = new[]
+        {
+            CmLine("[Win32App][V3Processor] Processing subgraph with app ids: " + AppA, failed, 5),
+            CmLine("[Win32App][ExecutionActionHandler] Handler invoked with execution type: Install for policy with id: " + AppA + " and version: 2.", failed.AddSeconds(1), 5),
+            CmLine("[Win32App] lpExitCode 1603", failed.AddSeconds(2), 5),
+            CmLine("[Win32App] lpExitCode is defined as Failed", failed.AddSeconds(3), 5),
+            // The installer reported a failure, but the app is there: the detection finds it.
+            CmLine("[Win32App][DetectionActionHandler] Detection for policy with id: " + AppA + " resulted in action status: Success and detection state: Detected.", failed.AddSeconds(4), 5),
+        };
+        var folder = _folder.Combine("detected-after-failure");
+        Directory.CreateDirectory(folder);
+        File.WriteAllLines(Path.Combine(folder, "AppWorkload.log"), lines);
+        _h.Services.Clock = new SystemClock();
+        _h.Services.ImePaths.LogsFolder = folder;
+
+        var a = ImeLog.Attempts(_h.NewRun(), new[] { AppA }).Attempts[AppA];
+        Assert.Equal("Detection", a.Phase);
+        Assert.True(a.Detected);
+        Assert.Equal("detected after the install", ImeLog.FormatPhase(a));
+        Assert.Equal(failed, a.StartUtc, TimeSpan.FromSeconds(1));
+    }
+
+    [Fact]
     public void The_read_only_diagnosis_takes_the_newest_attempt_from_the_log_except_for_an_app_another_user_has()
     {
         // The same IME log evidence as the readout of Retry work apps and settings, without its finding.
@@ -197,6 +267,8 @@ public class EngineImeLogTests : IDisposable
         Assert.Equal("Download", apps[AppC].Str("phase"));
         Assert.Equal("true", apps[AppC].Str("download"));
         Assert.Matches(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$", apps[AppC].Str("attemptutc"));
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$", apps[AppC].Str("attemptstart"));
+        Assert.True(string.CompareOrdinal(apps[AppC].Str("attemptstart"), apps[AppC].Str("attemptutc")) <= 0);
         Assert.Equal("true", Assert.Single(_h.Records("apps-diagnosis")).Str("logevidence"));
         // The diagnosis reads the log; it adds no finding of the repair actions.
         Assert.Empty(_h.Findings("APP-DOWNLOAD-STUCK"));

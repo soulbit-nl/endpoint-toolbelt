@@ -26,8 +26,13 @@ may run, how often and with which confirmation.
   a full reset of the Intune Management Extension, Windows Update check and repair, recovery key
   backup, clock sync, Defender definitions, disk cleanup, a new IP address, sign-in and Teams
   caches, Office in safe mode and bringing back a window that is off the screen.
+- **Shows what fills the drive.** Analyze disk space scans a drive or one folder and shows a
+  folder tree, the largest files, the file types and a treemap, also as one web page to save.
+- **Keeps working while a tool runs.** Read-only checks run beside a repair, and each user can have
+  up to three runs at once; a list in the bottom line shows how each one ends.
 - **Hands over to IT support.** "Copy details for IT" gives a ticket text with the evidence; a
-  support package collects the logs and the app state in one zip.
+  support package collects the logs and the app state in one zip. For IT support gathers every
+  tool in six groups, with a device report as one web page and Check Defender blocks.
 - **Stays local and private.** No telemetry and no back end; once a day it reads one small file
   from the publisher's website to see whether a newer version exists (you can switch that off). No
   device or user names in what it copies; it works without a connection for everything that does
@@ -81,7 +86,11 @@ Requirements and the test suites: [docs/building.md](docs/building.md).
 
 ## License
 
-[MIT](LICENSE) - Copyright (c) 2026 SoulBit.
+[MIT](LICENSE) - Copyright (c) 2026 SoulBit Software B.V.
+
+## Trademarks
+
+The SoulBit name and logo are trademarks of SoulBit Software B.V. and are not covered by the MIT License.
 
 Endpoint Toolbelt is not affiliated with or endorsed by Microsoft.
 Microsoft, Intune and Windows are trademarks of the Microsoft group of companies.

@@ -237,11 +237,16 @@ public class AccessibilityTests
             MainWindowPagesTests.Call(window, "OnAppListToggle", window, new RoutedEventArgs());
             AssertAxeRules(window, "app path with every app");
 
-            // Home with the same finding's step (Copy details for IT, as Copy details for IT under the status).
+            // Home with the finding's step (Retry, in plain words).
+            MainWindowPagesTests.Call(window, "ShowPage", MainWindowPagesTests.PageValue("Home"), false);
+            Assert.Equal(EndpointToolbelt.App.Core.Words.RetryStep, MainWindowPagesTests.Get<Button>(window, "PrimaryStepButton").Content);
+            AssertAxeRules(window, "Home with a primary step");
+
+            // Home calm, with an app only IT support can help on the calm line and its Review link.
             SetDiagnosis(window, Diagnosis(App("33333333-4444-5555-6666-777777777777", "PACKAGING", "0x87D1041C")));
             MainWindowPagesTests.Call(window, "ShowPage", MainWindowPagesTests.PageValue("Home"), false);
-            Assert.Equal("Copy details for IT", MainWindowPagesTests.Get<Button>(window, "PrimaryStepButton").Content);
-            AssertAxeRules(window, "Home with a primary step");
+            Assert.Equal(Visibility.Visible, MainWindowPagesTests.Get<WrapPanel>(window, "CalmAppsLine").Visibility);
+            AssertAxeRules(window, "Home with the calm line");
 
             // After a remedy (awaiting evidence with Check again), App detected, and an app gone from the list.
             using (var folder = new TestFolder())

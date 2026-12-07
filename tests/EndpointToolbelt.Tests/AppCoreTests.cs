@@ -460,7 +460,9 @@ public class AppHealthTests
         Assert.DoesNotContain("restart is waiting", HealthChecks.Card(unknown).Support);
         Assert.DoesNotContain("A restart is waiting", unknown.Hint);
         var home = HomeSummary.Build(HealthView.Rows(new[] { unknown }), null, false);
-        Assert.Equal("Restart status unknown", HomeSummary.PlainTitle(home));
+        // A state that could not be read asks nothing of the user: Home stays calm, without a step.
+        Assert.Equal(HomeSummary.CalmTitle, HomeSummary.PlainTitle(home));
+        Assert.Equal(HomeStep.None, home.Step);
         Assert.DoesNotContain("Restart when", HomeSummary.PlainText(home));
         var compliance = CompliancePath.Rows(HealthChecks.Run(new FakeSource { ServicingUnreadable = true }, Status(), out _), Status());
         var restart = compliance.Single(r => r.Name == CompliancePath.WindowsRestart);

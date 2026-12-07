@@ -55,6 +55,13 @@ public sealed class DeviceReadoutReader
         return cached;
     }
 
+    /// <summary>The last answer and when it was read (UTC), as <see cref="Get"/> gives it; the time is null without an answer.</summary>
+    public (DeviceReadouts Readouts, DateTime? ReadUtc) GetWithTime()
+    {
+        var readouts = Get();
+        lock (_lock) { return (readouts, readouts != null && ReferenceEquals(readouts, _cached) ? _cachedAt : null); }
+    }
+
     /// <summary>Starts a refresh unless one is running (also called once at service start).</summary>
     public void StartRefresh()
     {
@@ -523,55 +530,15 @@ internal static class ProfileErrorsProbe
         {
             return new ProfileErrorsReadout();
         }
-        return SummarizeTimed(events, WrittenBySessionZero, MachineProbe.NoWindowsHello(machine), path => OfficeInstallationSucceeded(path, ReadOfficeFinalStatus));
+        return SummarizeTimed(events, WrittenBySessionZero, MachineProbe.NoWindowsHello(machine));
     }
 
-    /// <summary>
-    /// The Office CSP's own status of one installation: FinalStatus under
-    /// HKLM\SOFTWARE\Microsoft\OfficeCSP\&lt;id&gt;, or null when it is not there.
-    /// </summary>
-    private static object ReadOfficeFinalStatus(string id)
-    {
-        try
-        {
-            using var hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
-            using var key = hklm.OpenSubKey(@"SOFTWARE\Microsoft\OfficeCSP\" + id, writable: false);
-            return key?.GetValue("FinalStatus");
-        }
-        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException)
-        {
-            return null;
-        }
-    }
+    /// <summary>A command on a Microsoft 365 Apps installation (./Vendor/MSFT/Office/Installation/&lt;id&gt;/...).</summary>
+    internal static bool OfficeInstallation(string path)
+        => path != null && OfficeInstallationPath.IsMatch(path);
 
-    /// <summary>An Office installation's id in a CSP path (./Vendor/MSFT/Office/Installation/&lt;id&gt;/...), or null.</summary>
-    internal static string OfficeInstallationId(string path)
-    {
-        if (path == null) { return null; }
-        var m = OfficeInstallation.Match(path);
-        return m.Success ? m.Groups[1].Value : null;
-    }
-
-    private static readonly System.Text.RegularExpressions.Regex OfficeInstallation =
-        new(@"^\./(?:Device/)?Vendor/MSFT/Office/Installation/([A-Za-z0-9{}-]{1,64})(?:/|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
-
-    /// <summary>
-    /// True when a failed command is on an Office installation that succeeded on this device: the
-    /// Office CSP's FinalStatus of that installation is 70 (succeeded; 60 is failed). A missing status
-    /// or any other value keeps the failure.
-    /// </summary>
-    internal static bool OfficeInstallationSucceeded(string path, Func<string, object> finalStatus)
-    {
-        var id = OfficeInstallationId(path);
-        if (id == null) { return false; }
-        var value = finalStatus(id);
-        return value switch
-        {
-            int number => number == 70,
-            string text => text.Trim() == "70",
-            _ => false,
-        };
-    }
+    private static readonly System.Text.RegularExpressions.Regex OfficeInstallationPath =
+        new(@"^\./(?:Device/|User/)?Vendor/MSFT/Office/Installation(?:/|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
 
     /// <summary>The counts and the failed settings, from events without a time (tests and older callers).</summary>
     internal static ProfileErrorsReadout Summarize(IEnumerable<(int Level, int? ProcessId, IEnumerable<object> Values)> events, Func<int?, bool> trusted, bool noWindowsHello = false)
@@ -582,7 +549,7 @@ internal static class ProfileErrorsProbe
     /// machine without Windows Hello for Business (<paramref name="noWindowsHello"/>: a virtual
     /// machine or a multi-session host), its settings are kept apart as not applicable.
     /// </summary>
-    internal static ProfileErrorsReadout SummarizeTimed(IEnumerable<(int Level, int? ProcessId, IEnumerable<object> Values, DateTime? Utc)> events, Func<int?, bool> trusted, bool noWindowsHello = false, Func<string, bool> succeeded = null)
+    internal static ProfileErrorsReadout SummarizeTimed(IEnumerable<(int Level, int? ProcessId, IEnumerable<object> Values, DateTime? Utc)> events, Func<int?, bool> trusted, bool noWindowsHello = false)
     {
         var result = new ProfileErrorsReadout();
         foreach (var (level, pid, values, utc) in events)
@@ -592,9 +559,9 @@ internal static class ProfileErrorsProbe
             var path = values.OfType<string>().FirstOrDefault(v => v.StartsWith("./", StringComparison.Ordinal));
             // Windows reports these on every enrolled device without a consequence: not counted.
             if (KnownHarmless(path)) { result.KnownHarmless++; continue; }
-            // A command on something whose own status says it succeeded (an Office installation the
-            // MDM client sends again): not a failed setting.
-            if (level <= 2 && path != null && succeeded != null && succeeded(path)) { result.AlreadySucceeded++; continue; }
+            // Microsoft 365 Apps is an app: the app diagnosis judges its installation with the Office CSP's own
+            // status, so a command on it is no failed setting here.
+            if (OfficeInstallation(path)) { result.OfficeInstallation++; continue; }
             if (level == 3) { result.Warnings++; continue; }
             var setting = path == null ? null : ShortSetting(path);
             var list = result.Settings;
@@ -633,24 +600,8 @@ internal static class ProfileErrorsProbe
     internal static bool WindowsHelloSetting(string path)
         => path != null && path.IndexOf("/Vendor/MSFT/PassportForWork/", StringComparison.OrdinalIgnoreCase) >= 0;
 
-    /// <summary>
-    /// CSP paths whose errors Windows writes on every enrolled device without a consequence, so
-    /// they are not counted as failed settings (they stay in the support package, marked). The paths
-    /// and their reasons:
-    /// the ADMX ingestion receiver's "FakePolicy" (written by Windows itself, never assigned by an
-    /// administrator), Windows Autopilot device preparation's page status (errors on a
-    /// device that does not use device preparation), and the MDM client's certificate pinning
-    /// rules (a DMClient node the service addresses on every device; not an assigned setting).
-    /// </summary>
-    internal static readonly string[] KnownHarmlessPaths =
-    {
-        "/Policy/ConfigOperations/ADMXInstall/Receiver/Properties/Policy/FakePolicy/",
-        "/DevicePreparation/PageStatus",
-        "/CertPinning/PinRules",
-    };
+    internal static bool KnownHarmless(string path) => MdmSettingEvidence.KnownHarmless(path);
 
-    internal static bool KnownHarmless(string path)
-        => path != null && KnownHarmlessPaths.Any(p => path.IndexOf(p, StringComparison.OrdinalIgnoreCase) >= 0);
     /// <summary>The longest setting token; a longer path loses its leading segments, never part of a word.</summary>
     internal const int MaxSettingLength = 80;
 

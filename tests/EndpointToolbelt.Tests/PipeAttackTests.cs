@@ -387,6 +387,28 @@ public class PipeAttackTests : IDisposable
         Assert.Equal(ResultCode.InvalidRequest, Ask(name, new Request { Type = RequestType.RunAction, Action = (ToolbeltAction)99 }).Result);
     }
 
+    [Fact]
+    public void Asking_for_stored_results_never_uses_up_stopping_a_run()
+    {
+        // The app asks for the result of every run it follows; the stop button has a budget of its own.
+        Assert.True(RequestHandler.LastResultRequestsPerMinute >= 20 * ActionConflicts.RunsPerCaller);
+        var name = NewPipeName();
+        using var server = Serve(name);
+        for (var i = 0; i < RequestHandler.LastResultRequestsPerMinute; i++)
+        {
+            Assert.Equal(ResponseType.LastResult, Ask(name, new Request { Type = RequestType.GetLastResult }).Type);
+        }
+        Assert.Equal(ResultCode.RateLimited, Ask(name, new Request { Type = RequestType.GetLastResult }).Result);
+        var stop = Ask(name, new Request { Type = RequestType.CancelRun, Action = ToolbeltAction.SyncClock });
+        Assert.NotEqual(ResultCode.RateLimited, stop.Result);
+    }
+
+    [Fact]
+    public void A_user_has_room_for_each_run_the_watch_connection_and_short_requests()
+    {
+        Assert.True(PipeServer.MaxConnectionsPerUser >= ActionConflicts.RunsPerCaller + 1 + 2);
+    }
+
     // --- The contract --------------------------------------------------------------------------------
 
     [Fact]

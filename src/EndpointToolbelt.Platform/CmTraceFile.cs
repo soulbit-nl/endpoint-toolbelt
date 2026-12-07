@@ -10,7 +10,10 @@ namespace EndpointToolbelt.Platform;
 /// One CMTrace-format log file (the format the IME and ConfigMgr tools read), shared by the
 /// service and the engine. Rolls over to ".lo_" at 4 MB. Every write opens the file with the
 /// no-follow checks, so a planted link or hard link is never written through, and the file gets
-/// a protected ACL (SYSTEM, Administrators and the account this process runs as).
+/// a protected ACL (SYSTEM, Administrators and the account this process runs as). Several engines
+/// may write the same file at once: a write, and the rollover before it, happen under a lock the
+/// processes share (<see cref="CrossProcessLock"/>), so records never interleave and a rollover
+/// never loses another process's file.
 /// </summary>
 public sealed class CmTraceFile
 {
@@ -21,7 +24,11 @@ public sealed class CmTraceFile
     private static readonly Regex ControlCharacters =
         new(@"[\x00-\x1F\x7F\x85\p{Zl}\p{Zp}]+", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 
+    /// <summary>How long a write waits for another process's write; after that it writes anyway.</summary>
+    private static readonly TimeSpan ProcessLockWait = TimeSpan.FromSeconds(2);
+
     private readonly long _maxBytes;
+    private readonly string _processLockName;
     private readonly object _lock = new();
     // The file's ACL is checked once per file this instance writes (and again after a rollover).
     private bool _protected;
@@ -30,6 +37,7 @@ public sealed class CmTraceFile
     {
         FilePath = path;
         _maxBytes = maxBytes;
+        _processLockName = CrossProcessLock.ForPath("Log", path);
     }
 
     public string FilePath { get; }
@@ -64,6 +72,7 @@ public sealed class CmTraceFile
         var oldName = Path.ChangeExtension(name, ".lo_");
         lock (_lock)
         {
+            using var processLock = CrossProcessLock.Acquire(_processLockName, ProcessLockWait);
             // The folder is pinned by handle (a real directory at its expected path) and the
             // log file is opened, rolled over and protected relative to that handle, so nothing
             // between the folder and the file can be swapped for a link.
@@ -76,8 +85,12 @@ public sealed class CmTraceFile
                 var bom = stream.Length == 0 ? Utf8Bom.GetPreamble() : Array.Empty<byte>();
                 var body = Utf8Bom.GetBytes(line);
                 stream.Seek(0, SeekOrigin.End);
-                if (bom.Length > 0) { stream.Write(bom, 0, bom.Length); }
-                stream.Write(body, 0, body.Length);
+                // One write: on an append-only handle it lands at the end as a whole, also when the
+                // lock above could not be had.
+                var record = new byte[bom.Length + body.Length];
+                Buffer.BlockCopy(bom, 0, record, 0, bom.Length);
+                Buffer.BlockCopy(body, 0, record, bom.Length, body.Length);
+                stream.Write(record, 0, record.Length);
             }
             finally
             {

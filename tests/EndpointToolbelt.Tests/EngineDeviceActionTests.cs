@@ -407,6 +407,54 @@ public class EngineFreeDiskSpaceTests
         Assert.Contains(_h.Records("progress"), r => r.Str("text") == "The servicing stack is still busy after the wait.");
     }
 
+    /// <summary>
+    /// IT's handover says what was measured and what each step did when the cleanup did not run in
+    /// full, and a missing measurement never reads as "nothing was freed".
+    /// </summary>
+    [Fact]
+    public void An_incomplete_or_unmeasured_cleanup_tells_IT_what_was_measured_and_what_each_step_did()
+    {
+        var handler = new FreeDiskSpaceHandler();
+        // Servicing busy, space freed by the cache alone: the freed card stays, with the steps for IT.
+        _h.RunningProcesses.Add("TiWorker");
+        _h.FreeBytes.Enqueue(10 * GB); _h.FreeBytes.Enqueue(11 * GB);
+        Assert.Equal(2, handler.Run(Run60()));
+        var freed = Assert.Single(_h.Findings("DISK-FREED"));
+        Assert.Equal("Free space was measured before and after the cleanup; the Delivery Optimization cache was cleared; the component store cleanup did not start (Windows servicing was busy).", freed.Str("support"));
+        // A step did not run in full: a warning whose title says what did not happen, so exit 2 stays.
+        Assert.Equal("WARNING", freed.Str("severity"));
+        Assert.Equal("1 GB freed, but the component store cleanup did not start (Windows servicing was busy)", freed.Str("title"));
+        Assert.Equal("Run Free up disk space again later to finish the cleanup. If it stops again, copy details for IT.", freed.Str("next"));
+        _h.RunningProcesses.Clear();
+
+        // A complete run that freed space has no steps for IT.
+        _h.FreeBytes.Enqueue(10 * GB); _h.FreeBytes.Enqueue(12 * GB);
+        Assert.Equal(0, handler.Run(Run60()));
+        Assert.Equal("", _h.Findings("DISK-FREED").Last().Str("support"));
+
+        // No measurement after the cleanup: the space freed is not known, never "nothing was freed".
+        _h.FreeBytes.Enqueue(10 * GB); _h.FreeBytes.Enqueue(null);
+        Assert.Equal(2, handler.Run(Run60()));
+        var unknown = Assert.Single(_h.Findings("DISK-NOT-MEASURED"));
+        // A warning, as exit 2 says: success needs the bytes freed, and nothing measured them.
+        Assert.Equal("WARNING", unknown.Str("severity"));
+        Assert.Equal("The cleanup ran, but the space it freed is not known", unknown.Str("title"));
+        Assert.Matches(@"^Windows did not report the free space on drive [A-Z]: after the cleanup\.$", unknown.Str("detail"));
+        Assert.Equal("Free space was measured before the cleanup, not after it; the Delivery Optimization cache was cleared; the component store was cleaned up.", unknown.Str("support"));
+        Assert.Empty(_h.Findings("DISK-NOTHING-TO-FREE"));
+
+        // No measurement before it, and DISM failed: a warning that names the exit code.
+        _h.Processes.Respond = r => Path.GetFileName(r.FilePath) == "dism.exe" ? FakeProcessRunner.Exit(5) : FakeProcessRunner.Exit(0);
+        _h.FreeBytes.Enqueue(null); _h.FreeBytes.Enqueue(12 * GB);
+        Assert.Equal(2, handler.Run(Run60()));
+        var failed = _h.Findings("DISK-NOT-MEASURED").Last();
+        Assert.Equal("WARNING", failed.Str("severity"));
+        Assert.Equal("The cleanup did not finish, and the space it freed is not known", failed.Str("title"));
+        Assert.EndsWith(" before the cleanup. It is 12 GB now.", failed.Str("detail"), StringComparison.Ordinal);
+        Assert.Equal("Free space was measured after the cleanup, not before it; the Delivery Optimization cache was cleared; the component store cleanup failed (DISM exit code 5).", failed.Str("support"));
+        Assert.Empty(_h.Findings("DISK-CLEANUP-INCOMPLETE"));
+    }
+
     [Fact]
     public void A_size_under_one_GB_is_said_in_MB()
     {

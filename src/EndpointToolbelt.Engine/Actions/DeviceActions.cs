@@ -576,12 +576,16 @@ public sealed class FreeDiskSpaceHandler : IActionHandler
         var drive = DeviceChecks.SystemDrive(run);
         var before = run.Services.FreeBytes(drive);
         var problems = 0;
+        // What each step did, in words for IT's handover of a cleanup that did not run in full.
+        string cacheStep;
+        string storeStep;
 
         run.StepHeader(1, 2, "Clear the Delivery Optimization cache");
         var cacheLimit = run.StepLimit(10, "The Delivery Optimization cache cleanup");
         if (cacheLimit <= 0)
         {
             problems++;
+            cacheStep = "the Delivery Optimization cache was not cleared (no time left)";
         }
         else
         {
@@ -590,14 +594,22 @@ public sealed class FreeDiskSpaceHandler : IActionHandler
             {
                 case InboxOutcome.Done:
                     run.Log("The Delivery Optimization cache was cleared.");
+                    cacheStep = "the Delivery Optimization cache was cleared";
                     break;
                 case InboxOutcome.NotAvailable:
                     run.Log("Delivery Optimization has no cache cmdlet on this device; skipped.");
+                    cacheStep = "the Delivery Optimization cache was skipped (no cmdlet on this device)";
                     break;
                 default:
                     problems++;
                     run.Log("The Delivery Optimization cache could not be cleared: " + Servicing.Describe(cache), LogSeverity.Warning);
                     if (cache.Outcome == InboxOutcome.PolicyRefused) { Servicing.AddPolicyRefusal(run, "Delete-DeliveryOptimizationCache"); }
+                    cacheStep = cache.Outcome switch
+                    {
+                        InboxOutcome.TimedOut => "the Delivery Optimization cache was not cleared (time limit)",
+                        InboxOutcome.PolicyRefused => "the Delivery Optimization cache was not cleared (a device policy refused it)",
+                        _ => "the Delivery Optimization cache was not cleared (error)",
+                    };
                     break;
             }
         }
@@ -607,6 +619,7 @@ public sealed class FreeDiskSpaceHandler : IActionHandler
         {
             problems++;
             run.Log("The servicing stack is busy; the component store cleanup was not started.", LogSeverity.Warning);
+            storeStep = "the component store cleanup did not start (Windows servicing was busy)";
         }
         else
         {
@@ -622,17 +635,23 @@ public sealed class FreeDiskSpaceHandler : IActionHandler
                     TimeoutMinutes = limit,
                 });
                 if (!dism.Started || dism.TimedOut || dism.ExitCode != 0) { problems++; }
+                storeStep = !dism.Started ? "the component store cleanup did not start (DISM could not be started)"
+                    : dism.TimedOut ? "the component store cleanup stopped at its time limit"
+                    : dism.ExitCode != 0 ? "the component store cleanup failed (DISM exit code " + TextFormat.ExitCode(dism.ExitCode) + ")"
+                    : "the component store was cleaned up";
             }
             else
             {
                 problems++;
+                storeStep = "the component store cleanup did not start (no time left)";
             }
         }
 
         var after = run.Services.FreeBytes(drive);
         long freed = before != null && after != null ? after.Value - before.Value : 0;
-        run.Log(string.Format(CultureInfo.InvariantCulture, "Free space on {0}: {1} GB before, {2} GB after.",
-            drive, TextFormat.Number((before ?? 0) / GB, "0.##"), TextFormat.Number((after ?? 0) / GB, "0.##")));
+        run.Log(string.Format(CultureInfo.InvariantCulture, "Free space on {0}: {1} before, {2} after.", drive,
+            before != null ? TextFormat.Number(before.Value / GB, "0.##") + " GB" : "not measured",
+            after != null ? TextFormat.Number(after.Value / GB, "0.##") + " GB" : "not measured"));
         // Before and after in every result, so the user sees what the cleanup did to the drive.
         var label = "drive " + drive.TrimEnd('\\');
         var beforeAfter = before == null || after == null
@@ -640,17 +659,44 @@ public sealed class FreeDiskSpaceHandler : IActionHandler
             : freed >= MB
                 ? string.Format(CultureInfo.InvariantCulture, " Free space on {0} was {1} before and is {2} now.", label, Size(before.Value), Size(after.Value))
                 : string.Format(CultureInfo.InvariantCulture, " Free space on {0} is {1}, as before.", label, Size(after.Value));
+        // IT's handover of a cleanup that did not run in full: what was measured and what each step did.
+        var measured = before != null && after != null ? "Free space was measured before and after the cleanup"
+            : before != null ? "Free space was measured before the cleanup, not after it"
+            : after != null ? "Free space was measured after the cleanup, not before it"
+            : "Free space could not be measured before or after the cleanup";
+        var steps = measured + "; " + cacheStep + "; " + storeStep + ".";
+        if (before == null || after == null)
+        {
+            // Without both measurements the space freed is not known: never "nothing was freed".
+            // A warning also when every step ran: success needs the bytes freed, which nothing measured.
+            var which = before == null && after == null ? "before or after the cleanup" : before == null ? "before the cleanup" : "after the cleanup";
+            run.AddFinding(FindingLevel.Warning, "DISK-NOT-MEASURED",
+                problems > 0 ? "The cleanup did not finish, and the space it freed is not known" : "The cleanup ran, but the space it freed is not known",
+                "Windows did not report the free space on " + label + " " + which + "." + (after != null ? " It is " + Size(after.Value) + " now." : ""),
+                "Check the free space in File Explorer, under This PC.", steps);
+            return EngineExitCode.Warnings;
+        }
         if (freed >= MB)
         {
             run.AddChange(string.Format(CultureInfo.InvariantCulture, "Freed {0} on {1} (Delivery Optimization cache and old Windows components)", Size(freed), drive));
-            run.AddFinding(FindingLevel.Ok, "DISK-FREED", Size(freed) + " freed on the system drive",
-                beforeAfter.TrimStart(), "Nothing else to do.");
+            if (problems > 0)
+            {
+                // Space freed while a step did not run in full: a warning that names what did not happen.
+                var done = new[] { "the Delivery Optimization cache was cleared", "the Delivery Optimization cache was skipped (no cmdlet on this device)", "the component store was cleaned up" };
+                var stopped = new[] { cacheStep, storeStep }.FirstOrDefault(s => !done.Contains(s)) ?? "a step did not finish";
+                run.AddFinding(FindingLevel.Warning, "DISK-FREED", Size(freed) + " freed, but " + stopped,
+                    beforeAfter.TrimStart(), "Run Free up disk space again later to finish the cleanup. If it stops again, copy details for IT.", steps);
+            }
+            else
+            {
+                run.AddFinding(FindingLevel.Ok, "DISK-FREED", Size(freed) + " freed on the system drive", beforeAfter.TrimStart(), "Nothing else to do.");
+            }
             return problems > 0 ? EngineExitCode.Warnings : EngineExitCode.Success;
         }
         if (problems > 0)
         {
             run.AddFinding(FindingLevel.Warning, "DISK-CLEANUP-INCOMPLETE", "The cleanup did not finish, and no space was freed",
-                "See the technical details for the step that stopped." + beforeAfter, "Try again later. If the disk stays full, contact your IT support.");
+                "See the technical details for the step that stopped." + beforeAfter, "Try again later. If the disk stays full, contact your IT support.", steps);
             return EngineExitCode.Warnings;
         }
         run.AddFinding(FindingLevel.Info, "DISK-NOTHING-TO-FREE", "Nothing more could be freed by Windows",

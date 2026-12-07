@@ -24,13 +24,21 @@ separate compatibility sentence: "Works with Microsoft Intune." read as if the p
 Intune, while it works on the device itself; the description already says which devices it is
 for. The MSI's summary and its Programs and Features comment say "Endpoint Toolbelt by SoulBit:
 self-service repair for Intune-managed Windows devices". The README starts with the name.
+The exported web pages (the device report and the disk space report) end their side bar with a
+link About and the version; their panel About this page starts with "Endpoint Toolbelt by" and the
+publisher's logo (SoulBit with "Software" under the word) and carries the copyright, the licence,
+the same statement about Microsoft, the trademark notice and the publisher's trademark notice:
+"The SoulBit name and logo are trademarks of SoulBit Software B.V. and are not covered by the MIT
+License." The About dialog and the README carry that sentence too.
 
 "for Microsoft Intune" never follows the name in a title, a header or a subtitle: the product's
 own name is the title, and which devices it is for is said by the description and in the text.
 
 SoulBit is the publisher, not part of the name: the MSI's Manufacturer, the company and
 copyright in the file properties, the publisher line in About, and the parent folder
-`C:\Program Files\SoulBit\Endpoint Toolbelt`.
+`C:\Program Files\SoulBit\Endpoint Toolbelt`. The copyright holder is the publisher's company:
+"Copyright (c) 2026 SoulBit Software B.V." in the licence, the README, the About dialog, the
+exported pages and the file properties.
 
 In code the constants are `ProductInfo.DisplayName`, `ProductInfo.ShortDisplayName`,
 `ProductInfo.NameWithPublisher`, `ProductInfo.Description` and `ProductInfo.TrademarkNotice` (`src/EndpointToolbelt.Contracts/ProductInfo.cs`). Every text a

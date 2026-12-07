@@ -1,0 +1,1719 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using EndpointToolbelt.App.Core;
+using EndpointToolbelt.Platform;
+
+namespace EndpointToolbelt.App.Ui;
+
+/// <summary>A drive or folder in the list of what to scan: "Windows (C:)", "Documents · C:\Users\…\Documents".</summary>
+internal sealed class DiskDriveItem
+{
+    /// <summary>The path to scan, and the text the box shows: "C:\" for a drive.</summary>
+    public string Root { get; set; }
+    public string Label { get; set; }
+    public long Total { get; set; }
+    public long Free { get; set; }
+    public bool IsFolder { get; set; }
+
+    /// <summary>The name screen readers say for the entry in the list: what it shows, not the type.</summary>
+    public override string ToString() => Label;
+}
+
+/// <summary>
+/// A list on screen that is brought into a new order by moving rows, so the view keeps the rows it
+/// shows (and which is open and chosen); a large change is made in one go.
+/// </summary>
+internal class DiskMovingList<T> : ObservableCollection<T>
+    where T : class
+{
+    /// <summary>Moves beyond this many: the list is given anew in one go, which is cheaper for the view than many moves.</summary>
+    internal const int MostMoves = 32;
+
+    public DiskMovingList(IEnumerable<T> rows) : base(rows) { }
+
+    /// <summary>
+    /// Brings the list to <paramref name="rows"/>, in that order; false when it was so already. The
+    /// rows that keep their order among themselves (the longest such run) stay where they are; only
+    /// the others move, each to just after the row it follows in the new order, so one row that
+    /// climbs from the bottom to the top is one move.
+    /// </summary>
+    public bool Sync(IList<T> rows)
+    {
+        if (Count == rows.Count && this.SequenceEqual(rows)) { return false; }
+        var wanted = new HashSet<T>(rows);
+        var current = new Dictionary<T, int>();
+        for (var i = 0; i < Count; i++) { current[this[i]] = i; }
+        var gone = current.Keys.Count(r => !wanted.Contains(r));
+        var stay = Staying(rows, current);
+        if (gone + rows.Count - stay.Count > MostMoves)
+        {
+            Items.Clear();
+            foreach (var row in rows) { Items.Add(row); }
+            OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
+            OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
+            OnCollectionChanged(new System.Collections.Specialized.NotifyCollectionChangedEventArgs(System.Collections.Specialized.NotifyCollectionChangedAction.Reset));
+            return true;
+        }
+        for (var i = Count - 1; i >= 0; i--)
+        {
+            if (!wanted.Contains(this[i])) { RemoveAt(i); }
+        }
+        for (var t = 0; t < rows.Count; t++)
+        {
+            var row = rows[t];
+            if (stay.Contains(row)) { continue; }
+            // Just after the row it follows in the new order (that one is in its place already).
+            var after = t == 0 ? -1 : IndexOf(rows[t - 1]);
+            var at = IndexOf(row);
+            if (at < 0) { Insert(after + 1, row); }
+            else if (at <= after) { if (at != after) { Move(at, after); } }
+            else if (at != after + 1) { Move(at, after + 1); }
+        }
+        return true;
+    }
+
+    // The rows of the new order whose places in the list now rise along it: the longest such run stays put.
+    private static HashSet<T> Staying(IList<T> rows, Dictionary<T, int> current)
+    {
+        var tails = new List<int>();
+        var tailRow = new List<int>();
+        var previous = new int[rows.Count];
+        for (var t = 0; t < rows.Count; t++)
+        {
+            previous[t] = -1;
+            if (!current.TryGetValue(rows[t], out var place)) { continue; }
+            int low = 0, high = tails.Count;
+            while (low < high)
+            {
+                var middle = (low + high) / 2;
+                if (tails[middle] < place) { low = middle + 1; } else { high = middle; }
+            }
+            if (low > 0) { previous[t] = tailRow[low - 1]; }
+            if (low == tails.Count) { tails.Add(place); tailRow.Add(t); }
+            else { tails[low] = place; tailRow[low] = t; }
+        }
+        var stay = new HashSet<T>();
+        for (var t = tailRow.Count == 0 ? -1 : tailRow[tailRow.Count - 1]; t >= 0; t = previous[t]) { stay.Add(rows[t]); }
+        return stay;
+    }
+}
+
+/// <summary>The child rows of a tree row, brought into a new order by moving rows.</summary>
+internal sealed class DiskRowList : DiskMovingList<DiskRow>
+{
+    public DiskRowList(IEnumerable<DiskRow> rows) : base(rows) { }
+}
+
+/// <summary>
+/// One row of the folder tree; its child rows are made when it is first shown. While the scan runs
+/// the row is live: it shows the size counted so far, its folders the largest first as they are now,
+/// and that it is still counting; when the scan is done the same row shows the scan's result.
+/// </summary>
+internal sealed class DiskRow : INotifyPropertyChanged
+{
+    private long _capacity;
+    private bool _live;
+    private DiskRowList _children;
+    private bool _expanded;
+    private bool _selected;
+    private long _shownSize = -1;
+    private bool _shownCounting;
+    private DiskAccess _shownAccess;
+
+    internal static readonly Geometry FolderShape = Shape("M1.5,3.5 H6 L7.5,5 H14.5 V13 H1.5 Z");
+    internal static readonly Geometry FileShape = Shape("M3.5,1.5 H9.5 L12.5,4.5 V14.5 H3.5 Z M9.5,1.5 V4.5 H12.5");
+    internal static readonly Geometry LockShape = Shape("M4,7 H12 V14 H4 Z M5.5,7 V5 A2.5,2.5 0 0 1 10.5,5 V7");
+    internal static readonly Geometry LinkShape = Shape("M6.5,9.5 L9.5,6.5 M7,4.5 L8.5,3 A2.5,2.5 0 0 1 12.5,7 L11,8.5 M9,11.5 L7.5,13 A2.5,2.5 0 0 1 3.5,9 L5,7.5");
+
+    private static Geometry Shape(string data)
+    {
+        var shape = Geometry.Parse(data);
+        shape.Freeze();
+        return shape;
+    }
+
+    public DiskRow(DiskNode node, long capacity, DiskRow parent, bool live = false)
+    {
+        Node = node;
+        Parent = parent;
+        _capacity = capacity;
+        _live = live;
+    }
+
+    /// <summary>A row for the files directly in a folder.</summary>
+    public DiskRow(DiskNode folder, long capacity, DiskRow parent, bool files, bool live = false)
+        : this(folder, capacity, parent, live)
+    {
+        IsFiles = files;
+    }
+
+    public DiskNode Node { get; }
+    public DiskRow Parent { get; }
+    public bool IsFiles { get; }
+
+    /// <summary>The scan still runs: the row shows the sizes counted so far.</summary>
+    public bool IsLive => _live;
+
+    /// <summary>The folder's size still grows: the scan has not read all of it yet.</summary>
+    public bool Counting => _live && !IsFiles && Node.Access is DiskAccess.Open or DiskAccess.Partial && !Node.Finished;
+
+    public string Name => IsFiles ? Words.Count(Node.OwnFileCount, "file") + " in this folder" : Node.Name;
+    public string SizeText => IsFiles ? DiskSize.Text(Node.OwnFilesAllocated) : Node.SizeKnown ? DiskSize.Text(Node.Allocated) : "unknown";
+    public string Note => IsFiles ? null : DiskReport.Note(Node);
+    /// <summary>The row's icon in a 16 x 16 box: a folder, a file, a lock or a link. Its colours come from the theme (see <see cref="IconKind"/>).</summary>
+    public Geometry Icon => IconKind switch
+    {
+        "Files" => FileShape,
+        "Closed" => LockShape,
+        "Link" => LinkShape,
+        _ => FolderShape,
+    };
+
+    /// <summary>What the icon shows, for the theme's colours: Folder (filled, with an edge), or Files, Closed and Link (an outline).</summary>
+    public string IconKind => IsFiles ? "Files" : Node.Access == DiskAccess.Closed ? "Closed" : Node.Access == DiskAccess.Link ? "Link" : "Folder";
+
+    /// <summary>The size is shown muted: unknown, or still growing.</summary>
+    public bool SizeMuted => (!IsFiles && !Node.SizeKnown) || Counting;
+    public FontWeight Weight => Parent == null ? FontWeights.SemiBold : FontWeights.Normal;
+
+    public string ToolTip => IsFiles ? Node.Path : Node.Access switch
+    {
+        DiskAccess.Closed when Node.Measured => Node.Path + Environment.NewLine + "You cannot open this folder. Its size was measured; what is in it is not shown.",
+        DiskAccess.Closed => Node.Path + Environment.NewLine + "You cannot open this folder, and its size could not be measured.",
+        DiskAccess.Link => Node.Path + Environment.NewLine + "A link to another place. It is not followed, so nothing is counted twice.",
+        DiskAccess.Partial => Node.Path + Environment.NewLine + "Part of this folder could not be read.",
+        _ when Counting => Node.Path + Environment.NewLine + Words.Count(Node.FileCount, "file") + " so far. Still counting.",
+        _ when _live => Node.Path + Environment.NewLine + Words.Count(Node.FileCount, "file") + ".",
+        _ => Node.Path + Environment.NewLine + Words.Count(Node.FileCount, "file") + ", " + DiskSize.Share(Node.Allocated, _capacity) + (InFolderScan ? " of the scanned folder" : " of the drive"),
+    };
+
+    /// <summary>The rows are of one folder's scan, not of a whole drive's.</summary>
+    private bool InFolderScan
+    {
+        get
+        {
+            var top = this;
+            while (top.Parent != null) { top = top.Parent; }
+            return top.Node.Path.Length > 3;
+        }
+    }
+
+    public string AccessibleName => Name + ", " + SizeText + (Note != null ? ", " + Note : "") + (Counting ? ", still counting" : "");
+
+    /// <summary>The folders below, the largest first, then the folder's own files as one row.</summary>
+    public DiskRowList Children => _children ??= new DiskRowList(Build());
+
+    /// <summary>The rows made so far below this one (the rows shown or about to be), for the view and tests.</summary>
+    internal IReadOnlyList<DiskRow> MadeChildren => _children;
+
+    // The rows of the folders below; a row that was made before is kept, with whether it is open and chosen.
+    private List<DiskRow> Build()
+    {
+        var rows = new List<DiskRow>();
+        if (IsFiles || Node.Access is not (DiskAccess.Open or DiskAccess.Partial)) { return rows; }
+        var kept = _children?.Where(r => !r.IsFiles).ToDictionary(r => r.Node);
+        // While the scan runs the folders are in the order they were found: the rows take the order of their sizes now.
+        IEnumerable<DiskNode> folders = Node.Folders;
+        if (_live)
+        {
+            // The sizes are read once (they keep growing), then sorted as the scan sorts at its end.
+            var now = folders.Select(f => (Node: f, Size: f.Allocated)).ToList();
+            now.Sort((a, b) =>
+            {
+                var bySize = b.Size.CompareTo(a.Size);
+                return bySize != 0 ? bySize : StringComparer.OrdinalIgnoreCase.Compare(a.Node.Name, b.Node.Name);
+            });
+            folders = now.Select(f => f.Node);
+        }
+        foreach (var folder in folders)
+        {
+            rows.Add(kept != null && kept.TryGetValue(folder, out var row) ? row : new DiskRow(folder, _capacity, this, _live));
+        }
+        // The files row once the folder's own list is read (its own files are then all known).
+        if (Node.OwnFileCount > 0 && (!_live || Node.Listed))
+        {
+            rows.Add(_children?.FirstOrDefault(r => r.IsFiles) ?? new DiskRow(Node, _capacity, this, files: true, live: _live));
+        }
+        return rows;
+    }
+
+    public bool IsExpanded
+    {
+        get => _expanded;
+        set { if (_expanded != value) { _expanded = value; Changed(nameof(IsExpanded)); } }
+    }
+
+    public bool IsSelected
+    {
+        get => _selected;
+        set { if (_selected != value) { _selected = value; Changed(nameof(IsSelected)); } }
+    }
+
+    /// <summary>
+    /// Sizes changed (the scan counted more, or the service measured closed folders): the row reads
+    /// again. Rows already made stay, so the folders that are open and the one that is chosen stay
+    /// as they are; a new order moves the rows. While the scan runs only what changed is told to the
+    /// screen, so a refresh costs little when little changed.
+    /// </summary>
+    public void Refresh()
+    {
+        if (_children != null)
+        {
+            if (!_live || IsExpanded || Parent == null)
+            {
+                // Shown: in the order of the sizes now. A list in order already is left as it is (no new list per refresh).
+                if (!_live || !Current(sorted: true)) { _children.Sync(Build()); }
+                foreach (var row in _children) { row.Refresh(); }
+            }
+            else if (!Current(sorted: false))
+            {
+                // Closed while the scan runs: only new folders are taken in (the row then shows it can be opened); the order follows when it opens.
+                _children.Sync(Build());
+            }
+        }
+        var size = IsFiles ? Node.OwnFilesAllocated : Node.Allocated;
+        var counting = Counting;
+        var access = Node.Access;
+        if (_live && size == _shownSize && counting == _shownCounting && access == _shownAccess) { return; }
+        _shownSize = size;
+        _shownCounting = counting;
+        _shownAccess = access;
+        Changed(nameof(Name));
+        Changed(nameof(AccessibleName));
+        Changed(nameof(SizeText));
+        Changed(nameof(Note));
+        Changed(nameof(ToolTip));
+        Changed(nameof(SizeMuted));
+        Changed(nameof(Counting));
+        Changed(nameof(Icon));
+        Changed(nameof(IconKind));
+    }
+
+    // The rows made hold every folder found and the files row when due, and (if asked) the largest first.
+    private bool Current(bool sorted)
+    {
+        if (IsFiles) { return true; }
+        var open = Node.Access is DiskAccess.Open or DiskAccess.Partial;
+        var folders = open ? Node.Folders.Count : 0;
+        var files = open && Node.OwnFileCount > 0 && (!_live || Node.Listed);
+        var hasFiles = _children.Count > 0 && _children[_children.Count - 1].IsFiles;
+        if (_children.Count - (hasFiles ? 1 : 0) != folders || hasFiles != files) { return false; }
+        if (!sorted) { return true; }
+        var last = long.MaxValue;
+        for (var i = 0; i < folders; i++)
+        {
+            var size = _children[i].Node.Allocated;
+            if (size > last) { return false; }
+            last = size;
+        }
+        return true;
+    }
+
+    /// <summary>The scan is done: this row and the rows made below it show the result, against <paramref name="capacity"/>.</summary>
+    public void EndLive(long capacity)
+    {
+        _live = false;
+        _capacity = capacity;
+        if (_children == null) { return; }
+        foreach (var row in _children) { row.EndLive(capacity); }
+    }
+
+    public event PropertyChangedEventHandler PropertyChanged;
+
+    private void Changed(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
+
+/// <summary>
+/// A row of Largest files or File types. While the scan runs a row stays the same object as long
+/// as it stands for the same file or file type, and tells the screen when its numbers change.
+/// </summary>
+internal sealed class DiskListRow : INotifyPropertyChanged
+{
+    private string _sizeText;
+    private string _countText;
+    private string _shareText;
+    private double _shareWidth;
+
+    public string Name { get; set; }
+    public string Path { get; set; }
+    public string Folder { get; set; }
+
+    /// <summary>The file (a <see cref="DiskFile"/>) or the extension the row stands for.</summary>
+    public object Key { get; set; }
+
+    /// <summary>The folder shortened in the middle ("C:\…\AppData\Local"); the full path is in the row's tooltip.</summary>
+    public string FolderShort => DiskText.ShortFolder(Folder);
+
+    /// <summary>What screen readers say for the row: the name, the size, and the folder or the share.</summary>
+    public string AccessibleName => Name + ", " + SizeText + (Folder != null ? ", in " + Folder : "") + (ShareText != null ? ", " + CountText + " files, " + ShareText + " of used space" : "");
+    public string SizeText { get => _sizeText; set => Set(ref _sizeText, value, nameof(SizeText)); }
+    public string CountText { get => _countText; set => Set(ref _countText, value, nameof(CountText)); }
+    public string ShareText { get => _shareText; set => Set(ref _shareText, value, nameof(ShareText)); }
+    public double ShareWidth { get => _shareWidth; set => Set(ref _shareWidth, value, nameof(ShareWidth)); }
+
+    public event PropertyChangedEventHandler PropertyChanged;
+
+    private void Set<T>(ref T field, T value, string name)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value)) { return; }
+        field = value;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AccessibleName)));
+    }
+
+    /// <summary>The row of a largest file; <paramref name="kept"/> gives the row it had before, if any.</summary>
+    public static DiskListRow OfFile(DiskFile file, Func<object, DiskListRow> kept) =>
+        kept?.Invoke(file) ?? new DiskListRow { Key = file, Name = file.Name, Path = file.Path, Folder = file.Folder, SizeText = DiskSize.Text(file.Allocated) };
+
+    /// <summary>The row of a file type, with its numbers now against <paramref name="used"/>; <paramref name="kept"/> gives the row it had before, if any.</summary>
+    public static DiskListRow OfType(DiskFileType type, long used, Func<object, DiskListRow> kept)
+    {
+        var key = type.Extension.ToUpperInvariant();
+        var row = kept?.Invoke(key) ?? new DiskListRow { Key = key, Name = type.Extension.Length == 0 ? "(no extension)" : type.Extension };
+        row.CountText = type.Count.ToString("N0", CultureInfo.InvariantCulture);
+        row.SizeText = DiskSize.Text(type.Allocated);
+        row.ShareText = DiskSize.Share(type.Allocated, used);
+        row.ShareWidth = 60 * DiskSize.Fraction(type.Allocated, used);
+        return row;
+    }
+}
+
+/// <summary>
+/// Analyze disk space: choose a drive, scan it with the user's own rights, and see where the space
+/// goes, as a folder tree, the largest files, the file types and a treemap. Folders the user
+/// cannot open keep their name and get their size from the service, never their contents. The
+/// view lives on a page of the main window and can move into a window of its own.
+/// </summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001", Justification = "The scan's token source is disposed when the scan ends; StopScan cancels it when the window closes.")]
+public partial class DiskAnalyzerView : UserControl
+{
+    // The light scan switch holds for the whole session, also for a view made again.
+    private static readonly DiskScanPace Pace = new();
+
+    private CancellationTokenSource _scanCancel;
+    private DiskScan _scan;
+    private DiskRow _rootRow;
+    private DiskNode _mapFolder;
+    private object _selected;
+    private Button _view;
+    private DiskMapHues _hues = new();
+    private bool _measuring;
+    private DispatcherTimer _measuredTimer;
+    private DiskLive _live;
+    private long _liveCapacity;
+    private long _liveUsed;
+    private bool _liveFolder;
+    private DispatcherTimer _liveTimer;
+    private int _liveTallies = -1;
+    private readonly Stopwatch _sinceLiveMap = new();
+    private DiskMovingList<DiskListRow> _fileRows;
+    private DiskMovingList<DiskListRow> _typeRows;
+    private string _emptyText;
+
+    /// <summary>
+    /// How often the tree shows the scan's progress: twice or so a second is lively enough, and the
+    /// window's own work (input, the helper's movement) always goes first.
+    /// </summary>
+    internal static readonly TimeSpan LiveInterval = TimeSpan.FromMilliseconds(750);
+
+    /// <summary>The priority of the tree's refresh: behind input and layout, as the helper's own timer.</summary>
+    internal const DispatcherPriority LivePriority = DispatcherPriority.Background;
+
+    /// <summary>
+    /// How often the treemap shows the running scan at most: drawing it makes every tile anew, so
+    /// less often than the tree, and only while it is on screen.
+    /// </summary>
+    internal static readonly TimeSpan LiveMapInterval = TimeSpan.FromMilliseconds(1500);
+
+    /// <summary>The file types shown, the largest first.</summary>
+    internal const int TypesShown = 200;
+
+    /// <summary>What the card says while the scan runs and the chosen view has nothing to show yet.</summary>
+    internal const string LiveEmptyText = "Counting… The first folders and files appear here in a moment.";
+
+    /// <summary>Added to the treemap's size line while it waits for the pointer to leave it.</summary>
+    internal const string MapWaitsText = " · waits while the pointer is on the map";
+
+    private bool _mapWaiting;
+
+    /// <summary>The folder reader for the scan; null reads the drive itself (tests hand in a drive in memory).</summary>
+    internal IDiskSource Source { get; set; }
+
+    /// <summary>How often the tree showed the running scan, and the longest time that took, for tests.</summary>
+    internal int LiveRefreshes { get; private set; }
+    internal TimeSpan LongestLiveRefresh { get; private set; }
+
+    /// <summary>How often the lists and the treemap showed the running scan, for tests.</summary>
+    internal int LiveListRefreshes { get; private set; }
+    internal int LiveMapDraws { get; private set; }
+
+    /// <summary>The list views are narrow: Largest files shows the folder below the name.</summary>
+    private const double NarrowLists = 560;
+
+    /// <summary>The view is at least this wide: the treemap goes beside the other views; back to four tabs only below <see cref="LeaveWide"/>.</summary>
+    internal const double EnterWide = 1000;
+    internal const double LeaveWide = 960;
+
+    private bool _wide;
+
+    /// <summary>The treemap shows beside the other views (the view is wide), following the folder chosen in Folders.</summary>
+    internal bool WideShown => _wide;
+
+    /// <summary>The service the view asks for the sizes of closed folders; null measures none.</summary>
+    internal IServiceGateway Gateway { get; set; }
+
+    /// <summary>The measurement goes on in the service (a run of the user's own there); the main window's tools follow it.</summary>
+    internal bool MeasuringInService { get; private set; }
+
+    /// <summary>Raised when <see cref="MeasuringInService"/> changes, on the view's thread.</summary>
+    internal event EventHandler MeasuringInServiceChanged;
+
+    private void SetMeasuringInService(bool measuring)
+    {
+        if (MeasuringInService == measuring) { return; }
+        MeasuringInService = measuring;
+        Raise(MeasuringInServiceChanged);
+    }
+
+    /// <summary>
+    /// Tells the window about a change; a listener that fails is written to the error log and never
+    /// ends the scan's own clean-up (the buttons, the progress) halfway.
+    /// </summary>
+    private void Raise(EventHandler handler)
+    {
+        try { handler?.Invoke(this, EventArgs.Empty); }
+#pragma warning disable CA1031 // A listener's failure is logged; the view goes on.
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+#pragma warning restore CA1031
+        {
+            App.LogError(ex);
+        }
+    }
+
+    /// <summary>The app version, for the exported page.</summary>
+    internal string Version { get; set; } = "";
+
+    /// <summary>The view asks to move into a window of its own (or, in that window, nothing).</summary>
+    public event EventHandler PopOutRequested;
+
+    /// <summary>A scan is running.</summary>
+    public bool Scanning => _scanCancel != null;
+
+    /// <summary>The last scan ended with its results (not stopped, not failed); false while one runs.</summary>
+    internal bool ScanEndedWell { get; private set; }
+
+    /// <summary>Raised when a scan starts or ends, and when the light scan switch changes, on the view's thread (the window's mascot follows).</summary>
+    internal event EventHandler ScanStateChanged;
+
+    /// <summary>The user chose a light scan: the scan and the measurement of closed folders go easy on the PC.</summary>
+    internal static bool LightScan => Pace.Light;
+
+    public DiskAnalyzerView()
+    {
+        InitializeComponent();
+        _emptyText = Empty.Text;
+        Map.MouseLeave += OnMapLeave;
+        // The running scan's tree is refreshed only while it can be seen (not on a hidden page, nor while it moves to another window).
+        IsVisibleChanged += (_, _) =>
+        {
+            if (_liveTimer == null || _live == null) { return; }
+            if (!IsVisible)
+            {
+                _liveTimer.Stop();
+                return;
+            }
+            _liveTimer.Start();
+            OnLiveTick();
+        };
+        _view = FoldersTab;
+        // Wide enough for the treemap beside the other views (its own width, on the main window's page or in its own window).
+        SizeChanged += (_, _) => UpdateWide();
+        LightScanBox.IsChecked = Pace.Light;
+        // The treemap's colours are made from the theme when it is drawn: a new theme draws it again.
+        Loaded += (_, _) =>
+        {
+            ThemeManager.Changed -= OnThemeChanged;
+            ThemeManager.Changed += OnThemeChanged;
+        };
+        Unloaded += (_, _) => ThemeManager.Changed -= OnThemeChanged;
+        LoadDrives();
+    }
+
+    private void OnThemeChanged()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(new Action(OnThemeChanged));
+            return;
+        }
+        DrawMap();
+    }
+
+    private void OnLightScan(object sender, RoutedEventArgs e)
+    {
+        Pace.Mode = LightScanBox.IsChecked == true ? DiskScanMode.Light : DiskScanMode.Normal;
+        Raise(ScanStateChanged);
+    }
+
+    /// <summary>In its own window the pop-out link is hidden; on the main window's page it shows.</summary>
+    public bool InOwnWindow
+    {
+        set => PopOutButton.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    /// <summary>
+    /// Closes every tooltip open on this view (a tile's, a row's). Called before the view leaves a
+    /// window that closes: a tooltip left open there keeps the closed window's handle, and WPF then
+    /// fails on it at every mouse move until the tooltip would have timed out.
+    /// </summary>
+    internal void CloseToolTips()
+    {
+        foreach (var source in PresentationSource.CurrentSources.OfType<System.Windows.Interop.HwndSource>().ToList())
+        {
+            if (source.IsDisposed || source.RootVisual == null) { continue; }
+            foreach (var tip in OpenToolTips(source.RootVisual, 0))
+            {
+                if (tip.PlacementTarget is not Visual target || ReferenceEquals(target, this) || target.IsDescendantOf(this)) { tip.IsOpen = false; }
+            }
+        }
+    }
+
+    // The open tooltips in a popup's tree: a tooltip sits a few levels below the popup's root.
+    private static IEnumerable<ToolTip> OpenToolTips(DependencyObject node, int depth)
+    {
+        if (node is ToolTip tip)
+        {
+            if (tip.IsOpen) { yield return tip; }
+            yield break;
+        }
+        if (depth > 4 || node is not Visual) { yield break; }
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+        {
+            foreach (var found in OpenToolTips(VisualTreeHelper.GetChild(node, i), depth + 1)) { yield return found; }
+        }
+    }
+
+    /// <summary>Stops a scan that is running (the window closes).</summary>
+    public void StopScan() => _scanCancel?.Cancel();
+
+    private static Brush Frozen(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
+    }
+
+    // The drives, the user's own folders and the folders scanned before: what the list offers.
+    private List<DiskDriveItem> _drives = new();
+    private List<DiskDriveItem> _targets = new();
+    private readonly List<string> _recent = new();
+    private HashSet<string> _closedSet;
+    private TextBox _typed;
+    private bool _settingItems;
+    private string _namesOf;
+    private IEnumerable<string> _names;
+
+    private void LoadDrives()
+    {
+        var sid = System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value;
+        _closedSet = DiskScopes.Closed(sid);
+        _drives = new List<DiskDriveItem>();
+        foreach (var drive in DiskScopes.FixedDrives())
+        {
+            try
+            {
+                var letter = drive.Name.TrimEnd('\\');
+                var label = string.IsNullOrWhiteSpace(drive.VolumeLabel) ? "Local Disk" : drive.VolumeLabel;
+                _drives.Add(new DiskDriveItem { Root = drive.Name, Label = label + " (" + letter + ")", Total = drive.TotalSize, Free = drive.AvailableFreeSpace });
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+        BuildTargets();
+        var system = System.IO.Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
+        Drives.SelectedItem = _drives.FirstOrDefault(i => string.Equals(i.Root, system, StringComparison.OrdinalIgnoreCase)) ?? _drives.FirstOrDefault();
+        ScanButton.IsEnabled = _drives.Count > 0;
+        if (_drives.Count == 0) { Status.Text = "No fixed local drive was found."; }
+        // Also when the open list of suggestions has taken the key already: Enter scans what the box holds.
+        Drives.AddHandler(PreviewKeyDownEvent, new KeyEventHandler(OnTargetKey), handledEventsToo: true);
+        Drives.Loaded += (_, _) =>
+        {
+            if (_typed != null) { return; }
+            Drives.ApplyTemplate();
+            _typed = Drives.Template?.FindName("PART_EditableTextBox", Drives) as TextBox;
+            if (_typed != null) { _typed.TextChanged += OnTargetTyped; }
+        };
+    }
+
+    /// <summary>The drives, then the user's own folders (profile, OneDrive, Documents, Downloads), then the folders scanned before.</summary>
+    private void BuildTargets()
+    {
+        var targets = new List<DiskDriveItem>(_drives);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Add(string name, string path)
+        {
+            var folder = DiskScopes.Normal(path);
+            if (folder == null || folder.Length <= 3 || !seen.Add(folder) || !Directory.Exists(folder)) { return; }
+            targets.Add(new DiskDriveItem { Root = folder, Label = (name == null ? "" : name + " · ") + folder, IsFolder = true });
+        }
+        foreach (var recent in _recent) { Add(null, recent); }
+        Add("Your profile", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        foreach (var name in new[] { "OneDriveCommercial", "OneDriveConsumer", "OneDrive" })
+        {
+            var path = Environment.GetEnvironmentVariable(name);
+            if (!string.IsNullOrEmpty(path)) { Add(System.IO.Path.GetFileName(path.TrimEnd('\\')), path); }
+        }
+        Add("Documents", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
+        Add("Desktop", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
+        try { Add("Downloads", UserFiles.Downloads()); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        _targets = targets;
+        SetItems(_targets, null);
+    }
+
+    /// <summary>Puts a new list in the box without losing what is typed in it.</summary>
+    private void SetItems(List<DiskDriveItem> items, string keepText)
+    {
+        _settingItems = true;
+        try
+        {
+            Drives.ItemsSource = items;
+            if (keepText != null)
+            {
+                Drives.SelectedIndex = -1;
+                Drives.Text = keepText;
+                _typed?.Select(keepText.Length, 0);
+            }
+        }
+        finally { _settingItems = false; }
+    }
+
+    /// <summary>While a path is typed, the folders in the folder it names are offered, as File Explorer does.</summary>
+    private void OnTargetTyped(object sender, TextChangedEventArgs e)
+    {
+        if (_settingItems || Scanning || _typed == null || !_typed.IsKeyboardFocusWithin) { return; }
+        var text = Drives.Text ?? "";
+        if (Drives.SelectedItem is DiskDriveItem chosen && string.Equals(chosen.Root, text, StringComparison.OrdinalIgnoreCase)) { return; }
+        List<DiskDriveItem> items;
+        if (text.IndexOf('\\') < 0)
+        {
+            items = _targets;
+        }
+        else
+        {
+            var names = DiskTarget.Suggest(text, _closedSet, CachedNames, p => DiskWalk.FolderWithoutLinks(p, out _));
+            items = names.Select(n => new DiskDriveItem { Root = n, Label = n, IsFolder = true }).ToList();
+        }
+        SetItems(items, text);
+        Drives.IsDropDownOpen = items.Count > 0;
+        _typed.Select(text.Length, 0);
+    }
+
+    // Typing in one folder lists that folder once, not at every key.
+    private IEnumerable<string> CachedNames(string folder)
+    {
+        if (!string.Equals(_namesOf, folder, StringComparison.OrdinalIgnoreCase))
+        {
+            _names = DiskTarget.FolderNames(folder);
+            _namesOf = folder;
+        }
+        return _names;
+    }
+
+    private void OnTargetKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || Scanning) { return; }
+        // A suggestion picked with the arrow keys: the box takes it first, and Enter again scans it.
+        if (Drives.IsDropDownOpen && Drives.SelectedIndex >= 0 && Drives.SelectedItem is DiskDriveItem picked
+            && !string.Equals(picked.Root, Drives.Text, StringComparison.OrdinalIgnoreCase)) { return; }
+        e.Handled = true;
+        Drives.IsDropDownOpen = false;
+        OnScan(sender, e);
+    }
+
+    private DiskDriveItem Drive => Drives.SelectedItem as DiskDriveItem;
+
+    private DiskDriveItem DriveOf(string path) =>
+        _drives.FirstOrDefault(d => string.Equals(d.Root, System.IO.Path.GetPathRoot(path), StringComparison.OrdinalIgnoreCase));
+
+    private void OnDriveChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_settingItems || Drive == null) { return; }
+        var drive = DriveOf(Drive.Root);
+        if (drive != null) { Capacity.Text = DiskSize.Text(drive.Free) + " free of " + DiskSize.Text(drive.Total); }
+        if (_scan != null && !string.Equals(_scan.Drive, Drive.Root, StringComparison.OrdinalIgnoreCase)) { Clear(); }
+        ScanButton.Content = _scan == null ? "_Scan" : "_Scan again";
+    }
+
+    private void Clear()
+    {
+        _scan = null;
+        _rootRow = null;
+        _mapFolder = null;
+        _selected = null;
+        _hues = new DiskMapHues();
+        _measuring = false;
+        _measuredTimer?.Stop();
+        StopLive();
+        Tree.ItemsSource = null;
+        FilesList.ItemsSource = null;
+        TypesList.ItemsSource = null;
+        _fileRows = _typeRows = null;
+        Map.Children.Clear();
+        Status.Text = "";
+        ExportButton.IsEnabled = OpenButton.IsEnabled = ScanFolderButton.IsEnabled = false;
+        ShowView(_view);
+    }
+
+    /// <summary>
+    /// The folder to scan for what the box holds: checked to be on a fixed local drive and outside
+    /// every closed folder, then reached part by part without passing a link, and checked again on
+    /// its own long names.
+    /// </summary>
+    private string Target(out string problem)
+    {
+        var path = DiskTarget.Resolve(Drives.Text, _drives.Select(d => d.Root), _closedSet, out problem);
+        if (path == null || path.Length <= 3) { return path; }
+        var final = DiskScopes.Normal(DiskWalk.FolderWithoutLinks(path, out var refusal));
+        if (final == null)
+        {
+            problem = refusal == DiskWalkRefusal.Link
+                ? "That path passes a link (a junction or symbolic link). Type the folder's own path."
+                : "That folder was not found, or you cannot open it.";
+            return null;
+        }
+        if (DiskTarget.IsClosedOrInside(_closedSet, final) || DriveOf(final) == null)
+        {
+            problem = "That path leads to a folder that belongs to another user or to Windows' profile storage. Scan the whole drive to see its size.";
+            return null;
+        }
+        return final;
+    }
+
+    private void OnScanFolder(object sender, RoutedEventArgs e)
+    {
+        var path = SelectedFolder();
+        if (path == null || Scanning) { return; }
+        SetItems(_targets, path);
+        OnScan(sender, e);
+    }
+
+    private async void OnScan(object sender, RoutedEventArgs e)
+    {
+        if (Scanning) { return; }
+        var root = Target(out var problem);
+        if (root == null)
+        {
+            Status.Text = problem;
+            return;
+        }
+        var drive = DriveOf(root);
+        var folder = root.Length > 3;
+        var label = folder ? root : drive.Label;
+        Clear();
+        _scanCancel = new CancellationTokenSource();
+        var token = _scanCancel.Token;
+        ScanEndedWell = false;
+        Raise(ScanStateChanged);
+        Drives.IsEnabled = false;
+        ScanButton.Visibility = Visibility.Collapsed;
+        StopButton.Visibility = Visibility.Visible;
+        ProgressPanel.Visibility = Visibility.Visible;
+        ProgressText.Text = "Reading " + label + "...";
+        ProgressDetail.Text = "";
+        Status.Text = "";
+        // The count on a line that wraps; the folder being read on a line of its own, shortened at its end.
+        var progress = new Progress<DiskProgress>(p =>
+        {
+            ProgressText.Text = Words.Count(p.Files, "file") + " in " + Words.Count(p.Folders, "folder") + ", " + DiskSize.Text(p.Allocated);
+            ProgressDetail.Text = p.Current;
+            ProgressDetail.ToolTip = p.Current;
+        });
+        try
+        {
+            var closed = _closedSet;
+            var pace = Pace;
+            var source = Source;
+            var live = new DiskLive();
+            StartLive(live, folder ? 1 : drive.Total, folder ? 0 : drive.Total - drive.Free);
+            var scan = await Task.Run(() => DiskScan.Read(root, closed, progress, token, source, pace: pace, live: live), token);
+            StopLive();
+            RefreshCapacity(drive);
+            scan.DriveTotal = drive.Total;
+            scan.DriveFree = drive.Free;
+            _scan = scan;
+            if (folder) { Remember(root); }
+            Show(scan);
+            if (scan.Closed.Count > 0 && Gateway != null)
+            {
+                ProgressText.Text = "Measuring " + Words.Count(scan.Closed.Count, "folder") + " you cannot open (size only).";
+                ProgressDetail.Text = "This can take a few minutes. The results are ready to look at.";
+                ProgressDetail.ToolTip = null;
+                _measuring = true;
+                DrawMap();
+                string note = null;
+                List<DiskMeasured> measured;
+                var paths = DiskMeasureClient.PathsToMeasure(scan.Closed);
+                // Each batch's sizes are shown as they arrive; Stop ends the measurement between two batches,
+                // and the light scan switch holds from the next batch on.
+                var batches = new Progress<DiskMeasureBatch>(b =>
+                {
+                    if (!ReferenceEquals(_scan, scan)) { return; }
+                    OnMeasuredBatch(b.Measured);
+                    // Both lines from the same batch, so they never disagree.
+                    ProgressText.Text = "Measured " + b.Done.ToString("N0", CultureInfo.InvariantCulture) + " of " + Words.Count(b.Total, "folder") + " you cannot open (size only).";
+                    ProgressDetail.Text = scan.Closed.Count(c => c.Measured).ToString("N0", CultureInfo.InvariantCulture) + " with a size so far. The results are ready to look at.";
+                });
+                // Stop also stops the batch the service is measuring (the user's own run only). A stop
+                // before the service accepted the run finds nothing yet, so it is asked again a few
+                // times while the measurement has not returned.
+                var gateway = Gateway;
+                var measureDone = 0;
+                using var stopMeasure = token.Register(() => Task.Run(async () =>
+                {
+                    for (var attempt = 0; attempt < 5 && Volatile.Read(ref measureDone) == 0; attempt++)
+                    {
+                        if (gateway.CancelRun(ToolbeltAction.MeasureDiskSpace)) { return; }
+                        await Task.Delay(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+                    }
+                }));
+                // The window counts the measurement as one of the user's runs in the service, for its other tools.
+                SetMeasuringInService(true);
+                try { measured = await Task.Run(() => DiskMeasureClient.Ask(gateway, drive.Root, paths, () => LightScan, batches, token, out note)); }
+#pragma warning disable CA1031 // The scan is on screen already: a failed measurement leaves the sizes unknown, never the scan.
+                catch (Exception ex)
+#pragma warning restore CA1031
+                {
+                    measured = null;
+                    note = "the service could not be asked (" + ex.GetType().Name + ")";
+                }
+                finally { SetMeasuringInService(false); }
+                Volatile.Write(ref measureDone, 1);
+                if (token.IsCancellationRequested) { note = "you stopped the measurement"; }
+                if (ReferenceEquals(_scan, scan))
+                {
+                    scan.ServiceAnswered = note == null;
+                    scan.ServiceNote = note;
+                    OnMeasuredBatch(measured);
+                    _measuring = false;
+                    FlushMeasured();
+                }
+            }
+            else if (scan.Closed.Count > 0)
+            {
+                scan.ServiceNote = "the service is not available";
+            }
+            ShowStatus();
+            ScanEndedWell = !token.IsCancellationRequested;
+        }
+        catch (OperationCanceledException)
+        {
+            Status.Text = "The scan was stopped. Nothing was changed.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception)
+        {
+            Status.Text = "The scan stopped: " + ex.Message;
+        }
+#pragma warning disable CA1031 // A click handler: whatever goes wrong ends the scan with a line, never the app.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            Status.Text = "The scan stopped on an unexpected error (" + ex.GetType().Name + "). Nothing was changed.";
+        }
+        finally
+        {
+            _measuring = false;
+            if (_live != null)
+            {
+                // Stopped or failed: the tree, the lists and the map of the unfinished scan go.
+                StopLive();
+                _rootRow = null;
+                _mapFolder = null;
+                _selected = null;
+                Tree.ItemsSource = null;
+                FilesList.ItemsSource = null;
+                TypesList.ItemsSource = null;
+                _fileRows = _typeRows = null;
+                Map.Children.Clear();
+                ShowView(_view);
+            }
+            _scanCancel?.Dispose();
+            _scanCancel = null;
+            Drives.IsEnabled = true;
+            ScanButton.Visibility = Visibility.Visible;
+            StopButton.Visibility = Visibility.Collapsed;
+            ProgressPanel.Visibility = Visibility.Collapsed;
+            ScanButton.Content = _scan == null ? "_Scan" : "_Scan again";
+            UpdateOpen();
+            Raise(ScanStateChanged);
+        }
+    }
+
+    /// <summary>A folder scanned is offered again at the top of the list (the last five).</summary>
+    private void Remember(string folder)
+    {
+        _recent.RemoveAll(r => string.Equals(r, folder, StringComparison.OrdinalIgnoreCase));
+        _recent.Insert(0, folder);
+        if (_recent.Count > 5) { _recent.RemoveAt(_recent.Count - 1); }
+        var text = Drives.Text;
+        BuildTargets();
+        SetItems(_targets, text);
+        Drives.SelectedItem = _targets.FirstOrDefault(t => string.Equals(t.Root, folder, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void OnStop(object sender, RoutedEventArgs e) => _scanCancel?.Cancel();
+
+    private void RefreshCapacity(DiskDriveItem drive)
+    {
+        try
+        {
+            var info = new DriveInfo(drive.Root);
+            drive.Total = info.TotalSize;
+            drive.Free = info.AvailableFreeSpace;
+            Capacity.Text = DiskSize.Text(drive.Free) + " free of " + DiskSize.Text(drive.Total);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    private void Show(DiskScan scan)
+    {
+        var capacity = Math.Max(1, scan.IsFolder ? scan.Whole : scan.DriveTotal);
+        var used = Math.Max(1, scan.Whole);
+        if (_rootRow != null && ReferenceEquals(_rootRow.Node, scan.Root))
+        {
+            // The rows of the running scan stay, with the folders that are open and the one that is
+            // chosen; they now show the result, the largest folder first.
+            _rootRow.EndLive(capacity);
+            _rootRow.Refresh();
+        }
+        else
+        {
+            _rootRow = new DiskRow(scan.Root, capacity, null) { IsExpanded = true };
+            Tree.ItemsSource = new[] { _rootRow };
+        }
+        // The rows shown while it ran stay (with the one that is chosen) and take the result's order and numbers.
+        SyncFiles(scan.Largest);
+        SyncTypes(scan.Types, used);
+        _mapFolder ??= scan.Root;
+        ExportButton.IsEnabled = true;
+        ShowView(_view);
+        DrawMap();
+    }
+
+    /// <summary>
+    /// Sizes of closed folders from the service, a batch at a time while it measures: they go into
+    /// the scan at once, and the tree and the map show them at most twice a second.
+    /// </summary>
+    internal void OnMeasuredBatch(IReadOnlyList<DiskMeasured> batch)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(new Action(() => OnMeasuredBatch(batch)));
+            return;
+        }
+        if (_scan == null || batch == null || batch.Count == 0 || _scan.ApplyMeasured(batch) == 0) { return; }
+        if (_measuredTimer == null)
+        {
+            _measuredTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(500) };
+            _measuredTimer.Tick += (_, _) => FlushMeasured();
+        }
+        if (!_measuredTimer.IsEnabled) { _measuredTimer.Start(); }
+    }
+
+    /// <summary>The tree and the map show the sizes measured so far; the tree keeps its open folders and its choice.</summary>
+    private void FlushMeasured()
+    {
+        _measuredTimer?.Stop();
+        if (_scan == null) { return; }
+        _rootRow?.Refresh();
+        DrawMap();
+    }
+
+    // --- The running scan ---------------------------------------------------------------------------
+
+    /// <summary>The views show the running scan from now on, at <see cref="LiveInterval"/>.</summary>
+    /// <param name="capacity">What the tree's shares are against: the drive's size (a folder scan: none yet).</param>
+    /// <param name="used">The drive's used space, for the file types' shares and the map's space not counted yet; 0 for a folder scan.</param>
+    private void StartLive(DiskLive live, long capacity, long used)
+    {
+        _live = live;
+        _liveCapacity = Math.Max(1, capacity);
+        _liveFolder = used <= 0;
+        _liveUsed = Math.Max(0, used);
+        _liveTallies = -1;
+        _sinceLiveMap.Reset();
+        if (_liveTimer == null)
+        {
+            // Background priority: input, layout and the helper's own timer go first.
+            _liveTimer = new DispatcherTimer(LivePriority, Dispatcher) { Interval = LiveInterval };
+            _liveTimer.Tick += (_, _) => OnLiveTick();
+        }
+        _liveTimer.Start();
+        ShowView(_view);
+    }
+
+    private void StopLive()
+    {
+        _liveTimer?.Stop();
+        _live = null;
+    }
+
+    /// <summary>
+    /// One look at the running scan: the rows made so far read their sizes again; only rows whose
+    /// size, mark or order changed tell the screen. The list shown (Largest files or File types)
+    /// merges the readers' latest copies, and the treemap is drawn again now and then. No work per
+    /// file: the readers keep the sizes and their own tallies.
+    /// </summary>
+    internal void OnLiveTick()
+    {
+        var live = _live;
+        if (live == null) { return; }
+        var clock = Stopwatch.StartNew();
+        var hadFocus = Tree.IsKeyboardFocusWithin;
+        var looked = live.TryLook(root =>
+        {
+            if (_rootRow == null || !ReferenceEquals(_rootRow.Node, root))
+            {
+                _rootRow = new DiskRow(root, _liveCapacity, null, live: true) { IsExpanded = true };
+                Tree.ItemsSource = new[] { _rootRow };
+            }
+            _rootRow.Refresh();
+            _mapFolder ??= root;
+            LiveLists(live, force: false);
+            ShowLiveViews();
+            if (MapView.Visibility == Visibility.Visible && (!_sinceLiveMap.IsRunning || _sinceLiveMap.Elapsed >= LiveMapInterval))
+            {
+                // Not while the pointer is on the map: a tile and its tooltip would go from under it.
+                // The size line says so, and the map is drawn as soon as the pointer leaves.
+                if (Map.IsMouseOver) { MapWaits(); }
+                else { DrawLiveMap(root); }
+            }
+        });
+        if (!looked) { return; }
+        LiveRefreshes++;
+        if (clock.Elapsed > LongestLiveRefresh) { LongestLiveRefresh = clock.Elapsed; }
+        // A row that moved can take the keyboard focus with it: it goes back to the chosen row.
+        if (hadFocus) { Dispatcher.BeginInvoke(new Action(KeepTreeFocus), DispatcherPriority.Loaded); }
+    }
+
+    /// <summary>
+    /// The list on screen (Largest files or File types) shows the files counted so far: merged from
+    /// the readers' copies when one of them gave a new one, the rows moved rather than made anew.
+    /// </summary>
+    private void LiveLists(DiskLive live, bool force)
+    {
+        var files = ReferenceEquals(_view, FilesTab);
+        var types = ReferenceEquals(_view, TypesTab);
+        if (!files && !types) { return; }
+        var version = live.TalliesVersion;
+        if (!force && version == _liveTallies) { return; }
+        _liveTallies = version;
+        var (largest, kinds) = live.Tallies();
+        // Both lists from the same merge, so a switch between them shows the same moment.
+        SyncFiles(largest);
+        SyncTypes(kinds, _liveFolder ? Math.Max(1, live.Root?.Allocated ?? 1) : Math.Max(1, _liveUsed));
+        LiveListRefreshes++;
+    }
+
+    /// <summary>Largest files shows <paramref name="files"/> in this order; a file shown before keeps its row.</summary>
+    private void SyncFiles(IEnumerable<DiskFile> files)
+    {
+        var kept = _fileRows?.ToDictionary(r => r.Key);
+        var rows = files.Select(f => DiskListRow.OfFile(f, k => kept != null && kept.TryGetValue(k, out var row) ? row : null)).ToList();
+        if (_fileRows == null || !ReferenceEquals(FilesList.ItemsSource, _fileRows))
+        {
+            _fileRows = new DiskMovingList<DiskListRow>(rows);
+            FilesList.ItemsSource = _fileRows;
+            return;
+        }
+        _fileRows.Sync(rows);
+    }
+
+    /// <summary>File types shows the largest types of <paramref name="types"/> against <paramref name="used"/>; a type shown before keeps its row.</summary>
+    private void SyncTypes(IEnumerable<DiskFileType> types, long used)
+    {
+        var kept = _typeRows?.ToDictionary(r => r.Key);
+        var rows = types.Take(TypesShown).Select(t => DiskListRow.OfType(t, used, k => kept != null && kept.TryGetValue(k, out var row) ? row : null)).ToList();
+        if (_typeRows == null || !ReferenceEquals(TypesList.ItemsSource, _typeRows))
+        {
+            _typeRows = new DiskMovingList<DiskListRow>(rows);
+            TypesList.ItemsSource = _typeRows;
+            return;
+        }
+        _typeRows.Sync(rows);
+    }
+
+    private void KeepTreeFocus()
+    {
+        if (Tree.IsKeyboardFocusWithin) { return; }
+        var now = Keyboard.FocusedElement as DependencyObject;
+        if (now != null && now is not Window && (now is not UIElement shown || shown.IsVisible)) { return; }
+        var chain = new Stack<DiskRow>();
+        for (var row = Tree.SelectedItem as DiskRow; row != null; row = row.Parent) { chain.Push(row); }
+        ItemsControl owner = Tree;
+        TreeViewItem item = null;
+        while (chain.Count > 0 && owner.ItemContainerGenerator.ContainerFromItem(chain.Pop()) is TreeViewItem next)
+        {
+            item = next;
+            owner = next;
+        }
+        if (item != null) { item.Focus(); }
+        else { Tree.Focus(); }
+    }
+
+    /// <summary>The scan's outcome, one fact per line.</summary>
+    private void ShowStatus()
+    {
+        if (_scan == null) { return; }
+        var lines = new List<string> { "Scan complete." };
+        var closed = _scan.Closed.Count;
+        var measured = _scan.Closed.Count(c => c.Measured);
+        if (closed > 0)
+        {
+            var line = Words.Count(closed, "folder") + " you cannot open: size only";
+            if (measured < closed)
+            {
+                line += " (" + (measured == 0 ? "no size" : (closed - measured).ToString(CultureInfo.InvariantCulture) + " without a size")
+                    + (_scan.ServiceNote != null ? ": " + _scan.ServiceNote : "") + ")";
+            }
+            lines.Add(line + ".");
+        }
+        if (_scan.Links > 0) { lines.Add(Words.Count(_scan.Links, "link") + " not followed."); }
+        if (_scan.NotReached > 0) { lines.Add(DiskSize.Text(_scan.NotReached) + " used by Windows or not reached."); }
+        Status.Text = string.Join(Environment.NewLine, lines);
+    }
+
+    // --- Views --------------------------------------------------------------------------------------
+
+    private void OnView(object sender, RoutedEventArgs e) => ShowView((Button)sender);
+
+    private void ShowView(Button view)
+    {
+        _view = view;
+        foreach (var tab in new[] { FoldersTab, FilesTab, TypesTab, MapTab })
+        {
+            tab.Tag = ReferenceEquals(tab, view) ? "Selected" : null;
+            System.Windows.Automation.AutomationProperties.SetItemStatus(tab, ReferenceEquals(tab, view) ? "Selected" : "");
+        }
+        // While a scan runs every view shows it as it grows (see ShowLiveViews); the empty text before a scan.
+        var shown = _scan != null;
+        Empty.Visibility = shown ? Visibility.Collapsed : Visibility.Visible;
+        Empty.Text = _emptyText;
+        FoldersView.Visibility = shown && ReferenceEquals(view, FoldersTab) ? Visibility.Visible : Visibility.Collapsed;
+        FilesView.Visibility = shown && ReferenceEquals(view, FilesTab) ? Visibility.Visible : Visibility.Collapsed;
+        TypesView.Visibility = shown && ReferenceEquals(view, TypesTab) ? Visibility.Visible : Visibility.Collapsed;
+        MapView.Visibility = (_wide ? shown || _live != null : shown && ReferenceEquals(view, MapTab)) ? Visibility.Visible : Visibility.Collapsed;
+        if (!shown && _live != null) { ShowLiveViews(); }
+        _selected = ReferenceEquals(view, FoldersTab) ? Tree.SelectedItem : ReferenceEquals(view, FilesTab) ? FilesList.SelectedItem : ReferenceEquals(view, MapTab) ? _mapFolder : null;
+        UpdateOpen();
+        if (_scan == null && _live != null)
+        {
+            // A list or the map shown while the scan runs is filled at once, not at the next look.
+            var live = _live;
+            live.TryLook(root =>
+            {
+                _mapFolder ??= root;
+                LiveLists(live, force: true);
+                ShowLiveViews();
+                if (ReferenceEquals(view, MapTab) || _wide) { DrawLiveMap(root); }
+            });
+            return;
+        }
+        if (ReferenceEquals(view, MapTab) || _wide) { DrawMap(); }
+    }
+
+    /// <summary>
+    /// While the scan runs: the chosen view once it has something to show; until then the card says
+    /// that the scan is counting (the tree before its first look, a list before its first files).
+    /// The treemap shows at once: it draws the space not counted yet from the start.
+    /// </summary>
+    private void ShowLiveViews()
+    {
+        var view = _view;
+        var folders = ReferenceEquals(view, FoldersTab);
+        var files = ReferenceEquals(view, FilesTab);
+        var types = ReferenceEquals(view, TypesTab);
+        var map = ReferenceEquals(view, MapTab) || _wide;
+        var rows = folders ? _rootRow != null : files ? _fileRows?.Count > 0 : types ? _typeRows?.Count > 0 : true;
+        Empty.Text = rows ? _emptyText : LiveEmptyText;
+        Empty.Visibility = rows ? Visibility.Collapsed : Visibility.Visible;
+        FoldersView.Visibility = rows && folders ? Visibility.Visible : Visibility.Collapsed;
+        FilesView.Visibility = rows && files ? Visibility.Visible : Visibility.Collapsed;
+        TypesView.Visibility = rows && types ? Visibility.Visible : Visibility.Collapsed;
+        MapView.Visibility = map ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>The treemap is due but the pointer is on it: the size line says it waits.</summary>
+    private void MapWaits()
+    {
+        _mapWaiting = true;
+        if (!MapSize.Text.EndsWith(MapWaitsText, StringComparison.Ordinal)) { MapSize.Text += MapWaitsText; }
+    }
+
+    /// <summary>The pointer left the treemap: a drawing that waited for it is made now.</summary>
+    private void OnMapLeave(object sender, MouseEventArgs e)
+    {
+        if (!_mapWaiting || _scan != null || _live == null) { return; }
+        _live.TryLook(DrawLiveMap);
+    }
+
+    private void OnTreeSelection(object sender, RoutedPropertyChangedEventArgs<object> e)
+    {
+        // What Open in File Explorer acts on follows the tree only while Folders is the view shown (beside the
+        // treemap, a tile chosen while Largest files or File types is shown keeps that view's selection).
+        if (ReferenceEquals(_view, FoldersTab))
+        {
+            _selected = e.NewValue;
+            UpdateOpen();
+        }
+        // Beside the tree, the treemap shows the folder chosen (or the folder it is in, when it holds no folders to show).
+        if (_wide && e.NewValue is DiskRow row)
+        {
+            var node = row.Node;
+            // A folder that holds folders to show is shown itself; the files row shows its own folder; any other
+            // folder (closed, a link, or with files only) shows the folder it is in.
+            var opens = !row.IsFiles && (node.Access is DiskAccess.Open or DiskAccess.Partial) && node.Folders.Count > 0;
+            var folder = opens || row.IsFiles ? node : node.Parent ?? node;
+            if (!ReferenceEquals(folder, _mapFolder))
+            {
+                _mapFolder = folder;
+                DrawMap();
+            }
+        }
+    }
+
+    /// <summary>The view's width changed: the treemap beside the other views from <see cref="EnterWide"/>, as four tabs below <see cref="LeaveWide"/>.</summary>
+    private void UpdateWide()
+    {
+        if (ActualWidth <= 0) { return; }
+        var wide = _wide ? ActualWidth >= LeaveWide : ActualWidth >= EnterWide;
+        if (wide == _wide) { return; }
+        _wide = wide;
+        MapColumn.Width = wide ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        Grid.SetColumn(MapView, wide ? 1 : 0);
+        MapView.Margin = wide ? new Thickness(12, 0, 0, 0) : new Thickness(0);
+        MapTab.Visibility = wide ? Visibility.Collapsed : Visibility.Visible;
+        // The treemap is no tab of its own beside the other views: Folders shows on the left instead.
+        var view = wide && ReferenceEquals(_view, MapTab) ? FoldersTab : _view;
+        if (wide && MapTab.IsKeyboardFocused) { FoldersTab.Focus(); }
+        ShowView(view);
+    }
+
+    /// <summary>
+    /// A tile chosen on the treemap beside the tree: the tree chooses the same folder, opening the
+    /// folders above it, so both show one selection. The keyboard focus stays on the treemap.
+    /// </summary>
+    private void SelectInTree(DiskNode node)
+    {
+        if (!_wide || _rootRow == null || node == null) { return; }
+        var path = new List<DiskNode>();
+        for (var current = node; current != null && !ReferenceEquals(current, _rootRow.Node); current = current.Parent) { path.Add(current); }
+        path.Reverse();
+        var row = _rootRow;
+        foreach (var step in path)
+        {
+            row.IsExpanded = true;
+            var next = row.Children.FirstOrDefault(r => !r.IsFiles && ReferenceEquals(r.Node, step));
+            if (next == null) { break; }
+            row = next;
+        }
+        row.IsSelected = true;
+        // The row in view in the tree, once the folders above it are laid out open.
+        Dispatcher.BeginInvoke(new Action(() => BringRowIntoView(row)), DispatcherPriority.Loaded);
+    }
+
+    /// <summary>Scrolls the tree to a row: each level's container is made (the tree is virtualized) and the last one brought into view.</summary>
+    private void BringRowIntoView(DiskRow row)
+    {
+        var chain = new List<DiskRow>();
+        for (var current = row; current != null; current = current.Parent) { chain.Add(current); }
+        chain.Reverse();
+        ItemsControl parent = Tree;
+        TreeViewItem item = null;
+        foreach (var step in chain)
+        {
+            parent.ApplyTemplate();
+            parent.UpdateLayout();
+            item = parent.ItemContainerGenerator.ContainerFromItem(step) as TreeViewItem;
+            if (item == null)
+            {
+                // A virtualized level: its panel makes the row's container when asked to show it.
+                var index = parent.Items.IndexOf(step);
+                if (index < 0) { return; }
+                if (FindPanel(parent) is VirtualizingStackPanel panel)
+                {
+                    panel.BringIndexIntoViewPublic(index);
+                    item = parent.ItemContainerGenerator.ContainerFromIndex(index) as TreeViewItem;
+                }
+                if (item == null) { return; }
+            }
+            parent = item;
+        }
+        item?.BringIntoView();
+    }
+
+    private static VirtualizingStackPanel FindPanel(DependencyObject parent)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is VirtualizingStackPanel panel) { return panel; }
+            if (FindPanel(child) is VirtualizingStackPanel found) { return found; }
+        }
+        return null;
+    }
+
+    /// <summary>On a narrow view Largest files puts the folder below the name; on a wide one, in a column of its own.</summary>
+    private void OnListsSize(object sender, SizeChangedEventArgs e)
+    {
+        var narrow = FilesView.ActualWidth < NarrowLists;
+        var template = (DataTemplate)FindResource(narrow ? "FileRowNarrow" : "FileRowWide");
+        if (ReferenceEquals(FilesList.ItemTemplate, template)) { return; }
+        FilesList.ItemTemplate = template;
+        FolderHeader.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+        FolderHeaderColumn.Width = narrow ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+        FileHeader.Text = narrow ? "File and folder" : "File";
+    }
+
+    private void OnListSelection(object sender, SelectionChangedEventArgs e)
+    {
+        _selected = FilesList.SelectedItem;
+        UpdateOpen();
+    }
+
+    /// <summary>The folder or file Open in File Explorer would show; null when the selection cannot be opened.</summary>
+    private string SelectedPath()
+    {
+        return _selected switch
+        {
+            DiskRow row when row.IsFiles => row.Node.Path,
+            DiskRow row when row.Node.Access is DiskAccess.Open or DiskAccess.Partial => row.Node.Path,
+            DiskListRow file => file.Path,
+            DiskNode node when node.Access is DiskAccess.Open or DiskAccess.Partial => node.Path,
+            _ => null,
+        };
+    }
+
+    /// <summary>The folder Scan this folder only would scan: an open folder of the tree or the map, other than the scan's own top.</summary>
+    private string SelectedFolder()
+    {
+        var node = _selected switch
+        {
+            DiskRow row when !row.IsFiles => row.Node,
+            DiskNode n => n,
+            _ => null,
+        };
+        return node != null && node.Access is DiskAccess.Open or DiskAccess.Partial && _scan != null && !ReferenceEquals(node, _scan.Root) ? node.Path : null;
+    }
+
+    private void UpdateOpen()
+    {
+        OpenButton.IsEnabled = SelectedPath() != null;
+        ScanFolderButton.IsEnabled = !Scanning && SelectedFolder() != null;
+    }
+
+    private void OnOpen(object sender, RoutedEventArgs e)
+    {
+        var path = SelectedPath();
+        if (path == null) { return; }
+        var explorer = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        var file = _selected is DiskListRow;
+        try { Process.Start(new ProcessStartInfo(explorer, (file ? "/select,\"" : "\"") + path + "\"") { UseShellExecute = false })?.Dispose(); }
+        catch (Win32Exception ex) { Status.Text = "File Explorer could not be opened: " + ex.Message; }
+    }
+
+    private async void OnExport(object sender, RoutedEventArgs e)
+    {
+        var scan = _scan;
+        if (scan == null) { return; }
+        ExportButton.IsEnabled = false;
+        var label = scan.IsFolder ? scan.Drive : DriveOf(scan.Drive)?.Label ?? scan.Drive;
+        var version = Version;
+        var path = await Task.Run(() =>
+        {
+            try
+            {
+                var now = DateTimeOffset.Now;
+                var html = DiskReport.Build(scan, label, now, version);
+                var target = UserFiles.FreeName(UserFiles.Downloads(), DiskReport.FileName(now.LocalDateTime), ".html");
+                File.WriteAllText(target, html, new UTF8Encoding(false));
+                return target;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        });
+        ExportButton.IsEnabled = true;
+        if (path == null)
+        {
+            Status.Text = "The page could not be saved to your Downloads folder.";
+            return;
+        }
+        var explorer = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        try { Process.Start(new ProcessStartInfo(explorer, "/select,\"" + path + "\"") { UseShellExecute = false })?.Dispose(); } catch (Win32Exception) { }
+        Status.Text = "Saved to your Downloads folder as " + System.IO.Path.GetFileName(path) + ". Open it in your browser, or give it to your IT support.";
+    }
+
+    private void OnPopOut(object sender, RoutedEventArgs e) => PopOutRequested?.Invoke(this, EventArgs.Empty);
+
+    // --- Treemap ------------------------------------------------------------------------------------
+
+    private void OnMapSize(object sender, SizeChangedEventArgs e) => DrawMap();
+
+    /// <summary>A choice on the treemap is what Open acts on: on its own tab, or beside Folders (whose tree then chooses the same folder).</summary>
+    private bool MapActsOnOpen => !_wide || ReferenceEquals(_view, FoldersTab);
+
+    private void OnMapUp(object sender, RoutedEventArgs e)
+    {
+        if (_mapFolder?.Parent == null) { return; }
+        _mapFolder = _mapFolder.Parent;
+        if (MapActsOnOpen)
+        {
+            _selected = _mapFolder;
+            UpdateOpen();
+        }
+        DrawMap();
+        SelectInTree(_mapFolder);
+    }
+
+    private void OnMapPathSize(object sender, SizeChangedEventArgs e)
+    {
+        if (_mapFolder != null) { MapPath.Text = DiskText.ShortFolder(_mapFolder.Path, MapPathChars()); }
+    }
+
+    // About as many characters as the path's line holds.
+    private int MapPathChars() => Math.Max(16, (int)(MapPath.ActualWidth / 6.5));
+
+    /// <summary>The treemap of the scan's result, or of the running scan as it is now.</summary>
+    private void DrawMap()
+    {
+        if (_scan != null)
+        {
+            DrawMap(_scan.Root, DiskMap.Tiles(_scan, _mapFolder, _measuring), live: false);
+            return;
+        }
+        var live = _live;
+        if (live == null)
+        {
+            Map.Children.Clear();
+            return;
+        }
+        // Inside the scan's gate, as the tree: never while the scan puts the finished tree in order.
+        live.TryLook(DrawLiveMap);
+    }
+
+    /// <summary>The treemap of the running scan: the folders' sizes so far, and the drive's used space not counted yet striped.</summary>
+    private void DrawLiveMap(DiskNode root)
+    {
+        _sinceLiveMap.Restart();
+        LiveMapDraws++;
+        var notCounted = _liveFolder ? 0 : Math.Max(0, _liveUsed - root.Allocated);
+        DrawMap(root, DiskMap.Tiles(root, _mapFolder, notCounted, DiskMap.NotCountedYet), live: true);
+    }
+
+    /// <summary>
+    /// Draws the folder shown as tiles whose areas follow their sizes. Each folder below the top
+    /// keeps its colour as the map goes into it; files are grey, and what is closed or not reached
+    /// is striped. The tiles take the keyboard focus in size order.
+    /// </summary>
+    private void DrawMap(DiskNode root, List<DiskTile> tiles, bool live)
+    {
+        // A redraw (a measured size came in, the scan counted more) keeps the focus on the same tile.
+        var hadFocus = Map.IsKeyboardFocusWithin;
+        var focused = (Keyboard.FocusedElement as Button)?.Tag as DiskTile;
+        Map.Children.Clear();
+        if (_mapFolder == null || MapView.Visibility != Visibility.Visible || Map.ActualWidth < 20 || Map.ActualHeight < 20) { return; }
+        var folder = _mapFolder;
+        MapPath.Text = DiskText.ShortFolder(folder.Path, MapPathChars());
+        MapPath.ToolTip = folder.Path;
+        // The folder's size is read once: while the scan runs it grows between two reads.
+        var folderSize = folder.Allocated;
+        _mapWaiting = false;
+        MapSize.Text = DiskSize.Text(folderSize) + (live && !folder.Finished ? " so far" : "");
+        MapUp.IsEnabled = folder.Parent != null;
+        if (tiles.Count == 0) { return; }
+        var rects = Treemap.Layout(tiles.Select(t => (double)t.Bytes).ToList(), new Rect(0, 0, Map.ActualWidth, Map.ActualHeight), DiskMap.Whole(folderSize, tiles));
+        if (ReferenceEquals(folder, root)) { _hues.Assign(tiles.Where(t => t.Kind is DiskTileKind.Folder or DiskTileKind.Closed).Select(t => t.Node)); }
+        var palette = DiskMapPalette.From(key => Map.TryFindResource(key), SystemParameters.HighContrast);
+        var focus = Map.TryFindResource("FocusOutline") as Style;
+        Brush hatched = null;
+        Button first = null;
+        Button again = null;
+        for (var i = 0; i < tiles.Count && i < rects.Count; i++)
+        {
+            var tile = tiles[i];
+            var rect = rects[i];
+            if (rect.Width < 2 || rect.Height < 2) { continue; }
+            var fill = tile.Kind switch
+            {
+                DiskTileKind.Folder => Frozen(palette.Fill(_hues.Of(DiskMap.TopOf(tile.Node, root)), DiskMap.Depth(tile.Node, root), i)),
+                DiskTileKind.Files => Frozen(palette.Neutral),
+                _ => hatched ??= palette.Hatched(),
+            };
+            var size = DiskSize.Text(tile.Bytes);
+            var node = tile.Node;
+            var canOpen = tile.Kind == DiskTileKind.Folder && node.Access is DiskAccess.Open or DiskAccess.Partial && node.Folders.Count > 0;
+            var button = new Button
+            {
+                Width = Math.Max(0, rect.Width - 2),
+                Height = Math.Max(0, rect.Height - 2),
+                Cursor = Cursors.Hand,
+                TabIndex = i,
+                Tag = tile,
+                FocusVisualStyle = focus,
+                ToolTip = TileTip(tile, folder, size, live),
+                Template = TileTemplate(fill, palette.Plain),
+                Content = rect.Width > 60 && rect.Height > 30 ? TileText(tile.Name + Environment.NewLine + size) : null,
+            };
+            System.Windows.Automation.AutomationProperties.SetName(button, tile.Name + ", " + size);
+            System.Windows.Automation.AutomationProperties.SetHelpText(button, tile.Kind switch
+            {
+                DiskTileKind.Rest when live => "Used space the scan has not counted yet. It cannot be opened.",
+                DiskTileKind.Rest => "Space the scan could not put in a folder. It cannot be opened.",
+                DiskTileKind.Closed => "A folder you cannot open: its size only.",
+                DiskTileKind.Files => "The files directly in this folder. Selects the folder for Open in File Explorer.",
+                _ when canOpen => "Shows the folders in this folder.",
+                _ => "Selects this folder for Open in File Explorer.",
+            });
+            if (tile.Kind != DiskTileKind.Rest)
+            {
+                button.Click += (_, _) =>
+                {
+                    // Beside another view the treemap leaves what Open acts on to that view (and to the tree below).
+                    if (MapActsOnOpen)
+                    {
+                        _selected = node;
+                        UpdateOpen();
+                    }
+                    if (canOpen)
+                    {
+                        _mapFolder = node;
+                        DrawMap();
+                    }
+                    SelectInTree(node);
+                };
+            }
+            Canvas.SetLeft(button, rect.X + 1);
+            Canvas.SetTop(button, rect.Y + 1);
+            Map.Children.Add(button);
+            first ??= button;
+            if (focused != null && ReferenceEquals(focused.Node, node) && focused.Kind == tile.Kind) { again = button; }
+        }
+        // Going into a folder with the keyboard keeps the focus on the map.
+        if (hadFocus) { (again ?? first)?.Focus(); }
+    }
+
+    private static string TileTip(DiskTile tile, DiskNode folder, string size, bool live) => tile.Kind switch
+    {
+        DiskTileKind.Files => folder.Path + " (files in this folder)" + Environment.NewLine + size,
+        DiskTileKind.Rest when live => tile.Name + Environment.NewLine + size + Environment.NewLine
+            + "The drive's used space the scan has not counted yet. It shrinks as the scan goes on; what is left at the end is Windows' own space and folders you cannot open.",
+        DiskTileKind.Rest => tile.Name + Environment.NewLine + size + Environment.NewLine
+            + "The drive's used space that is in no folder the scan could read: folders you cannot open that have no size yet, and Windows' own space (such as the file table and restore points).",
+        _ => tile.Node.Path + Environment.NewLine + size + (DiskReport.Note(tile.Node) is string note ? " · " + note : "")
+            + (live && tile.Kind == DiskTileKind.Folder && !tile.Node.Finished ? Environment.NewLine + "Still counting." : ""),
+    };
+
+    /// <summary>A tile's name and size, in the theme's text colour (also after a change of theme).</summary>
+    private static TextBlock TileText(string text)
+    {
+        var block = new TextBlock { Text = text, FontSize = 11, Margin = new Thickness(6, 4, 6, 4), TextTrimming = TextTrimming.CharacterEllipsis };
+        block.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
+        return block;
+    }
+
+    private static ControlTemplate TileTemplate(Brush fill, bool border)
+    {
+        var chrome = new FrameworkElementFactory(typeof(Border));
+        chrome.SetValue(Border.BackgroundProperty, fill);
+        chrome.SetValue(Border.CornerRadiusProperty, new CornerRadius(3));
+        if (border)
+        {
+            chrome.SetResourceReference(Border.BorderBrushProperty, "TextPrimary");
+            chrome.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+        }
+        var content = new FrameworkElementFactory(typeof(ContentPresenter));
+        content.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Left);
+        content.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Top);
+        chrome.AppendChild(content);
+        return new ControlTemplate(typeof(Button)) { VisualTree = chrome };
+    }
+}
+
+/// <summary>A squarified treemap: rectangles whose areas follow the sizes, as close to squares as the sizes allow.</summary>
+internal static class Treemap
+{
+    /// <param name="whole">The size the whole area stands for; more than the sizes' sum leaves the rest of the area empty.</param>
+    public static List<Rect> Layout(IList<double> sizes, Rect bounds, double whole = 0)
+    {
+        var result = new List<Rect>();
+        var total = Math.Max(sizes.Sum(), whole);
+        if (sizes.Count == 0 || total <= 0 || bounds.Width <= 0 || bounds.Height <= 0) { return result; }
+        var scale = bounds.Width * bounds.Height / total;
+        var areas = sizes.Select(s => s * scale).ToList();
+        var free = bounds;
+        var start = 0;
+        while (start < areas.Count)
+        {
+            var side = Math.Min(free.Width, free.Height);
+            var end = start + 1;
+            var best = Worst(areas, start, end, side);
+            while (end < areas.Count)
+            {
+                var next = Worst(areas, start, end + 1, side);
+                if (next > best) { break; }
+                best = next;
+                end++;
+            }
+            var rowArea = 0.0;
+            for (var i = start; i < end; i++) { rowArea += areas[i]; }
+            var horizontal = free.Width >= free.Height;
+            var thickness = side > 0 ? rowArea / side : 0;
+            var offset = 0.0;
+            for (var i = start; i < end; i++)
+            {
+                var length = thickness > 0 ? areas[i] / thickness : 0;
+                result.Add(horizontal
+                    ? new Rect(free.X, free.Y + offset, thickness, length)
+                    : new Rect(free.X + offset, free.Y, length, thickness));
+                offset += length;
+            }
+            free = horizontal
+                ? new Rect(free.X + thickness, free.Y, Math.Max(0, free.Width - thickness), free.Height)
+                : new Rect(free.X, free.Y + thickness, free.Width, Math.Max(0, free.Height - thickness));
+            start = end;
+        }
+        return result;
+    }
+
+    private static double Worst(IList<double> areas, int start, int end, double side)
+    {
+        double sum = 0, max = 0, min = double.MaxValue;
+        for (var i = start; i < end; i++)
+        {
+            sum += areas[i];
+            max = Math.Max(max, areas[i]);
+            min = Math.Min(min, areas[i]);
+        }
+        if (sum <= 0 || min <= 0) { return double.MaxValue; }
+        var s2 = side * side;
+        var sum2 = sum * sum;
+        return Math.Max(s2 * max / sum2, sum2 / (s2 * min));
+    }
+}

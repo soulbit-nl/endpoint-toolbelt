@@ -9,9 +9,11 @@ using System.Text;
 using System.Threading;
 using System.Xml;
 using EndpointToolbelt.Engine;
+using EndpointToolbelt.Engine.Diagnosis;
 using EndpointToolbelt.Engine.Ime;
 using EndpointToolbelt.Engine.Support;
 using EndpointToolbelt.Platform;
+using EndpointToolbelt.Protocol;
 using Xunit;
 
 namespace EndpointToolbelt.Tests;
@@ -35,6 +37,16 @@ internal sealed class TestPackage : SupportPackage
     public Func<List<ProfileErrorRow>> OnProfileErrors { get; set; }
     public Func<List<EspRow>> OnEspState { get; set; }
     public Func<MsiAppReadout> OnReadMsiApps { get; set; }
+
+    /// <summary>The issues of one table; null answers as the package would.</summary>
+    public Func<string, IEnumerable<DiagnosisIssue>> OnTableIssues { get; set; }
+    public Func<IReadOnlyList<(string Id, Func<DeviceAreaFacts, DiagnosisArea> Build)>, IReadOnlyList<(string Id, Func<DeviceAreaFacts, DiagnosisArea> Build)>> OnAreaBuilders { get; set; }
+    public Func<DiagnosisDevice> OnHeaderDevice { get; set; }
+
+    internal override IEnumerable<DiagnosisIssue> TableIssues(string table) => OnTableIssues?.Invoke(table) ?? base.TableIssues(table);
+    internal override IReadOnlyList<(string Id, Func<DeviceAreaFacts, DiagnosisArea> Build)> AreaBuilders() =>
+        OnAreaBuilders != null ? OnAreaBuilders(base.AreaBuilders()) : base.AreaBuilders();
+    internal override DiagnosisDevice HeaderDevice(string enrollment) => OnHeaderDevice != null ? OnHeaderDevice() : base.HeaderDevice(enrollment);
 
     public override MsiAppReadout ReadMsiApps() => OnReadMsiApps != null ? OnReadMsiApps() : base.ReadMsiApps();
     public override bool ToolExists(string path) => OnToolExists != null ? OnToolExists(path) : base.ToolExists(path);
@@ -383,7 +395,7 @@ public class EngineSupportPackageTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(output, "package")));
         // AgentExecutor.log is taken out of MDMDiagnostics.zip and is in IMELogs once, by the
         // package rules; the package has its index.
-        Assert.Equal(new[] { "dsregcmd_status.txt", "EndpointToolbelt/EndpointToolbelt.log", "EndpointToolbelt/EndpointToolbeltService.log", "IMELogs/AgentExecutor.log", "IMELogs/AppWorkload.log", "IntuneState.xlsx", "MDMDiagnostics.zip", "PackageIndex.txt", "Remediations.csv", "Win32AppState.csv" },
+        Assert.Equal(new[] { "diagnosis/analysis.json", "dsregcmd_status.txt", "EndpointToolbelt/EndpointToolbelt.log", "EndpointToolbelt/EndpointToolbeltService.log", "IMELogs/AgentExecutor.log", "IMELogs/AppWorkload.log", "IntuneState.xlsx", "MDMDiagnostics.zip", "PackageIndex.txt", "Remediations.csv", "Win32AppState.csv" },
             ZipNames(Path.Combine(output, SupportPackage.PackageName)));
         using (var package2 = ZipFile.OpenRead(Path.Combine(output, SupportPackage.PackageName)))
         using (var inner = new ZipArchive(package2.GetEntry("MDMDiagnostics.zip").Open(), ZipArchiveMode.Read))

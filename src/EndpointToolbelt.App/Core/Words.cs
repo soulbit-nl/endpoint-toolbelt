@@ -12,6 +12,10 @@ public static class Words
     public static string Count(int count, string singular, string plural = null)
         => count.ToString(CultureInfo.InvariantCulture) + " " + (count == 1 ? singular : plural ?? singular + "s");
 
+    /// <summary>A large count with thousands separators ("12,345 files").</summary>
+    public static string Count(long count, string singular, string plural = null)
+        => count.ToString("N0", CultureInfo.InvariantCulture) + " " + (count == 1 ? singular : plural ?? singular + "s");
+
     /// <summary>
     /// The one word for a warning, everywhere: Home's severity line and a row's badge
     /// (in capitals, <see cref="WarningBadge"/>), Recent runs, and every count ("1 warning"). A noun, never
@@ -111,7 +115,7 @@ public static class RunWords
         ResultCode.ServiceUnavailable => "not started: the service is not available",
         ResultCode.ProtocolMismatch => "not started: the app and the service are different versions",
         ResultCode.ServerIdentityMismatch => "not started: the connection did not come from the service",
-        ResultCode.Busy => "not started: another action was running",
+        ResultCode.Busy => "not started: a conflicting action was running",
         ResultCode.ConfirmationRequired => "not started: confirmation needed",
         ResultCode.RateLimited => "not started: started too often",
         ResultCode.MultiSessionBlocked => "not started: other users are signed in",
@@ -134,7 +138,8 @@ public static class RunWords
         if (outcome.Result == ResultCode.Completed && outcome.ExitCode.HasValue)
         {
             var exit = outcome.ExitCode.Value;
-            words = Exit(exit) ?? "finished with code " + Code(exit);
+            // An information result says so, as the history does.
+            words = exit == EngineExitCode.Success && ResultPresenter.InfoResult(outcome) ? "completed (INFO)" : Exit(exit) ?? "finished with code " + Code(exit);
             codes = "exit " + Code(exit);
         }
         else
@@ -200,7 +205,7 @@ public static class RunWords
                 : action == OneDriveReset.HistoryName ? OneDriveReset.ResultWords(fields[2])
                 : null;
             // An exit 2 whose findings were only OK or INFO: completed, not "with warnings".
-            if (words == null && first == EngineExitCode.Warnings && fields[2] == ResultPresenter.HistoryInfo) { words = "completed (INFO)"; }
+            if (words == null && (first == EngineExitCode.Warnings || first == EngineExitCode.Success) && fields[2] == ResultPresenter.HistoryInfo) { words = "completed (INFO)"; }
             if (words != null) { return words + " (" + first.ToString(CultureInfo.InvariantCulture) + ", reference " + fields[1] + ")"; }
         }
         // The tools that run in the app (ToolOutcome codes).

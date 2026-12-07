@@ -20,7 +20,13 @@ public static class ProductInfo
     public const string NameWithPublisher = DisplayName + " by " + Publisher;
     /// <summary>One line on what the product does, below the name. Intune only as an adjective.</summary>
     public const string Description = "Self-service repair for Intune-managed Windows devices";
+    /// <summary>The copyright line, as in the licence file: the holder is the publisher's company (its name ends with a full stop).</summary>
+    public const string Copyright = "Copyright (c) 2026 " + PublisherCompany;
     public const string TrademarkNotice = "Microsoft, Intune and Windows are trademarks of the Microsoft group of companies.";
+    /// <summary>The publisher's company, which holds its name and logo as trademarks.</summary>
+    public const string PublisherCompany = Publisher + " Software B.V.";
+    /// <summary>The publisher's name and logo are its trademarks: the MIT License covers the code, not them.</summary>
+    public const string PublisherTrademarkNotice = "The " + Publisher + " name and logo are trademarks of " + PublisherCompany + " and are not covered by the MIT License.";
 
     /// <summary>
     /// The publisher's site, linked from the About dialog: SoulBit's own redirect for this product,

@@ -13,10 +13,10 @@ namespace EndpointToolbelt.App.Core;
 public static class DeviceSettingRows
 {
     /// <summary>Clock: OK below this offset, Check from it.</summary>
-    public const double ClockCheckSeconds = 60;
+    public const double ClockCheckSeconds = DiagnosisRules.ClockCheckSeconds;
 
     /// <summary>Clock: Problem from this offset, Kerberos' default tolerance.</summary>
-    public const double ClockProblemSeconds = 300;
+    public const double ClockProblemSeconds = DiagnosisRules.ClockProblemSeconds;
 
     /// <summary>Defender: security intelligence older than this many days is Check, older than the second a Problem.</summary>
     public const int DefenderCheckDays = 3;
@@ -32,9 +32,13 @@ public static class DeviceSettingRows
         var unknown = new List<string>();
         void Judge(string name, string token, string good)
         {
-            if (token == good) { return; }
-            if (token == null || token == "unknown") { unknown.Add(name); return; }
-            off.Add(name + " " + Word(token));
+            // The rule is shared with the device diagnosis's areas.
+            switch (DiagnosisRules.Setting(token, good))
+            {
+                case DiagnosisVerdicts.Ok: return;
+                case DiagnosisVerdicts.Unknown: unknown.Add(name); return;
+                default: off.Add(name + " " + Word(token)); return;
+            }
         }
         Judge("BitLocker", c.BitLocker, "on");
         Judge("Secure Boot", c.SecureBoot, "on");
@@ -98,7 +102,7 @@ public static class DeviceSettingRows
             // An MDM error that names no setting (enrollment, a sync) is not a profile failure:
             // it stays in the report and the support package, not on this row.
             var ok = HealthChecks.Make(HealthChecks.Profiles, HealthStatus.Pass, "No failed settings in the last 7 days");
-            ok.ReportDetail = "No failed settings in the last 7 days; " + Words.Count(p.Errors, "other MDM error") + warnings + " (MDM admin log)" + AlreadySucceededReport(p);
+            ok.ReportDetail = "No failed settings in the last 7 days; " + Words.Count(p.Errors, "other MDM error") + warnings + " (MDM admin log)" + OfficeReport(p);
             return ok;
         }
         // Plain names ("Windows Hello PIN: lowercase letters"), separated by semicolons because a
@@ -111,17 +115,17 @@ public static class DeviceSettingRows
         var row = HealthChecks.Make(HealthChecks.Profiles, HealthStatus.Warn, detail);
         row.ReportDetail = Words.Count(p.Errors, "error") + warnings + " in the last 7 days (MDM admin log)"
             + "; settings: " + string.Join("; ", settings.Select((s, i) => Named(s, SettingNames.WithToken) + When(i, t => ToolRuns.FullWhen(t, TimeZoneInfo.Local)))) + notApplicableReport
-            + AlreadySucceededReport(p);
+            + OfficeReport(p);
         return row;
     }
 
     /// <summary>
-    /// For the report only: failed commands on an Office installation whose own status says it
-    /// succeeded (the MDM client sends it again), which are no failed setting.
+    /// For the report only: errors on a Microsoft 365 Apps installation, which the work apps judge (Office is an
+    /// app, not a setting) and this row does not count.
     /// </summary>
-    internal static string AlreadySucceededReport(ProfileErrorsReadout p)
-        => p.AlreadySucceeded > 0
-            ? "; " + Words.Count(p.AlreadySucceeded, "failed command") + " on an Office installation that succeeded on this device (not counted)"
+    internal static string OfficeReport(ProfileErrorsReadout p)
+        => p.OfficeInstallation > 0
+            ? "; " + Words.Count(p.OfficeInstallation, "MDM event") + " on the Microsoft 365 Apps installation (judged with the work apps, not counted here)"
             : "";
 
     /// <summary>The hint of a profiles row whose only failed settings cannot apply on this machine.</summary>
@@ -185,7 +189,7 @@ public static class DeviceSettingRows
             return unknown;
         }
         var abs = Math.Abs(offset);
-        var state = abs < ClockCheckSeconds ? HealthStatus.Pass : abs < ClockProblemSeconds ? HealthStatus.Warn : HealthStatus.Fail;
+        var state = HealthChecks.StatusOf(DiagnosisRules.ClockOffset(offset));
         var text = abs < 1 ? "Less than a second off" : abs < ClockCheckSeconds
             ? string.Format(CultureInfo.InvariantCulture, "{0:0} seconds off", abs)
             : Words.Count((int)Math.Round(abs / 60), "minute") + " off";

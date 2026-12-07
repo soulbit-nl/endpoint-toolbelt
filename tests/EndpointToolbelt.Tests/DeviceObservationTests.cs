@@ -136,37 +136,33 @@ public class DeviceObservationTests
     }
 
     [Fact]
-    public void A_failed_command_on_an_Office_installation_that_succeeded_is_no_failed_setting()
+    public void A_command_on_an_Office_installation_is_no_failed_setting_whatever_its_status()
     {
-        // The MDM client sends an Office installation again and logs an error, while the Office CSP's
-        // own status of that installation says it succeeded (FinalStatus 70; 60 is failed).
-        (int, int?, IEnumerable<object>) Event(string path) => (2, 4, new object[] { path, -2102722558 });
+        // Microsoft 365 Apps is an app: the work apps judge its installation with the Office CSP's own status,
+        // so an error or warning on its Installation node never makes a failed setting, succeeded or not.
+        (int, int?, IEnumerable<object>) Event(int level, string path) => (level, 4, new object[] { path, -2102722558 });
         var events = new List<(int Level, int? ProcessId, IEnumerable<object> Values)>
         {
-            Event("./Vendor/MSFT/Office/Installation/install-one/install"),
-            Event("./Device/Vendor/MSFT/Office/Installation/install-two/install"),
-            Event("./Vendor/MSFT/Office/Installation/install-three"),
-            Event("./Vendor/MSFT/Policy/Config/Defender/AllowRealtimeMonitoring"),
+            Event(2, "./Vendor/MSFT/Office/Installation/install-one/install"),
+            Event(2, "./Device/Vendor/MSFT/Office/Installation/install-two/install"),
+            Event(1, "./User/Vendor/MSFT/Office/Installation/install-three"),
+            Event(3, "./Vendor/MSFT/Office/Installation/CurrentStatus"),
+            Event(2, "./Vendor/MSFT/Policy/Config/Defender/AllowRealtimeMonitoring"),
         };
-        var status = new Dictionary<string, object> { ["install-one"] = 70, ["install-two"] = 60 };
-        object FinalStatus(string id) => status.TryGetValue(id, out var v) ? v : null;
-        var summary = ProfileErrorsProbe.SummarizeTimed(events.Select(e => (e.Item1, e.Item2, e.Item3, (DateTime?)null)), _ => true,
-            succeeded: path => ProfileErrorsProbe.OfficeInstallationSucceeded(path, FinalStatus));
-        Assert.Equal(1, summary.AlreadySucceeded);
-        // A failed installation and one without a status stay failed settings, as does any other setting.
-        Assert.Equal(3, summary.Errors);
-        Assert.Equal(3, summary.Settings.Count);
-        Assert.DoesNotContain(summary.Settings, s => s.Contains("install-one"));
+        var summary = ProfileErrorsProbe.SummarizeTimed(events.Select(e => (e.Item1, e.Item2, e.Item3, (DateTime?)null)), _ => true);
+        Assert.Equal(4, summary.OfficeInstallation);
+        Assert.Equal(1, summary.Errors);
+        Assert.Equal(0, summary.Warnings);
+        Assert.DoesNotContain(summary.Settings, s => s.IndexOf("Office", StringComparison.OrdinalIgnoreCase) >= 0);
 
-        Assert.Equal("install-one", ProfileErrorsProbe.OfficeInstallationId("./Vendor/MSFT/Office/Installation/install-one/install"));
-        Assert.Null(ProfileErrorsProbe.OfficeInstallationId("./Vendor/MSFT/Office/Installation/..\\other/install"));
-        Assert.Null(ProfileErrorsProbe.OfficeInstallationId("./Vendor/MSFT/Policy/Config/Defender/AllowRealtimeMonitoring"));
-        Assert.True(ProfileErrorsProbe.OfficeInstallationSucceeded("./Vendor/MSFT/Office/Installation/x/install", _ => "70"));
-        Assert.False(ProfileErrorsProbe.OfficeInstallationSucceeded("./Vendor/MSFT/Office/Installation/x/install", _ => 0));
+        Assert.True(ProfileErrorsProbe.OfficeInstallation("./Vendor/MSFT/Office/Installation/x/install"));
+        Assert.False(ProfileErrorsProbe.OfficeInstallation("./Vendor/MSFT/Office/Other"));
+        Assert.False(ProfileErrorsProbe.OfficeInstallation("./Vendor/MSFT/Policy/Config/Defender/AllowRealtimeMonitoring"));
+        Assert.False(ProfileErrorsProbe.OfficeInstallation(null));
 
-        // The row names it as a user knows it, and the report counts the commands left out.
-        Assert.Equal("Installing Office (Microsoft 365 Apps)", SettingNames.Friendly("Office/Installation/install"));
-        Assert.Contains("1 failed command on an Office installation that succeeded on this device (not counted)", DeviceSettingRows.AlreadySucceededReport(new ProfileErrorsReadout { AlreadySucceeded = 1 }));
+        // The report says where they went; the row itself does not count them.
+        Assert.Contains("1 MDM event on the Microsoft 365 Apps installation (judged with the work apps, not counted here)", DeviceSettingRows.OfficeReport(new ProfileErrorsReadout { OfficeInstallation = 1 }));
+        Assert.Equal("", DeviceSettingRows.OfficeReport(new ProfileErrorsReadout()));
     }
 
     [Fact]

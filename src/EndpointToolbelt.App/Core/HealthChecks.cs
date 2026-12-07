@@ -20,6 +20,12 @@ public sealed class HealthResult
     public string Detail { get; set; }
     public string Hint { get; set; }
 
+    /// <summary>
+    /// The row's outcome as a fixed word for the support package's user diagnosis, never a host
+    /// name (the connection row: reachable, inspected, userOnly, redirected, blocked or unknown); null for other rows.
+    /// </summary>
+    public string Outcome { get; set; }
+
     /// <summary>The detail as the device report shows it (with technical sources); the screen detail when not set.</summary>
     public string ReportDetail
     {
@@ -115,6 +121,12 @@ public sealed class HealthResult
     /// never offers Retry work apps and settings: no fix link, no step, nothing in a ticket.
     /// </summary>
     public bool ImeNotInstalled { get; set; }
+
+    /// <summary>
+    /// The row's step is the user's own, done in Windows rather than by a tool of this app (set up a PIN
+    /// for Windows Hello): Home makes it its main finding although the row has no fix.
+    /// </summary>
+    public bool UserStep { get; set; }
 }
 
 /// <summary>
@@ -173,17 +185,8 @@ public sealed class DsregInfo
     public DateTime? PrtExpiresUtc { get; set; }
     public string[] Lines { get; set; } = Array.Empty<string>();
 
-    private static readonly string[] DsregTimeFormats = { "yyyy-MM-dd HH:mm:ss.fff", "yyyy-MM-dd HH:mm:ss" };
-
     /// <summary>A dsregcmd time such as "2026-10-16 10:12:34.000 UTC"; null for anything else.</summary>
-    public static DateTime? ParseDsregUtc(string value)
-    {
-        if (string.IsNullOrWhiteSpace(value)) { return null; }
-        var text = value.Trim();
-        if (text.EndsWith(" UTC", StringComparison.OrdinalIgnoreCase)) { text = text.Substring(0, text.Length - 4); }
-        return DateTime.TryParseExact(text, DsregTimeFormats, CultureInfo.InvariantCulture,
-            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var utc) ? utc : null;
-    }
+    public static DateTime? ParseDsregUtc(string value) => Protocol.DiagnosisRules.DsregUtc(value);
 
     public static DsregInfo Parse(IEnumerable<string> lines)
     {
@@ -305,8 +308,16 @@ public static class HealthChecks
         _ => name,
     };
 
-    public const int CertificateProblemDays = 30;
-    public const int CertificateCheckDays = 60;
+    public const int CertificateProblemDays = Protocol.DiagnosisRules.CertificateProblemDays;
+    public const int CertificateCheckDays = Protocol.DiagnosisRules.CertificateCheckDays;
+
+    /// <summary>A verdict of the shared rules as a row's status.</summary>
+    internal static HealthStatus StatusOf(string verdict) => verdict switch
+    {
+        Protocol.DiagnosisVerdicts.Ok => HealthStatus.Pass,
+        Protocol.DiagnosisVerdicts.Problem => HealthStatus.Fail,
+        _ => HealthStatus.Warn,
+    };
 
     /// <summary>
     /// Runs every check. <paramref name="status"/> is the service's status, or null when the
@@ -337,7 +348,7 @@ public static class HealthChecks
         else
         {
             var age = now - lastSync.Value;
-            var state = age.TotalHours <= 24 ? HealthStatus.Pass : age.TotalDays <= 7 ? HealthStatus.Warn : HealthStatus.Fail;
+            var state = StatusOf(Protocol.DiagnosisRules.Age(age));
             // The log it came from is for IT support: in the device report, not on screen.
             var from = string.IsNullOrWhiteSpace(status.LastSyncSource) ? "MDM session log" : status.LastSyncSource;
             var row = Make(LastSync, state, string.Format(CultureInfo.InvariantCulture, "{0} ({1})", TimeText.InLocalTime(lastSync.Value), TimeText.Age(age)));
@@ -372,8 +383,8 @@ public static class HealthChecks
                 // gets close to expiry means renewal is failing: expired or under 30 days is a
                 // problem, under 60 days needs attention. Whole days, so an expired certificate is
                 // a problem from its first minute.
-                var days = (int)Math.Floor((expiry.Value - now).TotalDays);
-                var state = expiry.Value <= now || days < CertificateProblemDays ? HealthStatus.Fail : days < CertificateCheckDays ? HealthStatus.Warn : HealthStatus.Pass;
+                var days = Protocol.DiagnosisRules.DaysLeft(expiry.Value, now);
+                var state = StatusOf(Protocol.DiagnosisRules.Certificate(expiry.Value, now));
                 results.Add(Make(MdmCertificate, state, string.Format(CultureInfo.InvariantCulture, "Expires {0} ({1})", TimeText.InLocalTime(expiry.Value, "yyyy-MM-dd"), Words.Count(days, "day"))));
             }
         }
@@ -389,18 +400,25 @@ public static class HealthChecks
         TargetResult quick;
         try { quick = ConnectivityTest.Quick(source); }
         catch (Exception) { quick = null; }
-        if (quick == null) { results.Add(Make(Connectivity, HealthStatus.Fail, "Not reachable: the connection failed. Check the network or VPN")); }
+        if (quick == null)
+        {
+            var failed = Make(Connectivity, HealthStatus.Fail, "Not reachable: the connection failed. Check the network or VPN");
+            failed.Outcome = "blocked";
+            results.Add(failed);
+        }
         else
         {
             var (connection, words) = ConnectivityTest.HomeRow(quick);
-            results.Add(Make(Connectivity, connection, words));
+            var row = Make(Connectivity, connection, words);
+            row.Outcome = ConnectivityTest.OutcomeWord(quick.Answer);
+            results.Add(row);
         }
 
         // 8. Free disk space
         try
         {
             var free = Math.Round(source.FreeSystemDriveGB(), 1);
-            var state = free < 5 ? HealthStatus.Fail : free < 15 ? HealthStatus.Warn : HealthStatus.Pass;
+            var state = StatusOf(Protocol.DiagnosisRules.FreeSpace(free));
             results.Add(Make(FreeSpace, state, string.Format(CultureInfo.InvariantCulture, "{0} GB free on {1}", free, SystemDrive())));
         }
         catch (Exception)
@@ -488,7 +506,7 @@ public static class HealthChecks
             return unknown;
         }
         var age = now - last.Value;
-        var state = age.TotalHours <= 24 ? HealthStatus.Pass : age.TotalDays <= 7 ? HealthStatus.Warn : HealthStatus.Fail;
+        var state = StatusOf(Protocol.DiagnosisRules.Age(age));
         var ok = Make(ImeCheckIn, state, lastText);
         ok.ReportDetail = lastText + " (IME log)";
         return ok;

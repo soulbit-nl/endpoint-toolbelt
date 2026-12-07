@@ -7,6 +7,7 @@ using System.Linq;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Text;
+using EndpointToolbelt.Protocol;
 
 namespace EndpointToolbelt.App.Core;
 
@@ -21,7 +22,9 @@ public static class SupportPackage
     /// Saves the package the service delivered to Downloads as Toolbelt_yyyyMMdd.zip (the date year
     /// first, in the user's clock; Toolbelt_yyyyMMdd-1.zip, -2 when that name exists). The user's own
     /// files are added: the device report,
-    /// the action history and their own dsregcmd view. Short name on purpose: the MDM diagnostics
+    /// the action history, their own dsregcmd view and the user diagnosis (diagnosis/user.json, when
+    /// <paramref name="userDiagnosis"/> is given; when building or serializing it fails, the package is
+    /// saved without it and the entry is named in the list of what was not added). Short name on purpose: the MDM diagnostics
     /// inside hold long file names. Returns the path and the extra files that could not be added.
     /// </summary>
     /// <remarks>
@@ -29,12 +32,21 @@ public static class SupportPackage
     /// in place (which would hold the whole package in memory and leave a broken file behind on a
     /// failure). The received file is deleted only once the new one is complete; when saving
     /// fails, it stays where it is and the exception says so.
+    /// <para>
+    /// For a reader without tools the package also gets Diagnosis.html, a page of the device's
+    /// diagnosis (the service's diagnosis/analysis.json) and the user's, and the device report in
+    /// the package ends with the same in short. Both are written when the package holds either
+    /// diagnosis; when the device's cannot be used (absent, over the size limit of an entry, not
+    /// readable or of a schema this version does not know), they show the user's alone and say so.
+    /// They never cost the package: what cannot be built is left out and named among what was not
+    /// added, and the report on disk is never changed.
+    /// </para>
     /// </remarks>
     public static (string Path, List<string> NotAdded) Save(ReceivedFile file, string downloads, DateTime localNow,
-        string reportFile, string historyFile, string[] dsregLines, string userName, string computerName)
+        string reportFile, string historyFile, string[] dsregLines, string userName, string computerName, Func<DiagnosisAnalysis> userDiagnosis = null)
     {
         var notAdded = new List<string>();
-        var ours = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ReportEntry, HistoryEntry, DsregEntry };
+        var ours = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ReportEntry, HistoryEntry, DsregEntry, UserDiagnosis.Entry, DiagnosisPage.Entry };
         string destination = null, partial = null;
         try
         {
@@ -52,6 +64,10 @@ public static class SupportPackage
             using (var output = new FileStream(partial, FileMode.Create, FileAccess.Write, FileShare.None))
             using (var zip = new ZipArchive(output, ZipArchiveMode.Create))
             {
+                // The two diagnoses, read and built once: the user's is the object user.json is written from.
+                var (device, deviceNote, deviceEntry) = DeviceDiagnosis(source);
+                var (user, userJson) = BuildUserDiagnosis(userDiagnosis);
+                var readable = deviceEntry || user != null;
                 foreach (var entry in source.Entries)
                 {
                     // The user's own files are added below; a same-named entry is not copied twice.
@@ -65,13 +81,38 @@ public static class SupportPackage
                     using var to = copy.Open();
                     from.CopyTo(to);
                 }
-                AddFile(zip, reportFile, ReportEntry, notAdded);
+                // The device report in the package ends with the diagnosis in short; the file on disk stays as it is.
+                string section = null;
+                if (readable && !string.IsNullOrEmpty(reportFile) && File.Exists(reportFile))
+                {
+                    section = Built(() => DiagnosisPage.Text(device, user, null, deviceNote));
+                    if (section == null) { notAdded.Add(ReportSectionName); }
+                }
+                AddFile(zip, reportFile, ReportEntry, notAdded, section);
                 AddFile(zip, historyFile, HistoryEntry, notAdded);
                 if (dsregLines != null && dsregLines.Length > 0)
                 {
                     var header = string.Format(CultureInfo.InvariantCulture, "Collected by " + ProductInfo.DisplayName + " in the context of {0} on {1} at {2}.",
                         userName, computerName, new DateTimeOffset(localNow).ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture));
                     AddText(zip, DsregEntry, header + "\r\n" + string.Join("\r\n", dsregLines));
+                }
+                if (userDiagnosis != null)
+                {
+                    // Built and serialized before its entry exists: a failure leaves it out, never the package.
+                    if (userJson == null) { notAdded.Add(UserDiagnosis.Entry); }
+                    else
+                    {
+                        // Compressed with Deflate like every other entry; far below the size limit of an entry, so never ZIP64.
+                        using var stream = zip.CreateEntry(UserDiagnosis.Entry, CompressionLevel.Optimal).Open();
+                        stream.Write(userJson, 0, userJson.Length);
+                    }
+                }
+                if (readable)
+                {
+                    // The page is built in full before its entry exists: a failure leaves it out, never the package.
+                    var page = Built(() => DiagnosisPage.Html(device, user, user?.Header?.ProductVersion ?? device?.Header?.ProductVersion ?? "", null, deviceNote));
+                    if (page == null) { notAdded.Add(DiagnosisPage.Entry); }
+                    else { AddText(zip, DiagnosisPage.Entry, page); }
                 }
             }
             File.Move(partial, destination);
@@ -83,6 +124,71 @@ public static class SupportPackage
         }
         TryDelete(file.Path);
         return (destination, notAdded);
+    }
+
+    /// <summary>The name in the list of what was not added when the report's diagnosis section could not be built.</summary>
+    public const string ReportSectionName = "the Diagnosis section of " + ReportEntry;
+
+    /// <summary>
+    /// The user diagnosis and its JSON; both null when it could not be built or is over the package
+    /// limit, so the page never shows what user.json does not hold.
+    /// </summary>
+    private static (DiagnosisAnalysis Analysis, byte[] Json) BuildUserDiagnosis(Func<DiagnosisAnalysis> build)
+    {
+        if (build == null) { return (null, null); }
+        try
+        {
+            var analysis = build();
+            return analysis == null ? (null, null) : (analysis, UserDiagnosis.Serialize(analysis));
+        }
+        catch (Exception)
+        {
+            return (null, null);
+        }
+    }
+
+    /// <summary>
+    /// The service's diagnosis/analysis.json from the received package: null with the reason when it
+    /// is absent, over the size limit of an entry (by its stated length or by what it holds), not
+    /// readable or of a schema this version does not know. <c>Present</c> says the entry was there.
+    /// </summary>
+    internal static (DiagnosisAnalysis Analysis, string Note, bool Present) DeviceDiagnosis(ZipArchive source)
+    {
+        try
+        {
+            var entry = source.GetEntry(DiagnosisPage.DeviceEntry);
+            if (entry == null) { return (null, "not in the package", false); }
+            if (entry.Length > DiagnosisContract.MaxPackageBytes) { return (null, "over the size limit of an entry", true); }
+            var buffer = new byte[(int)entry.Length];
+            var read = 0;
+            using (var from = entry.Open())
+            {
+                // At most the stated length; a stream that holds more than it said is refused.
+                while (read < buffer.Length)
+                {
+                    var n = from.Read(buffer, read, buffer.Length - read);
+                    if (n <= 0) { break; }
+                    read += n;
+                }
+                if (read == buffer.Length && from.ReadByte() >= 0) { return (null, "over the size limit of an entry", true); }
+            }
+            if (read < buffer.Length) { Array.Resize(ref buffer, read); }
+            var analysis = DiagnosisJson.Deserialize(buffer);
+            if (analysis?.Header == null) { return (null, "not readable", true); }
+            if (!DiagnosisContract.SupportsSchema(analysis.Header.SchemaVersion)) { return (null, "of a schema this version does not read", true); }
+            return (analysis, null, true);
+        }
+        catch (Exception)
+        {
+            return (null, "not readable", true);
+        }
+    }
+
+    /// <summary>A text built in full, or null when building it failed.</summary>
+    private static string Built(Func<string> build)
+    {
+        try { return build(); }
+        catch (Exception) { return null; }
     }
 
     /// <summary>
@@ -117,6 +223,8 @@ public static class SupportPackage
         text.AppendLine("----- RESULT -----");
         foreach (var card in cards)
         {
+            // A part's heading ("== Last 3 days =="), read back by the run history.
+            if (!string.IsNullOrWhiteSpace(card.Section)) { text.AppendLine(ReportCheck.SectionLine(card.Section)); }
             text.AppendLine("[" + card.Word + "] " + card.Title);
             if (!string.IsNullOrEmpty(card.Detail)) { text.AppendLine("  " + card.Detail.Replace("\r\n", "\n").Replace("\n", Environment.NewLine + "  ")); }
             if (!string.IsNullOrEmpty(card.NextStep)) { text.AppendLine("  Next step: " + card.NextStep); }
@@ -142,7 +250,8 @@ public static class SupportPackage
         }
     }
 
-    private static void AddFile(ZipArchive zip, string path, string entryName, List<string> notAdded)
+    /// <param name="append">Text added after the file's own content in the entry only (UTF-8, after a blank line); null adds nothing.</param>
+    private static void AddFile(ZipArchive zip, string path, string entryName, List<string> notAdded, string append = null)
     {
         if (string.IsNullOrEmpty(path) || !File.Exists(path)) { return; }
         byte[] content;
@@ -158,6 +267,11 @@ public static class SupportPackage
         }
         using var stream = zip.CreateEntry(entryName, CompressionLevel.Optimal).Open();
         stream.Write(content, 0, content.Length);
+        if (!string.IsNullOrEmpty(append))
+        {
+            var extra = new UTF8Encoding(false).GetBytes("\r\n" + append);
+            stream.Write(extra, 0, extra.Length);
+        }
     }
 
     private static void AddText(ZipArchive zip, string entryName, string text)
@@ -176,6 +290,9 @@ public static class SupportPackage
 public sealed class RunLogHeader
 {
     public RunOutcome Outcome { get; set; }
+
+    /// <summary>The run's result is the calm line of the status (the app diagnosis when no app asks the user for a step).</summary>
+    public bool Calm { get; set; }
 
     /// <summary>A check that ran in the app itself (no service run): its name, local run ID and times.</summary>
     public LocalRun Check { get; set; }
@@ -265,6 +382,8 @@ public sealed class RunLogHeader
                 ? "Result    : still running (no result yet)"
                 : string.Format(CultureInfo.InvariantCulture, "Result    : {0} (service result {1})", outcome.Result, (int)outcome.Result);
             yield return "Exit code : " + (outcome.ExitCode.HasValue && !outcome.InProgress ? RunWords.Code(outcome.ExitCode.Value) : "none");
+            // A result the status shows as a calm line (no step for the user): Recent runs says so instead of a card's word.
+            if (Calm) { yield return "Outcome   : " + ToolRuns.CalmOutcome; }
         }
         yield return "Started   : " + (StartUtc.HasValue ? Moment(StartUtc.Value) : "unknown");
         // "Ended" only with a confirmed end; otherwise the moment this log or copy was made.
@@ -338,6 +457,28 @@ public sealed class AppSettings
 
     /// <summary>The run whose result was last shown, so a result is shown once after a reopen.</summary>
     [DataMember] public string LastShownRunId { get; set; }
+
+    /// <summary>
+    /// The runs whose end the app took note of (recorded in the run history or shown), newest last,
+    /// so a reopened app offers only the results it has not seen. At most <see cref="SeenRunsKept"/>.
+    /// </summary>
+    [DataMember] public List<string> SeenRunIds { get; set; }
+
+    public const int SeenRunsKept = 30;
+
+    /// <summary>Notes a run as seen; false when it already was.</summary>
+    public bool See(string runId)
+    {
+        if (string.IsNullOrEmpty(runId)) { return false; }
+        SeenRunIds ??= new List<string>();
+        if (SeenRunIds.Contains(runId)) { return false; }
+        SeenRunIds.Add(runId);
+        while (SeenRunIds.Count > SeenRunsKept) { SeenRunIds.RemoveAt(0); }
+        return true;
+    }
+
+    /// <summary>The app took note of this run's end already.</summary>
+    public bool Saw(string runId) => !string.IsNullOrEmpty(runId) && (runId == LastShownRunId || (SeenRunIds?.Contains(runId) ?? false));
 
     /// <summary>When the app last read the version feed (UTC), so it looks at most once a day.</summary>
     [DataMember] public DateTime? UpdateCheckedUtc { get; set; }

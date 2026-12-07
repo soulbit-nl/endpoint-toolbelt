@@ -2,8 +2,9 @@
 <!--
   The screens of an install that a person starts: on a first install "Endpoint Toolbelt is ready
   to install." with the check box "Check for new versions at start-up", then progress, then
-  "Endpoint Toolbelt is installed." with Finish; "already installed" with Close
-  when the same package is installed; "was not installed" with the install-log hint when it fails.
+  "Endpoint Toolbelt is installed." with Finish; "already installed" with Repair, Remove (after a
+  confirmation) and Close when the same package is installed; "was not installed" with the
+  install-log hint when it fails.
   Bit, the app's helper character, is on every screen in the pose of the moment (bitmaps drawn by
   the app's own HelperCharacter, InstallerArtTests, staged by build\build.ps1 to ArtDir).
   Core WiX elements only (no WixUI extension: no WiX branding, no licence page). A silent install
@@ -33,7 +34,9 @@
       <Dialog Id="EtbProgressDlg" Width="330" Height="100" Title="Endpoint Toolbelt Setup" Modeless="yes">
         <Control Id="Bit" Type="Bitmap" X="12" Y="12" Width="48" Height="48" Text="EtbBitWorking" />
         <Control Id="TitleInstall" Type="Text" X="72" Y="14" Width="245" Height="16" Transparent="yes" NoPrefix="yes"
-                 Text="{\EtbFont_Title}Installing Endpoint Toolbelt..." HideCondition="REMOVE=&quot;ALL&quot; OR ACTION=&quot;ADMIN&quot;" />
+                 Text="{\EtbFont_Title}Installing Endpoint Toolbelt..." HideCondition="REMOVE=&quot;ALL&quot; OR ACTION=&quot;ADMIN&quot; OR REINSTALL" />
+        <Control Id="TitleRepair" Type="Text" X="72" Y="14" Width="245" Height="16" Transparent="yes" NoPrefix="yes" Hidden="yes"
+                 Text="{\EtbFont_Title}Repairing Endpoint Toolbelt..." ShowCondition="REINSTALL" />
         <Control Id="TitleUnpack" Type="Text" X="72" Y="14" Width="245" Height="16" Transparent="yes" NoPrefix="yes" Hidden="yes"
                  Text="{\EtbFont_Title}Unpacking Endpoint Toolbelt..." ShowCondition="ACTION=&quot;ADMIN&quot;" />
         <Control Id="TitleRemove" Type="Text" X="72" Y="14" Width="245" Height="16" Transparent="yes" NoPrefix="yes" Hidden="yes"
@@ -86,7 +89,9 @@
       <Dialog Id="EtbExitDlg" Width="330" Height="100" Title="Endpoint Toolbelt Setup">
         <Control Id="Bit" Type="Bitmap" X="12" Y="12" Width="48" Height="48" Text="EtbBitDone" />
         <Control Id="TitleInstalled" Type="Text" X="72" Y="14" Width="245" Height="16" Transparent="yes" NoPrefix="yes"
-                 Text="{\EtbFont_Title}Endpoint Toolbelt is installed." HideCondition="REMOVE=&quot;ALL&quot;" />
+                 Text="{\EtbFont_Title}Endpoint Toolbelt is installed." HideCondition="REMOVE=&quot;ALL&quot; OR REINSTALL" />
+        <Control Id="TitleRepaired" Type="Text" X="72" Y="14" Width="245" Height="16" Transparent="yes" NoPrefix="yes" Hidden="yes"
+                 Text="{\EtbFont_Title}Endpoint Toolbelt is repaired." ShowCondition="REINSTALL" />
         <Control Id="TitleRemoved" Type="Text" X="72" Y="14" Width="245" Height="16" Transparent="yes" NoPrefix="yes" Hidden="yes"
                  Text="{\EtbFont_Title}Endpoint Toolbelt is removed." ShowCondition="REMOVE=&quot;ALL&quot;" />
         <Control Id="Finish" Type="PushButton" X="257" Y="72" Width="60" Height="17" Default="yes" Cancel="yes" Text="&amp;Finish">
@@ -111,7 +116,9 @@
       <Dialog Id="EtbFatalErrorDlg" Width="330" Height="100" Title="Endpoint Toolbelt Setup">
         <Control Id="Bit" Type="Bitmap" X="12" Y="12" Width="48" Height="48" Text="EtbBitError" />
         <Control Id="TitleInstall" Type="Text" X="72" Y="14" Width="245" Height="16" Transparent="yes" NoPrefix="yes"
-                 Text="{\EtbFont_Title}Endpoint Toolbelt was not installed." HideCondition="REMOVE=&quot;ALL&quot;" />
+                 Text="{\EtbFont_Title}Endpoint Toolbelt was not installed." HideCondition="REMOVE=&quot;ALL&quot; OR REINSTALL" />
+        <Control Id="TitleRepair" Type="Text" X="72" Y="14" Width="245" Height="16" Transparent="yes" NoPrefix="yes" Hidden="yes"
+                 Text="{\EtbFont_Title}Endpoint Toolbelt was not repaired." ShowCondition="REINSTALL" />
         <Control Id="TitleRemove" Type="Text" X="72" Y="14" Width="245" Height="16" Transparent="yes" NoPrefix="yes" Hidden="yes"
                  Text="{\EtbFont_Title}Endpoint Toolbelt was not removed." ShowCondition="REMOVE=&quot;ALL&quot;" />
         <Control Id="Text" Type="Text" X="72" Y="36" Width="245" Height="24" NoPrefix="yes"
@@ -132,15 +139,47 @@
         </Control>
       </Dialog>
 
-      <!-- The same package is already installed: no repair or removal from here (Modify is off in
-           Programs and Features too); Close ends the setup without a change. -->
+      <!-- The same package is already installed: Repair, Remove (after a confirmation) or Close.
+           Repair reinstalls what is missing or older (REINSTALL=ALL, REINSTALLMODE=omus, Windows
+           Installer's default repair); Remove is the same uninstall as in Settings. Close ends the
+           setup without a change. Modify stays off in Programs and Features: there is nothing to
+           choose. -->
       <Dialog Id="EtbAlreadyInstalledDlg" Width="330" Height="100" Title="Endpoint Toolbelt Setup">
         <Control Id="Bit" Type="Bitmap" X="12" Y="12" Width="48" Height="48" Text="EtbBitIdle" />
-        <Control Id="Text" Type="Text" X="72" Y="14" Width="245" Height="34" NoPrefix="yes"
+        <Control Id="Text" Type="Text" X="72" Y="14" Width="245" Height="16" NoPrefix="yes"
                  Text="{\EtbFont_Title}Endpoint Toolbelt [ProductVersion] is already installed." />
+        <Control Id="Hint" Type="Text" X="72" Y="36" Width="245" Height="28" NoPrefix="yes"
+                 Text="Repair puts back missing or damaged files. Remove takes it off this device." />
+        <Control Id="Repair" Type="PushButton" X="127" Y="72" Width="60" Height="17" Text="&amp;Repair">
+          <Publish Property="REINSTALL" Value="ALL" />
+          <Publish Property="REINSTALLMODE" Value="omus" />
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+        <Control Id="Remove" Type="PushButton" X="192" Y="72" Width="60" Height="17" Text="Re&amp;move">
+          <!-- The question replaces this screen (NewDialog, as Windows Installer's own setups do):
+               events after a SpawnDialog do not run once the child closes, measured in the Sandbox. -->
+          <Publish Event="NewDialog" Value="EtbRemoveConfirmDlg" />
+        </Control>
         <Control Id="Close" Type="PushButton" X="257" Y="72" Width="60" Height="17" Default="yes" Cancel="yes" Text="&amp;Close">
           <Publish Property="ETBALREADYSHOWN" Value="1" />
           <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+      </Dialog>
+
+      <!-- Before Remove: one question in the same window, Cancel the default and back to "already
+           installed"; Remove sets REMOVE=ALL and goes on to the removal's progress. -->
+      <Dialog Id="EtbRemoveConfirmDlg" Width="330" Height="100" Title="Endpoint Toolbelt Setup">
+        <Control Id="Bit" Type="Bitmap" X="12" Y="12" Width="48" Height="48" Text="EtbBitAttention" />
+        <Control Id="Text" Type="Text" X="72" Y="14" Width="245" Height="16" Transparent="yes" NoPrefix="yes"
+                 Text="{\EtbFont_Title}Remove Endpoint Toolbelt from this device?" />
+        <Control Id="Detail" Type="Text" X="72" Y="36" Width="245" Height="24" NoPrefix="yes"
+                 Text="The app and its service are removed. Logs and each user's own data stay." />
+        <Control Id="Remove" Type="PushButton" X="192" Y="72" Width="60" Height="17" Text="Re&amp;move">
+          <Publish Property="REMOVE" Value="ALL" />
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="257" Y="72" Width="60" Height="17" Default="yes" Cancel="yes" Text="Cancel">
+          <Publish Event="NewDialog" Value="EtbAlreadyInstalledDlg" />
         </Control>
       </Dialog>
 

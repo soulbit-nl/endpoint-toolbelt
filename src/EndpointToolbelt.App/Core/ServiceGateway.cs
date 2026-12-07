@@ -34,18 +34,28 @@ public interface IServiceGateway
     /// <summary>
     /// Runs an action and returns its outcome. Records arrive through <paramref name="onRecord"/>
     /// while the run goes on (on a worker thread). Never throws for service problems: those are
-    /// in the outcome's result code.
+    /// in the outcome's result code. <paramref name="drive"/>, <paramref name="closedPaths"/> and
+    /// <paramref name="light"/> are for Analyze disk space only.
     /// </summary>
-    RunOutcome Run(ToolbeltAction action, bool confirmed, int confirmedOtherSessions, Action<EngineRecord> onRecord, out ReceivedFile file, Action<string> onAccepted = null, int interfaceIndex = 0);
+    RunOutcome Run(ToolbeltAction action, bool confirmed, int confirmedOtherSessions, Action<EngineRecord> onRecord, out ReceivedFile file, Action<string> onAccepted = null, int interfaceIndex = 0, string drive = null,
+        IReadOnlyList<string> closedPaths = null, bool light = false);
 
     /// <summary>
     /// The caller's stored result (also of a run still in progress), or null when there is none or
     /// the service cannot be reached. Never starts the service: it is asked while following a run.
     /// </summary>
-    RunOutcome GetLastResult(out ReceivedFile file);
+    /// <param name="runId">The run of the caller's own that is meant; null: the run that started last.</param>
+    RunOutcome GetLastResult(out ReceivedFile file, string runId = null);
 
     /// <summary>A client-reported event; best effort.</summary>
     void ReportEvent(int eventId, string text);
+
+    /// <summary>
+    /// Stops the caller's own run of a read (a check or the disk measurement) in the service; true
+    /// when the service stopped one. Never throws.
+    /// </summary>
+    /// <param name="runId">The run meant, when the app knows it; null: the caller's run of <paramref name="action"/>.</param>
+    bool CancelRun(ToolbeltAction action, string runId = null);
 }
 
 public sealed class ServiceException : Exception
@@ -152,7 +162,9 @@ public sealed class ServiceGateway : IServiceGateway
 
     /// <param name="onAccepted">Called with the run ID as soon as the service accepted the run, so the window can name the run while it goes on.</param>
     /// <param name="interfaceIndex">The network adapter the user chose, for Get a new IP address only; 0 otherwise.</param>
-    public RunOutcome Run(ToolbeltAction action, bool confirmed, int confirmedOtherSessions, Action<EngineRecord> onRecord, out ReceivedFile file, Action<string> onAccepted = null, int interfaceIndex = 0)
+    /// <param name="drive">The drive letter, for Analyze disk space's measurement only; null otherwise.</param>
+    public RunOutcome Run(ToolbeltAction action, bool confirmed, int confirmedOtherSessions, Action<EngineRecord> onRecord, out ReceivedFile file, Action<string> onAccepted = null, int interfaceIndex = 0, string drive = null,
+        IReadOnlyList<string> closedPaths = null, bool light = false)
     {
         file = null;
         var outcome = new RunOutcome { Action = action, Result = ResultCode.ServiceUnavailable, StartedUtc = DateTime.UtcNow };
@@ -170,7 +182,8 @@ public sealed class ServiceGateway : IServiceGateway
         {
             try
             {
-                client.Send(new Request { Type = RequestType.RunAction, Action = action, Confirmed = confirmed, ConfirmedOtherSessions = confirmedOtherSessions, ConfirmationNonce = _confirmationNonce, InterfaceIndex = interfaceIndex });
+                client.Send(new Request { Type = RequestType.RunAction, Action = action, Confirmed = confirmed, ConfirmedOtherSessions = confirmedOtherSessions, ConfirmationNonce = _confirmationNonce, InterfaceIndex = interfaceIndex, Drive = drive,
+                    ClosedPaths = closedPaths == null ? null : new List<string>(closedPaths), Light = light });
                 while (true)
                 {
                     var response = client.Receive();
@@ -184,6 +197,7 @@ public sealed class ServiceGateway : IServiceGateway
                         case ResponseType.Rejected:
                             outcome.Result = response.Result;
                             outcome.Message = response.Message;
+                            outcome.BusyWith = response.BusyWith;
                             return outcome;
                         case ResponseType.Record:
                             AddRecord(outcome, EngineRecord.Parse(response.Record), onRecord);
@@ -272,7 +286,7 @@ public sealed class ServiceGateway : IServiceGateway
         onRecord?.Invoke(record);
     }
 
-    public RunOutcome GetLastResult(out ReceivedFile file)
+    public RunOutcome GetLastResult(out ReceivedFile file, string runId = null)
     {
         file = null;
         IServiceConnection client;
@@ -283,7 +297,7 @@ public sealed class ServiceGateway : IServiceGateway
         {
             try
             {
-                client.Send(new Request { Type = RequestType.GetLastResult });
+                client.Send(new Request { Type = RequestType.GetLastResult, RunId = runId });
                 var first = client.Receive();
                 if (first?.Type != ResponseType.LastResult || first.LastResult == null) { return null; }
                 var last = first.LastResult;
@@ -351,6 +365,21 @@ public sealed class ServiceGateway : IServiceGateway
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             // Client events are informational; nothing depends on them.
+        }
+    }
+
+    public bool CancelRun(ToolbeltAction action, string runId = null)
+    {
+        try
+        {
+            using var client = Open(startService: false);
+            client.Send(new Request { Type = RequestType.CancelRun, Action = action, RunId = runId });
+            return client.Receive()?.Type == ResponseType.Ack;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Best effort: the run then ends by itself (its time limit).
+            return false;
         }
     }
 

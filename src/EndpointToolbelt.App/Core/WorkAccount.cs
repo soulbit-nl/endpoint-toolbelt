@@ -172,6 +172,8 @@ public static class WorkAccountRows
                 support: "Windows Hello for Business is required by policy and not set up for this user (dsregcmd: NgcSet NO"
                     + (dsreg.NgcPreReqResult.Length > 0 ? ", PreReqResult " + Clean(dsreg.NgcPreReqResult) : "") + "). If the PIN setup is not offered, check the policy's scope and the prerequisites dsregcmd lists.",
                 homeTitle: "Set up a PIN for Windows Hello", homeLine: "Your organization requires it: Settings > Accounts > Sign-in options > PIN.");
+            // The user sets up the PIN in Windows: a step for Home's status, although no tool here does it.
+            row.UserStep = true;
         }
         else
         {
@@ -188,6 +190,26 @@ public static class WorkAccountRows
 
     /// <summary>Required by policy: dsregcmd's PolicyEnabled, or the Group Policy (device or user).</summary>
     private static bool Required(DsregInfo dsreg, bool? groupPolicy) => Yes(dsreg.NgcPolicyEnabled) || groupPolicy == true;
+
+    /// <summary>
+    /// The same facts as evidence for the support package's user diagnosis: yes, no or unknown per
+    /// dsregcmd field (never the key ID), and the prerequisite check's code when shown.
+    /// </summary>
+    public static List<(string Kind, string Value)> HelloEvidence(DsregInfo dsreg)
+    {
+        dsreg ??= new DsregInfo();
+        string Word(string value) => Yes(value) ? "yes" : No(value) ? "no" : "unknown";
+        var parts = new List<(string, string)>
+        {
+            ("ngcSet", Word(dsreg.NgcSet)),
+            ("keyPresent", dsreg.NgcKeyPresent ? "yes" : "no"),
+            ("policyEnabled", Word(dsreg.NgcPolicyEnabled)),
+            ("deviceEligible", Word(dsreg.NgcDeviceEligible)),
+            ("sessionIsNotRemote", Word(dsreg.NgcSessionIsNotRemote)),
+        };
+        if (dsreg.NgcPreReqResult.Length > 0) { parts.Add(("preReqResult", Clean(dsreg.NgcPreReqResult))); }
+        return parts;
+    }
 
     /// <summary>
     /// The facts for the report, in words (dsregcmd's NgcSet, PolicyEnabled, DeviceEligible and

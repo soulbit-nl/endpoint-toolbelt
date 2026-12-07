@@ -138,6 +138,7 @@ public sealed class AppEvidence
     [DataMember(Name = "phase")] public string Phase { get; set; } = "";
     [DataMember(Name = "attempt")] public string Attempt { get; set; } = "";
     [DataMember(Name = "attemptutc")] public string AttemptText { get; set; } = "";
+    [DataMember(Name = "attemptstart")] public string AttemptStartText { get; set; } = "";
     [DataMember(Name = "nextretry")] public string NextRetryText { get; set; } = "";
     [DataMember(Name = "download")] public bool Download { get; set; }
     [DataMember(Name = "shared")] public bool Shared { get; set; }
@@ -157,7 +158,7 @@ public sealed class AppEvidence
     [DataMember(Name = "detectexit")] public string DetectExit { get; set; } = "";
     [DataMember(Name = "detectoutput")] public string DetectOutput { get; set; } = "";
 
-    /// <summary>How Intune deploys it: "win32" (or '' from an older service), "store" (WinGet, through the IME), "msi" or "msix" (MDM, not the IME).</summary>
+    /// <summary>How Intune deploys it: "win32" (or '' from an older service), "store" (WinGet, through the IME), "msi", "msix" or "office" (MDM, not the IME).</summary>
     [DataMember(Name = "kind")] public string Kind { get; set; } = "";
 
     /// <summary>The code in words from the engine's shared table ("WinGet: package not found in source: ..."), its step, IT's step and the step token.</summary>
@@ -172,6 +173,34 @@ public sealed class AppEvidence
     [DataMember(Name = "downloadhost")] public string DownloadHost { get; set; } = "";
     [DataMember(Name = "retryindex")] public int? RetryIndex { get; set; }
     [DataMember(Name = "retrycount")] public int? RetryCount { get; set; }
+
+    /// <summary>
+    /// Microsoft 365 Apps (the Office CSP): failed MDM commands on the installation in the last 7 days, the first and the
+    /// newest of them (UTC), and whether that means Intune sends the installation again and again although it succeeded.
+    /// </summary>
+    [DataMember(Name = "failures")] public int Failures { get; set; }
+    [DataMember(Name = "failfirst")] public string FailFirstText { get; set; } = "";
+    [DataMember(Name = "faillast")] public string FailLastText { get; set; } = "";
+    [DataMember(Name = "repeats")] public bool Repeats { get; set; }
+
+    /// <summary>
+    /// Microsoft 365 Apps: Add commands on the installation answered "already exists" (0x82AA0002) in the last 7 days,
+    /// which are no failures; and the device's other installation records, folded into this row: how many, each with its
+    /// state (for IT), the newest that failed in words and whether that one is a removal, and whether one runs.
+    /// </summary>
+    [DataMember(Name = "exists")] public int AlreadyExists { get; set; }
+    [DataMember(Name = "others")] public int Others { get; set; }
+    [DataMember(Name = "otherstate")] public string OtherState { get; set; } = "";
+    [DataMember(Name = "otherfailed")] public string OtherFailed { get; set; } = "";
+    [DataMember(Name = "otherremoval")] public bool OtherFailedRemoval { get; set; }
+    [DataMember(Name = "otherrunning")] public bool OtherRunning { get; set; }
+
+    /// <summary>Microsoft 365 Apps: Office is installed by another installation record than this one, with its version.</summary>
+    [DataMember(Name = "officeinstalled")] public bool OfficeInstalled { get; set; }
+    [DataMember(Name = "officeversion")] public string OfficeVersion { get; set; } = "";
+
+    public DateTime? FailFirstUtc => TimeText.ParseUtc(FailFirstText);
+    public DateTime? FailLastUtc => TimeText.ParseUtc(FailLastText);
 
     /// <summary>
     /// "gone" when the IME's own check-ins prove the app is no longer assigned to this scope, with the
@@ -193,8 +222,11 @@ public sealed class AppEvidence
     /// <summary>An MSIX or Appx line-of-business app; its ID is the package family name.</summary>
     public bool IsMsix => Kind == "msix";
 
-    /// <summary>A line-of-business app of the MDM stack (MSI or MSIX): no Intune app ID, no Company Portal page, not retried by the IME.</summary>
-    public bool IsMdmLob => IsMsi || IsMsix;
+    /// <summary>Microsoft 365 Apps as the Office CSP installs it; its ID is the installation's id.</summary>
+    public bool IsOffice => Kind == "office";
+
+    /// <summary>An app of the MDM stack (MSI, MSIX or Microsoft 365 Apps): no Intune app ID, no Company Portal page, not retried by the IME.</summary>
+    public bool IsMdmLob => IsMsi || IsMsix || IsOffice;
 
     /// <summary>The kind in a word for the list: "MSI" or "Store"; '' for a Win32 app (the usual kind).</summary>
     public string KindWord => Kind switch { "msi" => "MSI", "msix" => "MSIX", "store" => "Store", _ => "" };
@@ -206,6 +238,12 @@ public sealed class AppEvidence
     /// <summary>When the IME last updated the record (UTC); null when unknown.</summary>
     public DateTime? ObservedUtc => TimeText.ParseUtc(ObservedText);
 
+    /// <summary>The newest line of the newest attempt in the IME log (UTC); null when unknown.</summary>
+    public DateTime? AttemptUtc => TimeText.ParseUtc(AttemptText);
+
+    /// <summary>The first line of the newest attempt in the IME log (UTC); null when unknown.</summary>
+    public DateTime? AttemptStartUtc => TimeText.ParseUtc(AttemptStartText);
+
     /// <summary>The IME's own next attempt (UTC, an estimate); null when unknown.</summary>
     public DateTime? NextRetryUtc => TimeText.ParseUtc(NextRetryText);
 
@@ -213,6 +251,7 @@ public sealed class AppEvidence
     public string Label => !string.IsNullOrWhiteSpace(Name) ? Name.Trim()
         // An MSIX app without a name is called by its package name (the family name before "_").
         : IsMsix ? "MSIX app " + PackageName(AppId)
+        : IsOffice ? "Microsoft 365 Apps"
         : (IsMsi ? "MSI app " : "App ") + (AppId.Length >= 8 ? AppId.Substring(0, 8) : AppId);
 
     /// <summary>The package name part of a package family name ("Contoso.Viewer" of "Contoso.Viewer_abcdefghjkmnp").</summary>
@@ -321,6 +360,11 @@ public sealed class AppFinding
             {
                 return "MSIX package family " + App.AppId + (App.Version.Length > 0 ? ", version " + App.Version + " installed" : "")
                     + " (" + (App.Scope == "user" ? "user" : "device") + " assignment).";
+            }
+            // Microsoft 365 Apps: the Office CSP installation's id (its node and its record on the device), and the version Click-to-Run reports.
+            if (App.IsOffice)
+            {
+                return "Office CSP installation " + App.AppId + (App.Version.Length > 0 ? ", version " + App.Version + " installed" : "") + ".";
             }
             var revision = App.Revision is int r && r >= 0 ? ", revision " + r.ToString(CultureInfo.InvariantCulture) : "";
             // A name the current IME logs no longer hold came from the name cache; said here only, for IT.
@@ -553,6 +597,11 @@ public static class AppDecisions
         {
             return "MSIX app, " + scope + (app.Version.Length > 0 ? ", version " + app.Version + " installed" : "") + ", package family " + app.AppId;
         }
+        // Microsoft 365 Apps is known by its Office CSP installation.
+        if (app.IsOffice)
+        {
+            return "Microsoft 365 Apps" + (app.Version.Length > 0 ? ", version " + app.Version + " installed" : "") + ", Office CSP installation " + app.AppId;
+        }
         if (app.Kind == "store") { scope = "Microsoft Store app, " + scope; }
         // The revision with the day the device last checked it (a newer one may exist in Intune),
         // and the full app ID, so IT support can find the app in the Intune admin center.
@@ -636,6 +685,8 @@ public static class AppDecisions
         if (app.IsMsi) { DecideMsi(f, app, name, code); }
         // An MSIX line-of-business app is the MDM stack's too: the AppX deployment code decides its step.
         else if (app.IsMsix) { DecideMsix(f, app, name); }
+        // Microsoft 365 Apps comes through the Office CSP: its status (and whether Intune keeps sending it) decides its step.
+        else if (app.IsOffice) { DecideOffice(f, app, name, zone); }
         else switch (app.Verdict)
         {
             case "PACKAGING":
@@ -648,7 +699,7 @@ public static class AppDecisions
             case "RETRY-HELPS" when app.Intent == "available":
                 Set(f, AppCase.AvailableFailed, AppObservation.Failed, FindingSeverity.Warning, AppNextStep.OpenCompanyPortal,
                     name + ": the install from Company Portal failed",
-                    "This app is offered to you in Company Portal" + code + ". The next attempt is yours, from its page in Company Portal." + attempt,
+                    "This app is available to you in Company Portal" + code + ". The next attempt is yours, from its page in Company Portal." + attempt,
                     "Open the app's page in Company Portal and choose Install or Retry there.",
                     "");
                 break;
@@ -728,8 +779,8 @@ public static class AppDecisions
                 break;
             case "AVAILABLE":
                 Set(f, AppCase.Offered, AppObservation.AwaitingEvidence, FindingSeverity.Info, AppNextStep.OpenCompanyPortal,
-                    name + ": offered in Company Portal, not installed",
-                    "This app is offered to you; it installs when you choose Install in Company Portal.",
+                    name + ": available, not installed",
+                    "This app is available to you; it installs when you choose Install in Company Portal.",
                     "Open the app's page in Company Portal and choose Install.",
                     "");
                 break;
@@ -782,7 +833,8 @@ public static class AppDecisions
                     "", "");
                 break;
         }
-        if (app.Intent == "uninstall") { Uninstall(f, app, name, code, attempt); }
+        // The IME's words for an uninstall assignment; Microsoft 365 Apps words its own removal (the Office CSP removes it).
+        if (app.Intent == "uninstall" && !app.IsOffice) { Uninstall(f, app, name, code, attempt); }
 
         // A Microsoft Store app with a WinGet code: the code in plain words, and the step it leads to.
         if (app.Kind == "store" && app.CodeMeaning.Length > 0 && f.Observation != AppObservation.Detected)
@@ -824,7 +876,7 @@ public static class AppDecisions
             f.Support = Join(f.Support, PsadtSupport);
         }
         f.Evidence = Join(f.Evidence, DetectionFacts(app, zone));
-        if (!string.IsNullOrEmpty(app.Attempt)) { f.Evidence = Join(f.Evidence, "Newest attempt in the IME log: " + app.Attempt + "."); }
+        if (!string.IsNullOrEmpty(app.Attempt)) { f.Evidence = Join(f.Evidence, AttemptLine(app)); }
         if (app.Intent == "available" && app.ObservedUtc is DateTime checkedAt && lastImeCheckInUtc is DateTime checkIn && checkedAt < checkIn && f.Case != AppCase.Detected)
         {
             f.Evidence = Join(f.Evidence, NewerVersionLine);
@@ -1102,6 +1154,113 @@ public static class AppDecisions
     }
 
     /// <summary>
+    /// Microsoft 365 Apps, which Intune installs through the Office CSP, as one verdict for the device: the record that
+    /// decides it (the engine folds the device's other installation records into it) and its status decide the step
+    /// (Microsoft's status table, through the engine). With Office installed by an installation that succeeded, another
+    /// record that failed is a fact for IT (two Microsoft 365 Apps apps or assignments in Intune), not a failure the user
+    /// must act on. An installation that succeeded while the device keeps failing the command Intune sends again is for
+    /// IT: Intune may not see Office as installed then, and nothing on the device changes that. An Add answered "already
+    /// exists" is not such a failure (the engine does not count it).
+    /// </summary>
+    private static void DecideOffice(AppFinding f, AppEvidence app, string name, TimeZoneInfo zone)
+    {
+        var meaning = app.CodeMeaning.Length > 0 ? " " + ResultCard.Sentence(app.CodeMeaning.Trim()) : "";
+        var step = app.CodeStep.Length > 0 ? app.CodeStep : "Copy details for IT and send it to your IT support.";
+        var version = app.Version.Length > 0 ? " (version " + app.Version + ")" : "";
+        var removal = app.Intent == "uninstall";
+        var installed = app.Installed == "true" ? " Office itself is on this device" + version + "."
+            : app.OfficeInstalled ? " Office itself is installed" + (app.OfficeVersion.Length > 0 ? " (version " + app.OfficeVersion + ")" : "")
+                + " through another installation; this one " + (removal ? "did not remove it." : "adds what is not there yet.")
+            : "";
+        var otherFailed = app.OtherFailed.Length > 0
+            ? (app.OtherFailedRemoval ? "an Office removal from Intune failed (" : "another Microsoft 365 Apps installation from Intune failed (") + app.OtherFailed + ")"
+            : "";
+        var twoApps = "Check for two Microsoft 365 Apps apps or assignments in Intune (one app assigned to both the device and the user, or two apps with different configurations) and remove the one that is not needed.";
+        switch (app.Verdict)
+        {
+            case "UNKNOWN" when app.Repeats:
+                Set(f, AppCase.InstallFailed, AppObservation.Failed, FindingSeverity.Warning, AppNextStep.CopyForIt,
+                    name + ": Intune sends the installation again",
+                    (app.Installed == "true" ? "Office is installed" + version + "." : "The Office CSP finished the installation.")
+                        + " Intune sent the installation again and the device answered with an error "
+                        + Times(app.Failures) + " in the last 7 days" + (app.FailLastUtc is DateTime last ? ", the newest " + When(last, zone) : "")
+                        + ". Intune may then show the installation as pending. Nothing on this device changes that.",
+                    "Copy details for IT and send it to your IT support.",
+                    "Check the Microsoft 365 Apps assignments in Intune (one app assigned to both the device and the user, or two apps with different configurations) and its install status per device and per user. "
+                        + "The device's MDM admin log (DeviceManagement-Enterprise-Diagnostics-Provider/Admin) has each failed command on ./Vendor/MSFT/Office/Installation/" + app.AppId
+                        + "; an Add answered 0x82AA0002 (already exists) is not counted.");
+                break;
+            case "OK" when !removal && otherFailed.Length > 0:
+                // Office is installed and works; the other record is Intune's to clear up, not the user's.
+                Set(f, AppCase.Detected, AppObservation.Detected, FindingSeverity.Info, AppNextStep.CopyForIt,
+                    name + ": installed",
+                    "Office is installed" + version + " as Intune installed it. On this device " + otherFailed
+                        + "; Office itself is not affected. Intune may show that installation as failed for this device.",
+                    "Nothing to do for Office. If IT support asks about it, copy details for IT and send it to them.",
+                    char.ToUpperInvariant(otherFailed[0]) + otherFailed.Substring(1) + ", while Office is installed through installation " + app.AppId + ". " + twoApps);
+                break;
+            case "OK":
+                Set(f, AppCase.Detected, AppObservation.Detected, FindingSeverity.Ok, AppNextStep.None,
+                    name + (removal ? ": removed as assigned" : ": installed"),
+                    removal ? "The Office CSP finished the removal Intune sent." : "The Office CSP finished the installation Intune sent (" + app.State + ").", "", "");
+                if (!removal && app.OtherRunning) { f.Evidence = "Another Microsoft 365 Apps installation from Intune is running on this device; Office stays installed meanwhile."; }
+                break;
+            case "IN-PROGRESS":
+                Set(f, AppCase.InProgress, AppObservation.AwaitingEvidence, FindingSeverity.Info, AppNextStep.Wait,
+                    name + (removal ? ": being removed" : ": being installed"),
+                    "The Office CSP is working on it (" + app.State + "). Office downloads several gigabytes, so this can take an hour or more.",
+                    "Wait. Check the apps again later.",
+                    "");
+                break;
+            case "RETRY-HELPS":
+                var text = (removal ? "The Office removal Intune sent failed (" : "The Office installation Intune sent failed (") + app.State + ")." + meaning + (app.State.Contains("Office is installed") ? "" : installed)
+                    + (otherFailed.Length > 0 ? " On this device " + otherFailed + " as well." : "");
+                switch (app.CodeNext)
+                {
+                    case "connectivity":
+                        Set(f, AppCase.DownloadError, AppObservation.Failed, FindingSeverity.Warning, AppNextStep.ConnectivityTest,
+                            name + ": the download did not work", text, step, app.CodeSupport);
+                        break;
+                    case "wait":
+                        Set(f, AppCase.InstallFailed, AppObservation.Failed, FindingSeverity.Warning, AppNextStep.Wait,
+                            name + ": the installation could not finish", text, step, app.CodeSupport);
+                        break;
+                    case "restart":
+                        Set(f, AppCase.InstallFailed, AppObservation.Failed, FindingSeverity.Warning, AppNextStep.Restart,
+                            name + ": the installation could not start", text, step, app.CodeSupport);
+                        break;
+                    default:
+                        Set(f, AppCase.InstallFailed, AppObservation.Failed, FindingSeverity.Warning, AppNextStep.CopyForIt,
+                            name + (removal ? ": the removal failed" : ": the installation failed"), text, step,
+                            app.CodeSupport.Length > 0 ? app.CodeSupport : "Read the Office CSP's status for this installation in Microsoft's Office CSP reference, and the Click-to-Run logs on the device.");
+                        break;
+                }
+                break;
+            case "UNKNOWN":
+                Set(f, AppCase.UnknownState, AppObservation.Unknown, FindingSeverity.Warning, AppNextStep.CopyForIt,
+                    name + ": in a state that is not recognised",
+                    "The Office CSP recorded " + app.State + ", which " + ProductInfo.DisplayName + " cannot classify.",
+                    "Copy details for IT and send it to your IT support.",
+                    "Read the installation's Office CSP record (Status and FinalStatus) and the Click-to-Run logs on the device.");
+                f.Uncertainty = "The state of this app is not certain.";
+                break;
+            default:
+                Set(f, AppCase.NothingToDo, AppObservation.Unknown, FindingSeverity.Info, AppNextStep.None,
+                    name + ": nothing to do on this device",
+                    "The record says: " + (string.IsNullOrEmpty(app.State) ? "no status recorded" : app.State) + ".", "", "");
+                break;
+        }
+        // Two failed installations point at two apps or assignments in Intune.
+        if (app.Verdict == "RETRY-HELPS" && otherFailed.Length > 0 && !removal) { f.Support = Join(f.Support, twoApps); }
+        if (f.Next == AppNextStep.CopyForIt && !string.IsNullOrEmpty(app.State))
+        {
+            f.Record = "Office CSP record: " + app.State + "." + (app.OtherState.Length > 0 ? " Other Office CSP records: " + app.OtherState + "." : "");
+        }
+    }
+
+    private static string Times(int count) => count == 1 ? "once" : count.ToString(CultureInfo.InvariantCulture) + " times";
+
+    /// <summary>
     /// The standing Company Portal link shows on the card of an app with a page there, in every
     /// state, except while the card's step button is that same action (<paramref name="shownStep"/>).
     /// </summary>
@@ -1125,7 +1284,8 @@ public static class AppDecisions
         else if (hasApp) { status += ", time of record unknown"; }
         facts.Add(("Status", status));
         if (!hasApp) { return facts; }
-        facts.Add(("Assigned to", app.Scope == "user" ? "you" : "this device"));
+        // The Office CSP installs Microsoft 365 Apps for the whole device, whoever it was assigned to in Intune.
+        facts.Add(app.IsOffice ? ("Installs for", "this device") : ("Assigned to", app.Scope == "user" ? "you" : "this device"));
         // An MSI line-of-business app is known by its version and product code (no revision, no
         // Intune app ID); a Microsoft Store app says its type and keeps the Intune facts.
         if (app.IsMsi)
@@ -1141,6 +1301,24 @@ public static class AppDecisions
             facts.Add(("Type", "MSIX line-of-business app"));
             facts.Add(("Package family", app.AppId));
             if (app.Version.Length > 0) { facts.Add(("Version installed", app.Version)); }
+        }
+        else if (app.IsOffice)
+        {
+            // Microsoft 365 Apps: how it comes, the installation, the version Click-to-Run reports, and the failed commands
+            // on the installation in the last 7 days (a fact for IT; read only, nothing is offered to fix it).
+            facts.Add(("Type", "Microsoft 365 Apps (Office CSP)"));
+            facts.Add(("Installation", app.AppId));
+            if (app.Version.Length > 0) { facts.Add(("Version installed", app.Version)); }
+            if (app.Failures > 0)
+            {
+                facts.Add(("Sent again", Times(app.Failures) + " with an error in the last 7 days"
+                    + (app.FailFirstUtc is DateTime first && app.FailLastUtc is DateTime last ? ", from " + When(first, zone) + " to " + When(last, zone) : "")));
+            }
+            if (app.AlreadyExists > 0)
+            {
+                facts.Add(("Already exists", Times(app.AlreadyExists) + " in the last 7 days an Add was answered 0x82AA0002 (the installation already exists); not a failure"));
+            }
+            if (app.OtherState.Length > 0) { facts.Add((app.Others == 1 ? "Other record" : "Other records", app.OtherState)); }
         }
         else
         {
@@ -1182,6 +1360,10 @@ public static class AppDecisions
         var psadt = PsadtSentence(app.EarlierCode);
         return psadt.Length == 0 ? line : line + " " + psadt;
     }
+
+    /// <summary>"Newest attempt in the IME log: install failed with exit code 1603."; '' without one.</summary>
+    public static string AttemptLine(AppEvidence app)
+        => string.IsNullOrEmpty(app?.Attempt) ? "" : "Newest attempt in the IME log: " + app.Attempt + ".";
 
     /// <summary>"Last detection run: 11 Nov 10:12, 64-bit, exit code 1, no output."; '' without a run.</summary>
     public static string DetectionFacts(AppEvidence app, TimeZoneInfo zone = null)
@@ -1289,7 +1471,7 @@ public static class AppDecisions
                 Set(f, AppCase.DiagnosisFailed, AppObservation.Unknown, FindingSeverity.Warning, outcome?.Result == ResultCode.Busy || outcome?.Result == ResultCode.RateLimited ? AppNextStep.None : AppNextStep.CopyForIt,
                     "The app diagnosis did not finish",
                     outcome?.Result == ResultCode.Busy
-                        ? "Another action is running on this device. Check the apps again when it has finished."
+                        ? "A conflicting action is running on this device. Check the apps again when it has finished."
                         : outcome?.Result == ResultCode.RateLimited
                             ? "The apps were checked too often in the last hour. Try again later."
                             : "The app state could not be read completely" + (outcome != null && outcome.Result != ResultCode.Completed ? " (" + RunWords.Service(outcome.Result) + ")" : "") + ".",
@@ -1335,9 +1517,17 @@ public static class AppDecisions
         _ => "Unknown",
     };
 
-    /// <summary>A finding's observed state in words; a record no longer assigned says to whom.</summary>
+    /// <summary>The word for an app assigned as available that is not installed: Intune's own term, and nothing is pending.</summary>
+    public const string AvailableNotInstalledWord = "Not installed (available)";
+
+    /// <summary>
+    /// A finding's observed state in words; a record no longer assigned says to whom, and an app
+    /// available in Company Portal and not installed says so instead of "Awaiting evidence".
+    /// </summary>
     public static string Word(AppFinding finding)
-        => finding?.Observation == AppObservation.NoLongerAssigned ? NoLongerAssignedWord(finding.App) : Word(finding?.Observation ?? AppObservation.Unknown);
+        => finding?.Observation == AppObservation.NoLongerAssigned ? NoLongerAssignedWord(finding.App)
+            : finding?.Case == AppCase.Offered && finding.Observation == AppObservation.AwaitingEvidence ? AvailableNotInstalledWord
+            : Word(finding?.Observation ?? AppObservation.Unknown);
 
     /// <summary>The run's state in words, with the time of the reading in the user's zone.</summary>
     public static string RunLine(AppDiagnosis diagnosis, TimeZoneInfo zone = null)
@@ -1392,16 +1582,52 @@ public static class AppDecisions
             : utc.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + " UTC";
     }
 
-    /// <summary>The status line after a diagnosis run.</summary>
-    public static (string Text, Tone Tone) Status(AppDiagnosis diagnosis)
+    /// <summary>
+    /// The status line after a diagnosis run. Apps that need attention make it a warning only when one
+    /// of them asks the user for a step now, by the same rule as Home's headline
+    /// (<see cref="HomeSummary.UserMustAct"/>); when only IT support can help or the apps wait for their
+    /// next try, it is a calm line without a result word (<see cref="CalmText"/>). A diagnosis that
+    /// could not run keeps its warning.
+    /// </summary>
+    /// <param name="switchedOff">The tools the organization switched off (a step that would press one asks nothing of the user).</param>
+    public static (string Text, Tone Tone) Status(AppDiagnosis diagnosis, IEnumerable<string> switchedOff = null)
     {
         if (diagnosis.Problem != null) { return ("App diagnosis: " + diagnosis.Problem.Title + ".", Tone.Warning); }
         if (diagnosis.Run == DiagnosisRunState.Running) { return ("Checking the apps on this device (read-only)...", Tone.Neutral); }
-        var attention = diagnosis.Attention.Count();
-        if (attention == 0)
+        var attention = diagnosis.Attention.ToList();
+        if (attention.Count == 0)
         {
             return (diagnosis.Present ? "App diagnosis finished: no app needs attention. Nothing was changed." : "App diagnosis finished: this device has no Win32 app state yet. Nothing was changed.", Tone.Success);
         }
-        return ("App diagnosis finished: " + Words.Count(attention, "app") + (attention == 1 ? " needs" : " need") + " attention. Nothing was changed.", Tone.Warning);
+        if (!HomeSummary.AnyUserMustAct(diagnosis, switchedOff)) { return (CalmText(attention) + " Nothing was changed.", Tone.Neutral); }
+        return ("App diagnosis finished: " + Words.Count(attention.Count, "app") + (attention.Count == 1 ? " needs" : " need") + " attention. Nothing was changed.", Tone.Warning);
+    }
+
+    /// <summary>
+    /// The calm status when apps need attention but no step from the user: how many need attention and
+    /// how many wait for their next try ("1 work app needs attention. Nothing for you to do now."). The
+    /// words hold for every step that asks nothing of the user now (IT support, Company Portal for an app
+    /// that is only offered, a switched-off connection check, none).
+    /// </summary>
+    public static string CalmText(IReadOnlyCollection<AppFinding> attention)
+    {
+        var list = attention ?? Array.Empty<AppFinding>();
+        var waiting = list.Count(a => a.Next == AppNextStep.Wait);
+        var other = list.Count - waiting;
+        var parts = new List<string>();
+        if (other > 0) { parts.Add(Words.Count(other, "work app") + (other == 1 ? " needs" : " need") + " attention"); }
+        if (waiting > 0) { parts.Add((parts.Count == 0 ? Words.Count(waiting, "work app") : waiting.ToString(System.Globalization.CultureInfo.InvariantCulture)) + (waiting == 1 ? " waits for its next try" : " wait for their next try")); }
+        return string.Join(", ", parts) + ". Nothing for you to do now.";
+    }
+
+    /// <summary>
+    /// A finished diagnosis run whose result is the calm line (apps need attention, none asks the user
+    /// for a step): its run log then says "Nothing for you to do", so Recent runs agrees with the status.
+    /// </summary>
+    public static bool CalmResult(RunOutcome outcome, IEnumerable<string> switchedOff = null)
+    {
+        if (outcome == null || outcome.Action != ToolbeltAction.DiagnoseApps || outcome.InProgress) { return false; }
+        var diagnosis = From(outcome, DateTime.UtcNow);
+        return diagnosis.Problem == null && diagnosis.Attention.Any() && !HomeSummary.AnyUserMustAct(diagnosis, switchedOff);
     }
 }

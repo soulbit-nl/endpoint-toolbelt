@@ -11,8 +11,8 @@ namespace EndpointToolbelt.App.Core;
 /// The device report as one HTML page: the same facts, health checks and recent actions as the
 /// text report, plus every work app of the app diagnosis the window shows, each with what the
 /// device recorded, its next step and what IT support needs to find it in Intune, and the
-/// read-only checks the export ran first. A summary and a table of contents with links to each
-/// section come first; the work apps that need attention come first and the rest are folded.
+/// read-only checks the export ran first. It has the form of the other exported pages: a side bar,
+/// an overview with tiles and what needs attention, and a tab for each view (styles only).
 /// The page is a file to hand to IT support, so it is made to be opened anywhere: one file,
 /// no script, nothing loaded from elsewhere (its own policy forbids both; its only links point
 /// inside the page), and every value is HTML-encoded, because app names and log values come
@@ -32,21 +32,24 @@ public static class HtmlReport
     /// <summary>The page forbids script and anything loaded from elsewhere; its own style block is all it needs.</summary>
     internal const string ContentPolicy = "default-src 'none'; style-src 'unsafe-inline'";
 
-    private const string Style =
-        ":root{color-scheme:light dark;--text:#1b1b1f;--muted:#5c5f66;--line:#d6d8dd;--card:#f6f7f9;--ok:#0b6a2b;--warn:#8a4b00;--bad:#b3261e;--info:#1f5fa8}"
-        + "@media (prefers-color-scheme:dark){:root{--text:#ececf0;--muted:#a9adb6;--line:#3a3d44;--card:#232429;--ok:#6fd08c;--warn:#f0b35a;--bad:#ff8a80;--info:#8ab8f0}}"
-        + "body{font:14px/1.45 'Segoe UI',system-ui,sans-serif;color:var(--text);max-width:1100px;margin:24px auto;padding:0 16px}"
-        + "h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:28px 0 8px;border-bottom:1px solid var(--line);padding-bottom:4px}"
-        + "p{margin:6px 0}.note{color:var(--muted)}"
-        + "table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;padding:5px 10px 5px 0;border-bottom:1px solid var(--line)}"
-        + "th{font-weight:600;white-space:nowrap}table.facts th{width:1%;color:var(--muted);font-weight:400}"
-        + ".s{font-weight:600;white-space:nowrap}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}.info{color:var(--info)}.muted{color:var(--muted)}"
-        + "details{background:var(--card);border:1px solid var(--line);border-radius:6px;margin:6px 0;padding:6px 12px}"
-        + "summary{cursor:pointer;font-weight:600}details table{margin-top:6px}details td,details th{border-bottom:none;padding:2px 10px 2px 0}"
-        + "ul{margin:6px 0;padding-left:20px}code{font-family:Consolas,monospace;font-size:13px}"
-        + "h3{font-size:15px;margin:18px 0 4px}a{color:var(--info)}nav ul{columns:2;list-style:none;padding-left:0}nav li{margin:2px 0}"
-        + ".top{font-size:12px;margin:10px 0 0}.top a{color:var(--muted)}details.rest>summary{font-weight:400}"
-        + "@media print{body{margin:0;max-width:none}details{break-inside:avoid}}";
+    /// <summary>The device page's own styles, after the shared ones: status words, the list of what needs attention, folded blocks.</summary>
+    private static readonly string Style = ReportPage.BaseStyle
+        + ".ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}.info{color:var(--info)}"
+        + ".pill{display:inline-block;padding:1px 9px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap;color:var(--muted);background:var(--bar)}"
+        + ".pill.ok{color:var(--ok);background:var(--ok-soft)}.pill.warn{color:var(--warn);background:var(--warn-soft)}.pill.bad{color:var(--bad);background:var(--bad-soft)}.pill.info{color:var(--info);background:var(--info-soft)}"
+        + ".tile.ok b{color:var(--ok)}.tile.warn b{color:var(--warn)}.tile.bad b{color:var(--bad)}"
+        + "table.facts{background:transparent}table.facts th{width:1%;color:var(--muted);font-weight:400;font-size:13px;vertical-align:top;background:none}table.facts td{vertical-align:top;overflow-wrap:anywhere}"
+        + "td{vertical-align:top}td.st{width:1%}.sup{display:block;color:var(--muted);font-size:13px;margin-top:2px}"
+        + "ul.attention{list-style:none;margin:0;padding:0}ul.attention li{margin:0 0 6px;padding:7px 10px;border-left:3px solid var(--line);background:var(--page)}"
+        + "ul.attention li.bad{border-left-color:var(--bad);color:var(--text)}ul.attention li.warn{border-left-color:var(--warn);color:var(--text)}ul.attention a{font-weight:600}ul.attention .w{margin-right:8px}"
+        + "p.calm{color:var(--ok);margin:0}"
+        + ".panels details{border:1px solid var(--line);margin:8px 0;padding:8px 12px;background:var(--page)}"
+        + ".panels summary{cursor:pointer;font-weight:600}.panels details p{margin:6px 0}.panels details table{margin-top:6px}"
+        + ".check{border-top:1px solid var(--line);padding-top:12px;margin-top:12px}.note+.check{border-top:none;padding-top:0;margin-top:4px}"
+        + ".check h3{color:var(--text);font-size:15px;margin:0 0 2px}"
+        + "ul.history{margin:0;padding-left:18px}ul.history li{margin:3px 0}"
+        // Printed, a folded block shows its content as well.
+        + "@media print{.panels details>*{display:revert}}";
 
     /// <param name="status">The service's status, or null when the service could not be reached.</param>
     /// <param name="zone">The user's time zone (the local one when null); times on the page are in it.</param>
@@ -59,98 +62,197 @@ public static class HtmlReport
         IReadOnlyList<ReportCheck> readOnlyChecks = null, string appsNotRunBecause = null)
     {
         zone ??= TimeZoneInfo.Local;
+        facts ??= new DeviceFacts();
         var checks = (health ?? Enumerable.Empty<HealthResult>()).ToList();
         var ran = (readOnlyChecks ?? Array.Empty<ReportCheck>()).Where(c => c != null).ToList();
         var nowUtc = generated.UtcDateTime;
-        var html = new StringBuilder();
-        html.Append("<!DOCTYPE html>\r\n<html lang=\"en\">\r\n<head>\r\n<meta charset=\"utf-8\">\r\n");
-        html.Append("<meta http-equiv=\"Content-Security-Policy\" content=\"").Append(ContentPolicy).Append("\">\r\n");
-        html.Append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\r\n");
-        html.Append("<title>").Append(E(ProductInfo.DisplayName + " device report")).Append("</title>\r\n");
-        html.Append("<style>").Append(Style).Append("</style>\r\n</head>\r\n<body>\r\n");
-        html.Append("<h1>").Append(E(ProductInfo.DisplayName + " device report")).Append("</h1>\r\n");
-        html.Append("<p class=\"note\">For IT support. This page names the device, its user and its work apps; send it only to your IT support.</p>\r\n");
+        var local = TimeZoneInfo.ConvertTime(generated, zone);
 
-        // The contents: a link to each section, in the order of the page.
-        var sections = new List<(string Id, string Title)> { ("summary", "Summary"), ("device", "Device"), ("health", "Health checks") };
-        if (ran.Count > 0) { sections.Add(("checks", "Checks")); }
-        sections.Add(("apps", "Work apps"));
-        sections.Add(("office", "Microsoft 365 Apps"));
-        if (status != null) { sections.Add(("intune", "Intune connection")); }
-        sections.Add(("recent", "Recent " + ProductInfo.DisplayName + " actions"));
-        html.Append("<nav id=\"contents\"><h2>Contents</h2>\r\n<ul>\r\n");
-        foreach (var (id, title) in sections) { html.Append("<li><a href=\"#").Append(id).Append("\">").Append(E(title)).Append("</a></li>\r\n"); }
-        html.Append("</ul>\r\n</nav>\r\n");
+        // The views, in the order of the page; the side bar is the overview and the views, each link opening its tab.
+        var views = new List<(string Id, string Title)> { ("health", "Health checks") };
+        if (ran.Count > 0) { views.Add(("checks", "Checks")); }
+        views.Add(("apps", "Work apps"));
+        views.Add(("device", "Device"));
+        views.Add(("recent", "Recent actions"));
+        var sections = new List<(string Id, string Title)> { ("summary", "Overview") };
+        sections.AddRange(views);
 
-        Section(html, "summary", "Summary");
-        Summary(html, checks, ran, apps, appsNotRunBecause, zone, nowUtc);
-        Top(html);
+        var html = new StringBuilder(64 * 1024);
+        ReportPage.Head(html, ProductInfo.DisplayName + " device report", Style + ReportPage.TabStyle(views.Select(v => v.Id).ToList()));
+        ReportPage.Aside(html, "Device report", sections, productVersion);
+        ReportPage.Header(html, "Device report",
+            string.Join(" · ", new[] { facts.ComputerName, facts.User, "made " + ReportPage.When(local), ProductInfo.DisplayName + " " + productVersion }.Where(t => !string.IsNullOrWhiteSpace(t))));
 
-        Section(html, "device", "Device");
-        FactTable(html, DeviceReport.HeaderLines(facts, dsreg, generated, productVersion, status, zone, firstLine));
-        Top(html);
+        Overview(html, facts, checks, ran, apps, appsNotRunBecause, zone, nowUtc);
 
-        Section(html, "health", "Health checks");
-        foreach (var line in DeviceReport.HealthSummaryLines(checks).Where(l => l.Length > 0)) { Paragraph(html, Pair(line).Label + ": " + Pair(line).Value); }
-        if (checks.Count == 0) { Paragraph(html, "No health check was read."); }
-        else
-        {
-            html.Append("<table>\r\n<tr><th>Status</th><th>Check</th><th>What was found</th></tr>\r\n");
-            foreach (var r in checks)
-            {
-                html.Append("<tr><td class=\"s ").Append(HealthClass(r)).Append("\">").Append(E(r.StatusWord)).Append("</td><td>").Append(E(HealthChecks.ReportName(r.Name)))
-                    .Append("</td><td>").Append(E(r.ReportDetail));
-                if (!string.IsNullOrWhiteSpace(r.Support)) { html.Append("<br><span class=\"muted\">For IT support: ").Append(E(r.Support)).Append("</span>"); }
-                html.Append("</td></tr>\r\n");
-            }
-            html.Append("</table>\r\n");
-        }
-        Top(html);
+        ReportPage.Tabs(html, views);
+
+        Panel(html, "health", "Health checks");
+        HealthPanel(html, checks);
+        html.Append("</section>\r\n");
 
         if (ran.Count > 0)
         {
-            Section(html, "checks", "Checks");
-            Paragraph(html, ran.All(c => c.RanForReport)
+            Panel(html, "checks", "Checks");
+            html.Append("<p class=\"note\">").Append(E(ran.All(c => c.RanForReport)
                 ? "The read-only checks the export ran before it wrote this page. They change nothing on the device."
-                : "The read-only checks the export ran before it wrote this page; for a check it could not run, the newest result from the run history, with when and why. They change nothing on the device.");
+                : "The read-only checks the export ran before it wrote this page; for a check it could not run, the newest result from the run history, with when and why. They change nothing on the device.")).Append("</p>\r\n");
             foreach (var check in ran) { Check(html, check, zone, nowUtc); }
-            Top(html);
+            html.Append("</section>\r\n");
         }
 
-        Section(html, "apps", "Work apps");
+        Panel(html, "apps", "Work apps");
         if (!string.IsNullOrWhiteSpace(appsNotRunBecause)) { Paragraph(html, "The apps were not read again for this report: " + appsNotRunBecause + ". The list below is the newest the app has."); }
-        Apps(html, apps, zone);
-        Top(html);
+        // Microsoft 365 Apps' own facts (Click-to-Run) go with its row; without one, at the end of the panel.
+        if (!Apps(html, apps, zone, facts.Office) && facts.Office != null)
+        {
+            html.Append("<h3 style=\"margin-top:18px\">Microsoft 365 Apps on this device</h3>\r\n");
+            FactTable(html, OfficeInstall.ReportLines(facts.Office));
+        }
+        html.Append("</section>\r\n");
 
-        Section(html, "office", "Microsoft 365 Apps");
-        FactTable(html, OfficeInstall.ReportLines(facts?.Office));
-        Top(html);
-
+        // The device's facts beside the Intune connection.
+        html.Append("<section class=\"panel\" id=\"device\">\r\n<div class=\"cols\"><div>\r\n<h2>Device</h2>\r\n");
+        FactTable(html, DeviceReport.HeaderLines(facts, dsreg, generated, productVersion, status, zone, firstLine));
+        html.Append("</div><div>\r\n");
         if (status != null)
         {
-            Section(html, "intune", "Intune connection");
+            html.Append("<h2>Intune connection</h2>\r\n");
             FactTable(html, DeviceSettingRows.IntuneConnectionLines(status.Readouts?.IntuneConnection).Concat(new[] { DeviceSettingRows.MachineLine(status.Readouts?.Machine) }));
-            Top(html);
         }
+        html.Append("</div></div>\r\n</section>\r\n");
 
-        Section(html, "recent", "Recent " + ProductInfo.DisplayName + " actions");
+        Panel(html, "recent", "Recent " + ProductInfo.DisplayName + " actions");
         var recent = history?.ToList();
         if (recent == null) { Paragraph(html, "The history could not be read."); }
         else if (recent.Count == 0) { Paragraph(html, "No actions recorded yet."); }
         else
         {
-            html.Append("<ul>\r\n");
+            html.Append("<ul class=\"history\">\r\n");
             foreach (var line in recent) { html.Append("<li>").Append(E(RunWords.HistoryLine(line))).Append("</li>\r\n"); }
             html.Append("</ul>\r\n");
         }
-        Top(html);
-        html.Append("</body>\r\n</html>\r\n");
+        html.Append("</section>\r\n");
+        ReportPage.End(html, productVersion);
         return html.ToString();
     }
 
+    /// <summary>A view's panel with its heading; the caller closes it.</summary>
+    private static void Panel(StringBuilder html, string id, string title)
+        => html.Append("<section class=\"panel\" id=\"").Append(id).Append("\">\r\n<h2>").Append(E(title)).Append("</h2>\r\n");
+
     /// <summary>
-    /// The summary on top: the health checks in counts, the work apps that need attention, and each
-    /// read-only check's result in a word, each with a link to its section.
+    /// The top of the page: four tiles (what needs attention, the health checks, the work apps, the
+    /// device), what needs attention with a link to each, and each part's result in a line.
+    /// </summary>
+    private static void Overview(StringBuilder html, DeviceFacts facts, List<HealthResult> health, List<ReportCheck> ran, AppDiagnosis apps, string appsNotRunBecause, TimeZoneInfo zone, DateTime nowUtc)
+    {
+        var items = AttentionItems(health, ran, apps);
+        var problems = items.Count(i => i.Css == "bad");
+        html.Append("<section class=\"card\" id=\"summary\">\r\n<h2>Overview</h2>\r\n<div class=\"tiles\">");
+        Tile(html, items.Count.ToString(CultureInfo.InvariantCulture), items.Count == 1 ? "needs attention" : "need attention", problems > 0 ? "bad" : items.Count > 0 ? "warn" : "ok");
+        var pass = health.Count(h => h.Status == HealthStatus.Pass);
+        Tile(html, health.Count == 0 ? "-" : pass.ToString(CultureInfo.InvariantCulture) + " of " + health.Count.ToString(CultureInfo.InvariantCulture), "health checks OK", "");
+        var appsRan = apps != null && apps.Run is not (DiagnosisRunState.NotRun or DiagnosisRunState.Running);
+        var read = appsRan && apps.Problem == null;
+        var attention = read ? apps.Apps.Count(a => a.NeedsAttention) : 0;
+        Tile(html, read ? apps.Apps.Count.ToString(CultureInfo.InvariantCulture) : "-",
+            !appsRan ? "work apps, not read" : !read ? "work apps, could not be read"
+                : "work apps, " + (attention == 0 ? "none needs attention" : attention == 1 ? "1 needs attention" : attention.ToString(CultureInfo.InvariantCulture) + " need attention"), "");
+        html.Append("<div class=\"tile big\"><b title=\"").Append(E(facts.ComputerName)).Append("\">").Append(E(string.IsNullOrWhiteSpace(facts.ComputerName) ? "-" : facts.ComputerName))
+            .Append("</b><span>").Append(E(facts.OperatingSystem)).Append("</span></div></div>\r\n");
+
+        html.Append("<div class=\"cols\"><div>\r\n<h3>Needs attention</h3>\r\n");
+        Attention(html, items);
+        html.Append("</div><div>\r\n<h3>Results</h3>\r\n");
+        Summary(html, health, ran, apps, appsNotRunBecause, zone, nowUtc);
+        html.Append("</div></div>\r\n</section>\r\n");
+    }
+
+    private static void Tile(StringBuilder html, string value, string label, string css)
+        => html.Append("<div class=\"tile").Append(css.Length > 0 ? " " + css : "").Append("\"><b>").Append(E(value)).Append("</b><span>").Append(E(label)).Append("</span></div>");
+
+    /// <summary>The health checks: a line with the counts, then every check with its status, what was found and the hint for IT support.</summary>
+    private static void HealthPanel(StringBuilder html, List<HealthResult> checks)
+    {
+        if (checks.Count == 0)
+        {
+            Paragraph(html, "No health check was read.");
+            return;
+        }
+        var pass = checks.Count(h => h.Status == HealthStatus.Pass);
+        var warn = checks.Count(h => h.Status == HealthStatus.Warn);
+        var fail = checks.Count - pass - warn;
+        html.Append("<p class=\"note\">").Append(E(Words.Count(pass, "OK", "OK") + " · " + Words.Count(warn, "warning") + " · " + Words.Count(fail, "problem"))).Append("</p>\r\n");
+        html.Append("<table>\r\n<tr><th>Status</th><th>Check</th><th>What was found</th></tr>\r\n");
+        foreach (var r in checks)
+        {
+            html.Append("<tr><td class=\"st\"><span class=\"pill ").Append(HealthClass(r)).Append("\">").Append(E(r.StatusWord)).Append("</span></td><td>").Append(E(HealthChecks.ReportName(r.Name)))
+                .Append("</td><td>").Append(E(r.ReportDetail));
+            if (!string.IsNullOrWhiteSpace(r.Support)) { html.Append("<span class=\"sup\">For IT support: ").Append(E(r.Support)).Append("</span>"); }
+            html.Append("</td></tr>\r\n");
+        }
+        html.Append("</table>\r\n");
+    }
+
+    /// <summary>
+    /// What needs attention: each read-only check (Defender blocks first) whose result is a warning
+    /// or a problem, each health check that is not OK and each work app that needs attention.
+    /// </summary>
+    private static List<(string Anchor, string Name, string Text, string Css)> AttentionItems(List<HealthResult> health, List<ReportCheck> ran, AppDiagnosis apps)
+    {
+        var items = new List<(string Anchor, string Name, string Text, string Css)>();
+        foreach (var check in DefenderFirst(ran).Where(c => c.Tone is Tone.Warning or Tone.Error))
+        {
+            items.Add((check.Anchor, check.Name, check.Status, check.Tone == Tone.Error ? "bad" : "warn"));
+        }
+        foreach (var r in health.Where(r => r.Status != HealthStatus.Pass))
+        {
+            items.Add(("health", HealthChecks.ReportName(r.Name), r.ReportDetail, HealthClass(r)));
+        }
+        if (apps != null && apps.Run is not (DiagnosisRunState.NotRun or DiagnosisRunState.Running) && apps.Problem == null)
+        {
+            foreach (var a in apps.Apps.Where(a => a.NeedsAttention).OrderBy(a => a.App.Label, StringComparer.OrdinalIgnoreCase))
+            {
+                items.Add(("apps", a.App.Label, StatusWord(a), AppClass(a)));
+            }
+        }
+        return items;
+    }
+
+    /// <summary>The list of what needs attention, each with its severity in a word and a link to it.</summary>
+    private static void Attention(StringBuilder html, List<(string Anchor, string Name, string Text, string Css)> items)
+    {
+        if (items.Count == 0)
+        {
+            html.Append("<p class=\"calm\">Nothing needs attention in these checks.</p>\r\n");
+            return;
+        }
+        html.Append("<ul class=\"attention\">\r\n");
+        foreach (var (anchor, name, text, css) in items)
+        {
+            html.Append("<li class=\"").Append(css).Append("\"><span class=\"w pill ").Append(css).Append("\">").Append(AttentionWord(css)).Append("</span><a href=\"#").Append(anchor).Append("\">").Append(E(name)).Append("</a>");
+            if (!string.IsNullOrWhiteSpace(text)) { html.Append(": ").Append(E(text.Trim())); }
+            html.Append("</li>\r\n");
+        }
+        html.Append("</ul>\r\n");
+    }
+
+    /// <summary>The severity of an attention line in a word, so it does not rest on its colour alone.</summary>
+    private static string AttentionWord(string css) => css switch
+    {
+        "bad" => "Problem",
+        "warn" => "Warning",
+        _ => "Check",
+    };
+
+    /// <summary>The read-only checks with Check Defender blocks first, the others in their order.</summary>
+    private static IEnumerable<ReportCheck> DefenderFirst(IEnumerable<ReportCheck> ran)
+        => ran.OrderByDescending(c => string.Equals(c.Name, DefenderCheck.Name, StringComparison.Ordinal));
+
+    /// <summary>
+    /// Each part's result in a line: the health checks in counts, the work apps that need attention,
+    /// and each read-only check's result, each with a link to its view.
     /// </summary>
     private static void Summary(StringBuilder html, List<HealthResult> health, List<ReportCheck> ran, AppDiagnosis apps, string appsNotRunBecause, TimeZoneInfo zone, DateTime nowUtc)
     {
@@ -171,7 +273,7 @@ public static class HtmlReport
             var read = stale ? " (" + (apps.CapturedUtc is DateTime captured ? ToolRuns.ShortWhen(captured, zone, nowUtc) + ", " : "") + "not read again)" : "";
             LinkRow(html, "Work apps", "apps", counts + read, attention > 0 ? "warn" : stale ? "muted" : "ok");
         }
-        foreach (var check in ran)
+        foreach (var check in DefenderFirst(ran))
         {
             var when = check.RanUtc is DateTime utc ? " (" + ToolRuns.ShortWhen(utc, zone, nowUtc) + (check.RanForReport ? "" : ", not run again") + ")" : "";
             LinkRow(html, check.Name, check.Anchor, (check.Status.Length > 0 ? check.Status : "no result") + when, ToneClass(check.Tone));
@@ -185,11 +287,13 @@ public static class HtmlReport
     /// <summary>A read-only check: when it ran (or why not and from when its result is), its result and its cards.</summary>
     private static void Check(StringBuilder html, ReportCheck check, TimeZoneInfo zone, DateTime nowUtc)
     {
-        html.Append("<h3 id=\"").Append(check.Anchor).Append("\">").Append(E(check.Name)).Append("</h3>\r\n");
+        html.Append("<div class=\"check\">\r\n<h3 id=\"").Append(check.Anchor).Append("\">").Append(E(check.Name)).Append("</h3>\r\n");
         html.Append("<p class=\"note\">").Append(E(check.When(zone, nowUtc))).Append("</p>\r\n");
         if (check.Status.Length > 0) { html.Append("<p class=\"").Append(ToneClass(check.Tone)).Append("\">").Append(E(check.Status)).Append("</p>\r\n"); }
         foreach (var card in check.Cards)
         {
+            // A result in parts ("Last 3 days", "Earlier (up to 14 days)"): each part's heading before its first card.
+            if (!string.IsNullOrWhiteSpace(card.Section)) { html.Append("<h4>").Append(E(card.Section)).Append("</h4>\r\n"); }
             var css = CardClass(card.Kind);
             html.Append(card.Kind is CardKind.Error or CardKind.Warning ? "<details open>" : "<details>").Append("<summary><span class=\"").Append(css).Append("\">")
                 .Append(E(card.Word)).Append("</span> ").Append(E(card.Title)).Append("</summary>\r\n");
@@ -198,6 +302,7 @@ public static class HtmlReport
             if (!string.IsNullOrWhiteSpace(card.Support)) { Paragraph(html, "For IT support: " + card.Support); }
             html.Append("</details>\r\n");
         }
+        html.Append("</div>\r\n");
     }
 
     // The colour only repeats the word or sentence next to it.
@@ -219,16 +324,16 @@ public static class HtmlReport
         _ => "info",
     };
 
-    /// <summary>The link back to the contents at the end of a section.</summary>
-    private static void Top(StringBuilder html) => html.Append("<p class=\"top\"><a href=\"#contents\">Back to contents</a></p>\r\n");
-
-    /// <summary>The apps of the diagnosis: the run, a table of every app, then each app's own block (open when it needs attention).</summary>
-    private static void Apps(StringBuilder html, AppDiagnosis apps, TimeZoneInfo zone)
+    /// <summary>
+    /// The apps of the diagnosis: the run, a table of every app, then each app's own block (open when it needs
+    /// attention); the Microsoft 365 Apps block also has Click-to-Run's facts. True when a Microsoft 365 Apps block was written.
+    /// </summary>
+    private static bool Apps(StringBuilder html, AppDiagnosis apps, TimeZoneInfo zone, OfficeInstall office)
     {
         if (apps == null || apps.Run is DiagnosisRunState.NotRun or DiagnosisRunState.Running)
         {
             Paragraph(html, "The work apps were not read before this report was made. In the app, choose \"Check my apps\" on Home (it changes nothing), then save the report again.");
-            return;
+            return false;
         }
         Paragraph(html, AppDecisions.RunLine(apps, zone));
         if (apps.Problem != null) { Finding(html, apps.Problem, zone, open: true); }
@@ -236,7 +341,7 @@ public static class HtmlReport
         if (list.Count == 0)
         {
             if (apps.Problem == null) { Paragraph(html, apps.Present ? "No app is recorded for this device or this user." : "The Intune Management Extension has no app state on this device."); }
-            return;
+            return false;
         }
         var attention = list.Count(a => a.NeedsAttention);
         var counts = Words.Count(list.Count, "app") + " listed, " + (attention == 0 ? "none needs attention" : attention == 1 ? "1 needs attention" : attention.ToString(CultureInfo.InvariantCulture) + " need attention") + ".";
@@ -245,23 +350,12 @@ public static class HtmlReport
         if (!apps.UserScope) { counts += " The apps assigned to this user could not be read; only the device's apps are listed."; }
         Paragraph(html, counts);
 
-        // The apps that need attention first, open; the rest folded in one block, so a long list
-        // does not bury them.
-        var first = list.Where(a => a.NeedsAttention).ToList();
-        var rest = list.Where(a => !a.NeedsAttention).ToList();
-        if (first.Count > 0)
-        {
-            AppTable(html, first);
-            foreach (var a in first) { Finding(html, a, zone, open: true); }
-        }
-        if (rest.Count > 0)
-        {
-            html.Append(first.Count == 0 ? "<details class=\"rest\" open>" : "<details class=\"rest\">").Append("<summary>")
-                .Append(E(first.Count == 0 ? Words.Count(rest.Count, "app") + ", none needs attention" : rest.Count == 1 ? "1 other app that needs no attention" : Words.Count(rest.Count, "other app") + " that need no attention")).Append("</summary>\r\n");
-            AppTable(html, rest);
-            foreach (var a in rest) { Finding(html, a, zone, open: false); }
-            html.Append("</details>\r\n");
-        }
+        // Every app in one table, those that need attention first; then each app's own block, open
+        // when it needs attention.
+        AppTable(html, list);
+        html.Append("<h3 style=\"margin-top:18px\">Each app</h3>\r\n");
+        foreach (var a in list) { Finding(html, a, zone, open: a.NeedsAttention, office); }
+        return list.Any(a => a.App.IsOffice);
     }
 
     private static void AppTable(StringBuilder html, IEnumerable<AppFinding> apps)
@@ -269,18 +363,18 @@ public static class HtmlReport
         html.Append("<table>\r\n<tr><th>Status</th><th>App</th><th>Assigned to</th><th>Next step</th></tr>\r\n");
         foreach (var a in apps)
         {
-            html.Append("<tr><td class=\"s ").Append(AppClass(a)).Append("\">").Append(E(StatusWord(a))).Append("</td><td>").Append(E(a.App.Label))
+            html.Append("<tr><td class=\"st\"><span class=\"pill ").Append(AppClass(a)).Append("\">").Append(E(StatusWord(a))).Append("</span></td><td>").Append(E(a.App.Label))
                 .Append("</td><td>").Append(E(Where(a))).Append("</td><td>").Append(E(a.NextText)).Append("</td></tr>\r\n");
         }
         html.Append("</table>\r\n");
     }
 
     /// <summary>One app (or the diagnosis's own problem) with everything the app's card and Copy details for IT say about it.</summary>
-    private static void Finding(StringBuilder html, AppFinding finding, TimeZoneInfo zone, bool open)
+    private static void Finding(StringBuilder html, AppFinding finding, TimeZoneInfo zone, bool open, OfficeInstall office = null)
     {
         var hasApp = !string.IsNullOrEmpty(finding.App?.AppId);
         html.Append(open ? "<details open>" : "<details>").Append("<summary>").Append(E(hasApp ? finding.App.Label : finding.Title));
-        if (hasApp) { html.Append(" <span class=\"").Append(AppClass(finding)).Append("\">(").Append(E(StatusWord(finding))).Append(")</span>"); }
+        if (hasApp) { html.Append(" <span class=\"pill ").Append(AppClass(finding)).Append("\">").Append(E(StatusWord(finding))).Append("</span>"); }
         html.Append("</summary>\r\n");
         if (hasApp) { Paragraph(html, finding.Title); }
         foreach (var text in new[] { finding.Text, finding.Evidence, finding.Uncertainty, finding.Caveat }) { Paragraph(html, text); }
@@ -291,6 +385,8 @@ public static class HtmlReport
         {
             html.Append("<table class=\"facts\">\r\n");
             foreach (var (label, value) in AppDecisions.DetailFacts(finding, zone)) { FactRow(html, label, value); }
+            // Microsoft 365 Apps: what Click-to-Run reports (version, platform, channel) and how to repair it.
+            if (finding.App.IsOffice) { foreach (var (label, value) in OfficeInstall.ReportLines(office).Select(Pair)) { FactRow(html, label, value); } }
             html.Append("</table>\r\n");
             if (finding.NameFromEarlierLog) { Paragraph(html, "Name from an earlier IME log."); }
         }
@@ -321,8 +417,6 @@ public static class HtmlReport
         HealthStatus.Warn => "warn",
         _ => "bad",
     };
-
-    private static void Section(StringBuilder html, string id, string title) => html.Append("<h2 id=\"").Append(id).Append("\">").Append(E(title)).Append("</h2>\r\n");
 
     private static void Paragraph(StringBuilder html, string text)
     {

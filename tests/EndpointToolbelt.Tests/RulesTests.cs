@@ -27,7 +27,7 @@ public class ActionCatalogTests
     public void There_are_exactly_the_nine_button_actions_and_the_read_only_diagnosis()
     {
         var names = Enum.GetNames(typeof(ToolbeltAction)).OrderBy(n => n);
-        Assert.Equal(new[] { "BackupRecoveryKey", "CheckDefenderBlocks", "CheckWindowsUpdate", "ClearAppCache", "CollectDiag", "DiagnoseApps", "FreeDiskSpace", "FullReset", "RenewIpAddress", "RepairWU", "RetryAppsAndPolicies", "SyncClock", "UpdateDefender" }, names);
+        Assert.Equal(new[] { "BackupRecoveryKey", "CheckDefenderBlocks", "CheckWindowsUpdate", "ClearAppCache", "CollectDiag", "DiagnoseApps", "FreeDiskSpace", "FullReset", "MeasureDiskSpace", "RenewIpAddress", "RepairWU", "RetryAppsAndPolicies", "SyncClock", "UpdateDefender" }, names);
         // The values a caller sends never change; the diagnosis is a new value, not a reused one.
         Assert.Equal(10, (int)ToolbeltAction.DiagnoseApps);
         // Get a new IP address is value 11.
@@ -36,7 +36,9 @@ public class ActionCatalogTests
         Assert.Equal(12, (int)ToolbeltAction.CheckWindowsUpdate);
         // Check Defender blocks is value 13.
         Assert.Equal(13, (int)ToolbeltAction.CheckDefenderBlocks);
-        Assert.Equal(new[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 }, ActionCatalog.All.Select(a => (int)a).OrderBy(v => v));
+        // Measure disk space is value 14.
+        Assert.Equal(14, (int)ToolbeltAction.MeasureDiskSpace);
+        Assert.Equal(new[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14 }, ActionCatalog.All.Select(a => (int)a).OrderBy(v => v));
     }
 
     [Theory]
@@ -166,14 +168,15 @@ public class ConfigLoaderTests
         Assert.False(ActionCatalog.Get(ToolbeltAction.CollectDiag).CountsTowardRateLimit);
         // The read-only diagnosis, the Windows Update check and the Defender check have a limit
         // of their own instead, and nothing else is read-only.
-        var readOnly = new[] { ToolbeltAction.DiagnoseApps, ToolbeltAction.CheckWindowsUpdate, ToolbeltAction.CheckDefenderBlocks };
+        var readOnly = new[] { ToolbeltAction.DiagnoseApps, ToolbeltAction.CheckWindowsUpdate, ToolbeltAction.CheckDefenderBlocks, ToolbeltAction.MeasureDiskSpace };
         foreach (var action in readOnly)
         {
             var info = ActionCatalog.Get(action);
             Assert.False(info.CountsTowardRateLimit);
             Assert.True(info.ReadOnly);
             Assert.False(info.RequiresConfirmation || info.AffectsAllSessions || info.ProducesFile);
-            Assert.Equal(TimeSpan.FromMinutes(5), info.TimeLimit);
+            // Measuring the folders of a whole drive takes longer than a check.
+            Assert.Equal(TimeSpan.FromMinutes(action == ToolbeltAction.MeasureDiskSpace ? 10 : 5), info.TimeLimit);
         }
         Assert.All(ActionCatalog.All.Where(a => !readOnly.Contains(a)), a => Assert.False(ActionCatalog.Get(a).ReadOnly));
         foreach (var action in ActionCatalog.All.Where(a => a != ToolbeltAction.CollectDiag && !readOnly.Contains(a)))
@@ -304,7 +307,12 @@ public class RequestPolicyTests
         var config = new ServiceConfig { UserRateLimitPerHour = 1 };
         var busy = RequestPolicy.EvaluateRunAction(Run(ToolbeltAction.CollectDiag), Caller, 0, config, ToolbeltAction.RepairWU, limiter);
         Assert.Equal(ResultCode.Busy, busy.Result);
+        Assert.Contains("conflicting action", busy.Message);
         Assert.Contains("RepairWU", busy.Message);
+        // The coordinator's own reason (one run per caller, a full read pool) is said as given.
+        var full = RequestPolicy.EvaluateRunAction(Run(ToolbeltAction.CollectDiag), Caller, 0, config, null, limiter, busyReason: "Several checks are running.");
+        Assert.Equal(ResultCode.Busy, full.Result);
+        Assert.Equal("Several checks are running.", full.Message);
         Assert.True(RequestPolicy.EvaluateRunAction(Run(ToolbeltAction.CollectDiag), Caller, 0, config, null, limiter).IsAccepted);
     }
 

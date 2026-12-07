@@ -442,7 +442,7 @@ public class WindowRescueTests
             Assert.Equal("Selected", MainWindowPagesTests.Get<System.Windows.Controls.Button>(window, "ItNav").Tag);
             Assert.Equal("Back to For IT support", System.Windows.Automation.AutomationProperties.GetName(MainWindowPagesTests.Get<System.Windows.Controls.Button>(window, "BackButton")));
             MainWindowPagesTests.Call(window, "OnPathBack", button, new System.Windows.RoutedEventArgs());
-            Assert.Equal(System.Windows.Visibility.Visible, MainWindowPagesTests.Get<System.Windows.Controls.StackPanel>(window, "ItPage").Visibility);
+            Assert.Equal(System.Windows.Visibility.Visible, MainWindowPagesTests.Get<System.Windows.FrameworkElement>(window, "ItPage").Visibility);
             Assert.Empty(api.Placed);
         });
     }

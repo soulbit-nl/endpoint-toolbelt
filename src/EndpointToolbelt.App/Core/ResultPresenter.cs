@@ -56,6 +56,12 @@ public sealed class ResultCard
     public string Title { get; set; }
     public string Detail { get; set; }
 
+    /// <summary>
+    /// The heading of the part of the result this card starts ("Last 3 days"), shown above it; empty
+    /// for a card that starts no part (every card of a result without parts).
+    /// </summary>
+    public string Section { get; set; } = "";
+
     /// <summary>What the user can do.</summary>
     public string NextStep { get; set; }
 
@@ -69,7 +75,10 @@ public sealed class ResultCard
     public string SupportLine => string.IsNullOrEmpty(Support) ? "" : "For IT support: " + Support;
 
     /// <summary>The whole card in one sentence, so a screen reader reads the evidence and both steps too.</summary>
-    public string AccessibleText => string.Join(" ", new[] { Word + ": " + Sentence(Title), Detail, NextStepLine, SupportLine }.Where(s => !string.IsNullOrEmpty(s)));
+    public string AccessibleText => string.Join(" ", new[] { SectionLine, Word + ": " + Sentence(Title), Detail, NextStepLine, SupportLine }.Where(s => !string.IsNullOrEmpty(s)));
+
+    /// <summary>The heading as a screen reader says it before the card ("Last 3 days."), or empty.</summary>
+    private string SectionLine => string.IsNullOrEmpty(Section) ? "" : Sentence(Section);
 
     /// <summary>The longest name a card gives assistive technology; a longer card moves its steps to the help text.</summary>
     public const int MaxAccessibleName = 500;
@@ -86,8 +95,8 @@ public sealed class ResultCard
         {
             var all = AccessibleText;
             if (all.Length <= MaxAccessibleName) { return all; }
-            var head = string.Join(" ", new[] { Word + ": " + Sentence(Title), Detail }.Where(s => !string.IsNullOrEmpty(s)));
-            return head.Length <= MaxAccessibleName ? head : Word + ": " + Sentence(Title);
+            var head = string.Join(" ", new[] { SectionLine, Word + ": " + Sentence(Title), Detail }.Where(s => !string.IsNullOrEmpty(s)));
+            return head.Length <= MaxAccessibleName ? head : string.Join(" ", new[] { SectionLine, Word + ": " + Sentence(Title) }.Where(s => !string.IsNullOrEmpty(s)));
         }
     }
 
@@ -98,7 +107,8 @@ public sealed class ResultCard
         {
             var name = AccessibleName;
             if (name == AccessibleText) { return ""; }
-            var rest = name.Length > (Word + ": " + Sentence(Title)).Length ? new[] { NextStepLine, SupportLine } : new[] { Detail, NextStepLine, SupportLine };
+            var bare = string.Join(" ", new[] { SectionLine, Word + ": " + Sentence(Title) }.Where(s => !string.IsNullOrEmpty(s)));
+            var rest = name.Length > bare.Length ? new[] { NextStepLine, SupportLine } : new[] { Detail, NextStepLine, SupportLine };
             return string.Join(" ", rest.Where(s => !string.IsNullOrEmpty(s)));
         }
     }
@@ -140,6 +150,9 @@ public sealed class RunOutcome
 
     /// <summary>The service's own sentence for a rejection or an engine failure.</summary>
     public string Message { get; set; }
+
+    /// <summary>With <see cref="ResultCode.Busy"/>: the running action this one may not run beside, when the service named it.</summary>
+    public ToolbeltAction? BusyWith { get; set; }
 
     public List<EngineRecord> Records { get; } = new();
 
@@ -276,7 +289,7 @@ public static class ResultPresenter
             return (text + " No app needed a retry.", failedChecks > 0 ? Tone.Error : warnChecks > 0 ? Tone.Warning : Tone.Neutral);
         }
         return (text + " " + Words.Count(attention, "app") + (attention == 1 ? " needs" : " need")
-            + " attention, and none is one the app installer retries by itself: install an app offered in Company Portal there, and see the list for the next step of the others.",
+            + " attention, and none is one the app installer retries by itself: install an app available in Company Portal there, and see the list for the next step of the others.",
             failedChecks > 0 ? Tone.Error : Tone.Warning);
     }
 
@@ -306,10 +319,14 @@ public static class ResultPresenter
             .Where(r => r.Type == "finding")
             .Select((r, index) => (Record: r, Index: index))
             .OrderBy(x => FindingSeverityText.Rank(x.Record.Severity)).ThenBy(x => x.Index)
-            .Select(x => ResultCard.From(FindingSeverityText.Parse(x.Record.Severity), TimeText.ToLocal(x.Record.Title), TimeText.ToLocal(x.Record.Detail),
-                TimeText.ToLocal(x.Record.NextStep), TimeText.ToLocal(x.Record.Support)))
+            .Select(x => FindingCard(x.Record))
             .ToList();
     }
+
+    /// <summary>One finding record as a result card, its times in local time.</summary>
+    internal static ResultCard FindingCard(EngineRecord record)
+        => ResultCard.From(FindingSeverityText.Parse(record.Severity), TimeText.ToLocal(record.Title), TimeText.ToLocal(record.Detail),
+            TimeText.ToLocal(record.NextStep), TimeText.ToLocal(record.Support));
 
     /// <summary>The finding the status line names: the first problem, else the first point to check.</summary>
     public static EngineRecord TopFinding(IEnumerable<EngineRecord> records)
@@ -349,10 +366,29 @@ public static class ResultPresenter
     {
         var name = ActionText.Name(outcome.Action);
         var current = CurrentStep(outcome.Records);
-        if (!ActionText.RunsInBackground(outcome.Action)) { return (name + " is running...", current); }
+        var now = LiveNote(outcome.Records);
+        if (!ActionText.RunsInBackground(outcome.Action))
+        {
+            // What the step is doing now, once the engine says so ("The sync has started. ..."); heard as a step of its own.
+            return now == null ? (name + " is running...", current) : (name + " is running. " + now, current + " · " + now);
+        }
         var minutes = outcome.StartedUtc.HasValue ? Math.Max(0, (int)(utcNow - outcome.StartedUtc.Value).TotalMinutes) : 0;
         var step = current == null ? "" : " " + current + ".";
-        return (string.Format(CultureInfo.InvariantCulture, "{0} is running in the background ({1} min elapsed).{2} You can close this window.", name, minutes, step), current);
+        var note = now == null ? "" : " " + now;
+        return (string.Format(CultureInfo.InvariantCulture, "{0} is running in the background ({1} min elapsed).{2}{3} You can close this window.", name, minutes, step, note), now == null ? current : current + " · " + now);
+    }
+
+    /// <summary>The engine's newest "live" line of the current step (after the newest step header), or null.</summary>
+    internal static string LiveNote(IReadOnlyList<EngineRecord> records)
+    {
+        for (var i = records.Count - 1; i >= 0; i--)
+        {
+            var r = records[i];
+            if (r == null) { continue; }
+            if (r.Type == "live" && !string.IsNullOrWhiteSpace(r.Text)) { return r.Text.Trim(); }
+            if (r.Type == "progress" && r.Text != null && r.Text.TrimStart().StartsWith("== Step ", StringComparison.Ordinal)) { return null; }
+        }
+        return null;
     }
 
     /// <summary>
@@ -390,9 +426,10 @@ public static class ResultPresenter
     /// <param name="outcome">The run.</param>
     /// <param name="earlierRun">A Windows Update repair that ended while the window was closed.</param>
     /// <param name="zone">The user's time zone for the log (the local one when null).</param>
-    public static ResultView Final(RunOutcome outcome, bool earlierRun = false, TimeZoneInfo zone = null)
+    /// <param name="switchedOff">The tools the organization switched off: the app diagnosis's status asks nothing that presses one.</param>
+    public static ResultView Final(RunOutcome outcome, bool earlierRun = false, TimeZoneInfo zone = null, IEnumerable<string> switchedOff = null)
     {
-        if (outcome.Action == ToolbeltAction.DiagnoseApps && !outcome.InProgress) { return Diagnosis(outcome, zone); }
+        if (outcome.Action == ToolbeltAction.DiagnoseApps && !outcome.InProgress) { return Diagnosis(outcome, zone, switchedOff); }
         var general = General(outcome, earlierRun, zone);
         // Get a new IP address says what Windows confirmed about the adapter, in its own words.
         if (outcome.Action == ToolbeltAction.RenewIpAddress && !outcome.InProgress) { IpRenewal.Apply(general, outcome); }
@@ -492,6 +529,20 @@ public static class ResultPresenter
         {
             view.Status = name + " completed with warnings: " + TimeText.ToLocal(top.Title);
         }
+        // An information result: the tool's own code was 2, every finding is OK or information,
+        // so the run ended with exit 0. It says its newest information, in the info tone, never "successfully".
+        // A read-only check keeps its answer as the status (below), so one rule decides its words.
+        var readOnly = !earlierRun && outcome.Action != ToolbeltAction.DiagnoseApps && ActionCatalog.IsDefined(outcome.Action) && ActionCatalog.Get(outcome.Action).ReadOnly;
+        var infoResult = exit == EngineExitCode.Success && (summary?.Info ?? false);
+        if (infoResult)
+        {
+            view.Tone = Tone.Info;
+            if (!(readOnly && answer != null))
+            {
+                var note = outcome.Records.LastOrDefault(r => r.Type == "finding" && FindingSeverityText.Parse(r.Severity) == FindingSeverity.Info);
+                view.Status = note != null ? name + ": " + TimeText.ToLocal(note.Title).TrimEnd('.') + "." : name + " completed. See the details.";
+            }
+        }
         if (exit == EngineExitCode.Success && (summary?.Restart ?? false) && !problemRemains)
         {
             view.Tone = Tone.Warning;
@@ -500,7 +551,6 @@ public static class ResultPresenter
         // A read-only check is its answer: the status line says what it found ("Check Defender blocks:
         // No threat detection and no Defender block."), not only that it completed, and its card opens.
         // The app diagnosis is not one: its answer is the app page itself.
-        var readOnly = !earlierRun && outcome.Action != ToolbeltAction.DiagnoseApps && ActionCatalog.IsDefined(outcome.Action) && ActionCatalog.Get(outcome.Action).ReadOnly;
         if (readOnly && answer != null && (exit == EngineExitCode.Success || exit == EngineExitCode.Warnings || exit == EngineExitCode.NothingToRepair))
         {
             if (!problemRemains && exit != EngineExitCode.Warnings)
@@ -517,7 +567,7 @@ public static class ResultPresenter
 
         // A sync that Windows queued is neither success nor failure: the action ran, nothing is needed.
         var queued = outcome.Records.FirstOrDefault(r => r.Type == "mdm-queued");
-        if (exit == EngineExitCode.Warnings && queued != null && !problemRemains)
+        if ((exit == EngineExitCode.Warnings || infoResult) && queued != null && !problemRemains)
         {
             view.Tone = Tone.Info;
             view.Status = QueuedSyncStatus(name, TimeText.ParseUtc(queued.At), DateTime.UtcNow, zone);
@@ -534,14 +584,14 @@ public static class ResultPresenter
     /// itself is in the window, so the drawer stays closed; a service that does not know the action
     /// (an older version) is said in words, not as a refused request.
     /// </summary>
-    private static ResultView Diagnosis(RunOutcome outcome, TimeZoneInfo zone)
+    private static ResultView Diagnosis(RunOutcome outcome, TimeZoneInfo zone, IEnumerable<string> switchedOff)
     {
         var diagnosis = AppDecisions.From(outcome, DateTime.UtcNow, zone);
         var view = new ResultView();
         view.Steps.AddRange(Core.Steps.Build(outcome.Records, Core.Steps.EndOf(outcome), DateTime.UtcNow, outcome.Truncated));
         view.LogLines.AddRange(LogLines(outcome.Records, zone));
         view.Cards.AddRange(diagnosis.Cards());
-        (view.Status, view.Tone) = AppDecisions.Status(diagnosis);
+        (view.Status, view.Tone) = AppDecisions.Status(diagnosis, switchedOff);
         view.CopyLog = outcome.Result is ResultCode.EngineTimeout or ResultCode.EngineCrashed or ResultCode.Interrupted
             || (outcome.Result == ResultCode.Completed && outcome.ExitCode != EngineExitCode.Success);
         var summary = outcome.Records.LastOrDefault(r => r.Type == "summary");
@@ -619,7 +669,10 @@ public static class ResultPresenter
                 break;
             case ResultCode.Busy:
                 view.Tone = Tone.Warning;
-                view.Status = "Another action is still running. Please wait until it has finished.";
+                // The service names the running action this one may not run beside (a newer service).
+                view.Status = outcome.BusyWith.HasValue
+                    ? "A conflicting action is running on this device (" + ActionText.Name(outcome.BusyWith.Value) + "). Please wait until it has finished."
+                    : "A conflicting action is still running. Please wait until it has finished.";
                 break;
             case ResultCode.ConfirmationRequired:
                 view.Tone = Tone.Warning;
@@ -717,6 +770,11 @@ public static class ResultPresenter
         {
             return EngineExitCode.Warnings.ToString(CultureInfo.InvariantCulture) + "|" + (string.IsNullOrEmpty(outcome.RunId) ? "none" : outcome.RunId) + "|" + HistoryInfo;
         }
+        // An information result: exit 0, and the history says "completed (INFO)" as before.
+        if (outcome.Result == ResultCode.Completed && outcome.ExitCode == EngineExitCode.Success && InfoResult(outcome))
+        {
+            return EngineExitCode.Success.ToString(CultureInfo.InvariantCulture) + "|" + (string.IsNullOrEmpty(outcome.RunId) ? "none" : outcome.RunId) + "|" + HistoryInfo;
+        }
         if (outcome.Result == ResultCode.Completed && outcome.ExitCode.HasValue) { return outcome.ExitCode.Value.ToString(CultureInfo.InvariantCulture); }
         return outcome.Result switch
         {
@@ -728,6 +786,9 @@ public static class ResultPresenter
 
     /// <summary>The history's word for an exit 2 whose findings were only OK or INFO.</summary>
     public const string HistoryInfo = "info";
+
+    /// <summary>The engine's summary marks the run as an information result.</summary>
+    internal static bool InfoResult(RunOutcome outcome) => outcome.Records.LastOrDefault(r => r?.Type == "summary")?.Info ?? false;
 
     /// <summary>The run had findings, and none of them was a warning or a problem.</summary>
     private static bool OnlyInfo(RunOutcome outcome)

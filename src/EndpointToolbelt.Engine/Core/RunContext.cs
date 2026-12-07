@@ -89,11 +89,38 @@ public sealed class RunContext
     /// <summary>Get a new IP address only: the interface index the user chose; 0 when none was given.</summary>
     public int InterfaceIndex { get; set; }
 
+    /// <summary>Analyze disk space only: the drive letter ("C"); empty for every other action.</summary>
+    public string Drive { get; set; } = "";
+
+    /// <summary>
+    /// Analyze disk space only: the groups of the caller's own token as SID and attribute bits,
+    /// which the service read from the pipe client's token; empty for every other action.
+    /// </summary>
+    public System.Collections.Generic.List<(string Sid, uint Attributes)> CallerGroups { get; } = new();
+
+    /// <summary>
+    /// Analyze disk space only: the folders to measure as the request names them (the handler checks
+    /// them before it reads anything); empty for every other action.
+    /// </summary>
+    public System.Collections.Generic.List<string> ClosedPaths { get; } = new();
+
+    /// <summary>Analyze disk space only: measure at background priority.</summary>
+    public bool Light { get; set; }
+
     /// <summary>
     /// The app name cache in the service's SYSTEM-only working folder, from the request; empty
     /// when the service did not give one (an older service), and then no cache is read or written.
     /// </summary>
     public string AppNameCacheFile { get; set; } = "";
+
+    /// <summary>
+    /// Create support package only: the device readouts the service read as SYSTEM and cached (BitLocker,
+    /// TPM, Secure Boot, firewall, clock), from the request; null when the service gave none.
+    /// </summary>
+    public EndpointToolbelt.Protocol.DeviceReadouts DeviceReadouts { get; set; }
+
+    /// <summary>When the service read <see cref="DeviceReadouts"/> (UTC); null when unknown.</summary>
+    public DateTime? DeviceReadoutsUtc { get; set; }
 
     public IReadOnlyList<RunFinding> Findings => _findings;
     public IReadOnlyList<string> Changes => _changes;
@@ -128,6 +155,17 @@ public sealed class RunContext
         var text = PlainText(message);
         WriteRecord("progress", Field("severity", SeverityName(severity)), Field("text", text));
         PersistentLog(text, severity);
+    }
+
+    /// <summary>
+    /// What the step is doing now, for the app's running status ("The sync has started. Waiting for
+    /// Intune to answer ..."): a "live" record the app shows until the next step, and a log line.
+    /// </summary>
+    public void LiveStatus(string message)
+    {
+        var text = PlainText(message);
+        WriteRecord("live", Field("text", text));
+        Log(text);
     }
 
     /// <summary>A step of an action, the same shape everywhere: "== Step 2/5: what it does ==".</summary>

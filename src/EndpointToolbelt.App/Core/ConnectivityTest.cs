@@ -810,6 +810,17 @@ public static class ConnectivityTest
         }
     }
 
+    /// <summary>The quick check's answer as a fixed word, never a host name: reachable, inspected, userOnly, redirected, blocked or unknown.</summary>
+    public static string OutcomeWord(TargetAnswer answer) => answer switch
+    {
+        TargetAnswer.Answered => "reachable",
+        TargetAnswer.Inspected => "inspected",
+        TargetAnswer.AnsweredForUserOnly => "userOnly",
+        TargetAnswer.CaptivePortal => "redirected",
+        TargetAnswer.NotConfirmed => "unknown",
+        _ => "blocked",
+    };
+
     /// <summary>
     /// Home's row for the device management connection, with the same answers as the full
     /// check: answered (and by which route), through an inspecting proxy, answered for you but not for

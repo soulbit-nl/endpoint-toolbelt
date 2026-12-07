@@ -15,6 +15,17 @@ Endpoint Toolbelt has no central console. You see only what the user hands over:
 there. Everything below is read on the device, by the user's app and by a Windows service that
 runs as SYSTEM.
 
+The support ZIP includes `diagnosis/analysis.json` and `diagnosis/user.json`. Together they explain
+an offline device on their own: the header names the device (Entra device ID, tenant ID, Windows
+build, enrollment ID, time zone) and the parts of the package that could not be collected, the
+areas give one verdict per part of the device and of the user's sign-in, and the issues list what
+failed. Check each source's coverage before interpreting the count of failed attempts. An uncertain
+state means the available evidence did not establish the app's later state. The format is in the
+[diagnosis contract](diagnosis-contract.md).
+
+To read them without any tool, open `Diagnosis.html` at the top of the ZIP in a browser: the same
+diagnosis as one page (see [Read the package without tools](#read-the-package-without-tools)).
+
 ## What a user can send you
 
 | What | Where the user gets it | What it holds |
@@ -41,7 +52,7 @@ claimed only when the run's end was confirmed.
 
 ```text
 Endpoint Toolbelt · Sync clock · Reference 3f9c2a71
-App version · 1.1.2
+App version · 1.2.0
 Last restart · 2026-11-02 08:12 UTC+01:00 (12 days ago); for IT: the device has not restarted for 12 days
 Join type · Microsoft Entra joined
 MDM enrollment ID · 11111111-2222-3333-4444-555555555555
@@ -78,7 +89,19 @@ says that the problem is not one of the listed ones; the user describes it in th
 ## Read the health checks
 
 The app runs ten checks when it opens and after every tool. Home shows only a count ("All 10
-checks OK." or "1 problem, 2 warnings, 7 OK."); **Show all 10** opens the rows as a view of their own (Back returns to Home). On screen a
+checks OK." or "1 problem, 2 warnings, 7 OK."); **Show all 10** opens the rows as a view of their own (Back returns to Home).
+Home's title names a finding only when the user can act on it now: an app whose step is a restart,
+Retry work apps and settings, Check Microsoft connections, Company Portal after a failed install of
+an available app, choosing between two apps of one name, or checking again after the user's own
+step; or a row with a fix that is not switched off, a pending restart, or a Windows Hello PIN to
+set up. An app that waits for the IME's own attempt, has Copy details for IT as its step (also when
+its record is older than seven days) or has no step is counted on a calm line in the health card
+("2 work apps need attention · Review"; "1 other work app" beside an app title). An app diagnosis
+that did not run through takes that line instead ("The app check is not available on this device
+yet", "Your apps could not be checked", "The app check did not finish"), and Home's line then says
+the apps could not be checked; configuration profiles, a Windows Hello the device cannot
+use, a missing IME and a state that could not be read stay in the count only. With nothing to act
+on, Home's title is "Nothing for you to do right now" without a severity word. On screen a
 row with a technical name shows a plain name; Copy details for IT uses the row names below; the
 device report lists the detailed checks by their technical names.
 
@@ -100,7 +123,7 @@ confirmation as the tool's own button.
 | Work account | `dsregcmd /status` as the user: join type and sign-in token (PRT) | Entra or hybrid joined without a token is a Warning. Registered or not joined needs no token. Domain joined only or not joined is a Warning | Refresh work account sign-in (for the token) |
 | Windows Hello | `dsregcmd` (NgcSet, policy, eligibility, remote session) and the "Use Windows Hello for Business" policy | Set up: OK. Required and not set up: Warning with the PIN step. Required on a device that cannot use it: Warning, contact IT. A virtual machine, a multi-session host, a remote session or not required: Info | None |
 | Network to Intune ("Connection to work services") | One TCP and one HTTPS attempt to the device management service, directly or through the user's proxy, and through the machine proxy | Answered: OK. An inspecting proxy, answered for the user only, or not confirmed: Warning. A network sign-in page, a failed secure connection or not reachable: Problem | Check Microsoft connections |
-| Configuration profiles ("Work settings") | The MDM admin event log (the service): settings that failed to apply or to be removed in the last 7 days | Any failed setting is a Warning, with the first three named in plain words and when each last failed; a failed removal reads "removing ... failed". The log is not compared with the current assignment: a failure stays listed for 7 days, also after the setting applied or its profile was unassigned, and the hint says so. Never a Problem. Only Windows Hello settings that cannot apply on a virtual machine or multi-session host: Info | Retry work apps and settings (a link; Check this PC again is the main step) |
+| Configuration profiles ("Work settings") | The MDM admin event log (the service): settings that failed to apply or to be removed in the last 7 days; the Microsoft 365 Apps installation (Office CSP) is an app and is judged with the work apps instead | Any failed setting is a Warning, with the first three named in plain words and when each last failed; a failed removal reads "removing ... failed". The log is not compared with the current assignment: a failure stays listed for 7 days, also after the setting applied or its profile was unassigned, and the hint says so. Never a Problem. Only Windows Hello settings that cannot apply on a virtual machine or multi-session host: Info | Retry work apps and settings (a link; Check this PC again is the main step) |
 | Free disk space | The system drive | Under 5 GB a Problem, under 15 GB a Warning | Free up disk space |
 | Pending restart ("Restart") | The servicing and Windows Update restart flags, and the Toolbelt's own restart marker | A Warning or OK, never a Problem; flags that cannot be read give the Warning "Restart status unknown" (the marker still wins), never OK | None: the user restarts when the organization allows it |
 | Clock | The time source and its offset (`w32tm`), the virtual machine time provider | Under 60 seconds OK, under 5 minutes a Warning, 5 minutes or more a Problem. Kept by the virtual machine host: Info | Sync clock (only when the time service is not running or the offset is off) |
@@ -130,6 +153,9 @@ or none. A row without a fix whose hint names IT support ends with "Contact your
    task by name, and the machine kind.
 8. RECENT ENDPOINT TOOLBELT ACTIONS: the last five history lines.
 
+The copy in a support package ends with one more part, DIAGNOSIS: the package's diagnosis in
+short (below). The file on the device does not have it.
+
 ![A device report](images/device-report.png)
 
 ### The device report as a web page
@@ -141,22 +167,46 @@ compliance settings, one after the other, the status saying which), saves
 time) and opens it in the user's browser. It holds what the text report holds, as tables, and adds
 the checks and the work apps:
 
-- **Contents and summary:** the page starts with a table of contents that links to each section,
-  and a summary: the health checks in counts, the work apps and how many need attention, and each
-  check's result, each linking to its section. Every section ends with a link back to the contents.
+- **Form:** the page has the form of the disk space page: a side bar with the overview and the
+  views, a title with the device, the user, the time and the version, an overview, and the views as
+  tabs (Health checks, Checks, Work apps, Device, Recent actions). The tabs work without script: a
+  link to a view or a part of one (from the side bar or the overview) opens its tab, and the row of
+  tabs stays at the top of the window while the view scrolls. Light and dark follow the browser,
+  with every text at a contrast of 4.5:1 or more in both (the names on the disk page's map too);
+  a printout shows every view. Both pages share one look: a dark side bar with the
+  product's logo (it moves gently, and stands still when the reader's system asks for less motion
+  or on paper), and at the foot of the side bar a link **About** and the version. **About** opens a
+  panel of its own (no tab is drawn open while it shows) that starts with "Endpoint Toolbelt by" and
+  the publisher's mark ("Software" in small spaced capitals under the word; Bit plays one story of
+  twenty seconds when the panel opens and again while the pointer is on the logo, and rests content
+  for less motion and on paper), then what made the page, the copyright, the MIT License (its full
+  text folded), the Microsoft trademark notice and the note that the publisher's name and logo are its
+  trademarks and not covered by the MIT License; a printout ends with it. In a narrow window the side
+  bar, with that block, stands above the page. Neither page has a footer or a notice line below its title.
+- **Overview:** four tiles (how many items need attention, how many health checks are OK, the work
+  apps and how many need attention, the device's name and Windows version); **Needs attention**,
+  which lists each read-only check whose result is a warning or a problem (Check Defender blocks
+  first), each health check that is not OK and each work app that needs attention, with its status
+  word, each linking to its place ("Nothing needs attention in these checks." when there is none);
+  and **Results**: the health checks in counts, the work apps and each check's result.
+- **Health checks:** the counts, then every check with its status, what was found and the hint for
+  IT support.
+- **Device:** the device's facts beside the Intune connection.
 - **Checks:** each read-only check with when it ran, its result and its cards (a problem or a
   warning open, the rest folded). The app diagnosis, Check Windows Update and Check Defender
   blocks run in the service and count toward its limit of read-only checks per hour, as any run of
   them does; an export is never refused for it. When the service does not run one (the limit is
-  reached, another action is running, the service cannot be reached), the page shows the newest
+  reached, a conflicting action is running, the service cannot be reached), the page shows the newest
   result from the user's run history and says why and from when. A tool the organization switched
   off is not run. Each run goes into the run history as a run of its own.
-- **Work apps:** when the apps were read, how many are listed and how many need attention; the
-  apps that need attention first, in a table and with a block per app (open), with the app's card
-  text, the evidence, the step for IT support, the IME record and the facts that identify it in
-  Intune (app ID, revision, or the MSI product code or MSIX package family); the other apps folded
-  in one block with their own table and blocks. Apps of other users of the device are counted,
-  never listed.
+- **Work apps:** when the apps were read, how many are listed and how many need attention; one
+  table of every app (those that need attention first), then a block per app (open when it needs
+  attention) with the app's card text, the evidence, the step for IT support, the IME record and
+  the facts that identify it in Intune (app ID, revision, the MSI product code, the MSIX package
+  family, or the Office CSP installation of Microsoft 365 Apps). The Microsoft 365 Apps block also
+  has what Click-to-Run reports (version, platform, update channel) and how to run Quick Repair;
+  without a Microsoft 365 Apps row, while Click-to-Run Office is installed, these facts close the
+  view under "Microsoft 365 Apps on this device". Apps of other users of the device are counted, never listed.
 - **Recent actions:** the newest 20 history lines instead of five.
 
 When the apps could not be read again for the report, the page says why and shows the list the
@@ -171,7 +221,24 @@ it is not made to be pasted where others can read it. It is not part of the supp
 ## Repair actions run by the service
 
 These run in the Windows service as SYSTEM. The service enforces the same confirmations the
-app asks for, allows one run at a time on the device (a second request gets `Busy`), and limits
+app asks for and decides what may run at the same time on the device: one action that changes the
+device at a time; beside it, and beside each other, up to three reads (the app diagnosis, Check
+Windows Update, Check Defender blocks, the disk measurement, the support package); never a read
+beside a change it would read in the middle of (the app diagnosis beside Retry, Clear app cache or
+Full reset; Check Windows Update beside Repair Windows Update; Check Defender blocks beside Update
+Defender definitions; the disk measurement beside Free up disk space; the support package beside
+any change; any read beside Sync the clock or Get a new IP address); and up to three runs per
+user, never the same action twice. A request that may not start now gets `Busy`, which names the
+running action; the app keeps every other tool usable and shows a tool that waits as unavailable,
+with the reason on hover (the action it waits for, the tool already running, or three runs of the
+user's own). In the window, a run in the service goes on in the background when the user starts
+another tool; a button in the footer line, before About, counts the user's runs and waiting results
+("● 2 running · 1 result") and opens their list above it, where **Show** follows a run again and
+**Show result** shows its result, details and Copy details for IT. Each run's result is kept under its run ID, so
+several runs of one user never overwrite each other's result. A
+read that is held up never stops the change, and a change never stops a running read: the later
+request waits. The user can stop their own disk measurement (Stop on the Analyze disk space
+page); a change cannot be stopped halfway. The service limits
 each user to 20 device-changing actions per hour (`UserRateLimitPerHour`). A slot is used when
 the service accepts the request, also when the run then ends in a cooldown or finds nothing to
 do. Every tool except Retry, the support package and the app diagnosis can be switched off by
@@ -212,9 +279,13 @@ one app."
 - **Changes:** records the current Win32 app state, restarts the IME, clears its app retry
   timers (the `GRS` keys only) and asks Windows for an MDM sync.
 - **Never touches:** detection and reporting state; Company Portal stays open.
-- **Verified by:** the sync counts only when its session shows in the MDM event log.
-- **Results:** exit 0, or 2 when the sync was queued, throttled or could not be verified, or 1
-  when the IME is not working or the sync failed. Apps that needed attention before are named once
+- **Verified by:** the sync counts only when its session shows in the MDM event log. Once its own
+  session has started, the run follows it to its end for up to 3 more minutes; meanwhile the status
+  says "The sync has started. Waiting for Intune to answer (up to 3 more minutes)." A refusal
+  (HTTP 429) ends the wait at once.
+- **Results:** exit 0; also when the sync was queued or throttled (an information result, "completed
+  (INFO)"); 2 when the sync could not be verified or the retry timers could not be cleared
+  (APPS-NEXT-RETRY as a warning); 1 when the IME is not working or the sync failed. Apps that needed attention before are named once
   (APPS-BEFORE); a download that has not moved for 15 minutes is reported as stuck
   (APP-DOWNLOAD-STUCK).
 - **While other users are signed in:** the IME restart and the timer clear are skipped
@@ -230,8 +301,8 @@ one app."
   downloads them again.
 - **Never touches:** a folder with a file open in any session, `HealthScripts`, the IME service,
   the Delivery Optimization cache. Links are never followed.
-- **Results:** APPCACHE-CLEARED, APPCACHE-EMPTY, APPCACHE-IN-USE (exit 2 when more folders stayed
-  in use than were removed), APPCACHE-FAILED.
+- **Results:** APPCACHE-CLEARED, APPCACHE-EMPTY, APPCACHE-IN-USE (information; a warning and exit 2
+  when more folders stayed in use than were removed), APPCACHE-FAILED.
 - **Next:** Retry work apps and settings, so the IME downloads again. Use it for a stuck download
   or a failed hash check.
 
@@ -246,7 +317,9 @@ one app."
   verified MDM sync.
 - **Never touches:** platform script and remediation state, any other file in a user profile.
 - **Results:** FULLRESET-DONE; FULLRESET-PARTIAL (exit 2) when a part could not be cleared, for
-  example a profile where FSLogix made the package folder a junction; COOLDOWN (exit 69001).
+  example a profile where FSLogix made the package folder a junction; COOLDOWN (exit 69001). A sync
+  that was queued or throttled ends with exit 0 as an information result, as for Retry work apps
+  and settings.
 - **Cooldown:** `FullResetCooldownHours`, default 1. It is set before the wipe and kept even when a
   run is stopped halfway.
 - **Next:** the IME processes every assigned app again and reports their state again.
@@ -268,6 +341,9 @@ one app."
 - **Next:** Repair Windows Update is suggested only where it can help: never past a policy, a
   disabled service or a pending restart. For a held-back update, IT can send it sooner (an
   expedited update in Intune).
+- **A stopped operation:** 0x80004004 (E_ABORT) means a scan, download or install was stopped
+  before it ended, for example by a restart, a shutdown or the user. On a device that is up to date
+  there is nothing to do; if it keeps appearing, check again later.
 
 ### Check Defender blocks
 
@@ -291,8 +367,20 @@ knows why" on the device itself, without the Defender portal.
   name only ("browser.exe could not connect to malware.contoso.example"). Many events of one thing
   are one card, with how often and when last; a detection's card says what Defender did with it
   (for example "Quarantine"), from the action event that belongs to it; when that action failed
-  the card is an error with a step for you, as the device may not be protected. Detections come first, then blocks, then audits; at
-  most ten cards, the rest counted.
+  the card is an error with a step for you, as the device may not be protected. At most ten
+  cards (those of the last 3 days first, then detections before blocks before audits), the rest
+  counted.
+- **Now and earlier:** support is about now. The check reads 14 days but warns only about a block
+  or detection of the last 3 days (72 hours, so a block on Friday is still a warning when the user
+  calls on Monday). The result then names when the newest one was, in local time: "Microsoft
+  Defender blocked something today at 19:12. See the details." (or "yesterday at ...", "on Friday
+  at ..."). When everything is older, the result is OK: "Nothing blocked or detected in the last 3
+  days · 2 earlier blocks or detections in the last 14 days in the details." The details are in parts: **Last 3 days**
+  first, then **Earlier (up to 14 days)**, each newest first and each card with its time, then
+  **About this check** (the health facts, what is not shown). The events of one rule or threat are
+  split over the two parts. An earlier card is information, also a detection whose action failed
+  (its text still says so). The exported HTML report shows the same parts with every card of the
+  period. The health warnings below keep their own rules.
 - **For you, in the card's line for IT support:** the rule's ID, the mode (block or audit), the
   event number, the process's path and the target, which is what an exclusion, an allowed app for
   controlled folder access or an indicator for network protection needs. See
@@ -317,14 +405,15 @@ knows why" on the device itself, without the Defender portal.
   stays short and names only a health warning (protection off now, a failed feature, an update
   that did not recover); the other facts are in the cards.
 - **Never:** changes a rule, an allowed app, an indicator, an exclusion or a quarantine.
-- **Verdicts:** no threat detection and no Defender block; audits only (nothing blocked); blocks;
-  detections; the log holds no events (a warning: it may have been cleared); Microsoft Defender
+- **Verdicts:** no threat detection and no Defender block; audits only (nothing blocked); blocks
+  or detections of the last 3 days; earlier blocks or detections only (OK); the log holds no events (a warning: it may have been cleared); Microsoft Defender
   Antivirus is not the active antivirus (passive or off: its protections do not block, and the
   other product's blocks are not in this log); nothing logged but Defender's status could not be
   read (not shown as "nothing found"); the log could not be read (common when another
   security product replaces Microsoft Defender). When the log reaches back less than 14 days, the
   result says from when it reads.
-- **Copy details for IT** adds one line with the counts only.
+- **Copy details for IT** adds one line with the counts only: for the period, for the last 3 days
+  and earlier, and the time of the newest block or detection in UTC.
 
 ### Repair Windows Update
 
@@ -388,8 +477,13 @@ knows why" on the device itself, without the Defender portal.
   `/ResetBase`).
 - **Never:** deletes files itself in a folder a standard user can change.
 - **Verified by:** at least 1 MB freed. Every result states the free space before and after
-  ("was 41.2 GB before and is 44.9 GB now").
-- **Results:** DISK-FREED, DISK-CLEANUP-INCOMPLETE, DISK-NOTHING-TO-FREE.
+  ("was 41.2 GB before and is 44.9 GB now"). When Windows did not report the free space before
+  or after the cleanup, the result says that the space freed is not known, never that nothing
+  was freed. When a step did not run in full, IT's step in Copy details for IT says what was
+  measured and what each step did ("the component store cleanup stopped at its time limit").
+- **Results:** DISK-FREED (a warning and exit 2 when space was freed but a step did not finish:
+  "1 GB freed, but the component store cleanup stopped at its time limit"), DISK-CLEANUP-INCOMPLETE,
+  DISK-NOTHING-TO-FREE, DISK-NOT-MEASURED.
 
 ### Get a new IP address
 
@@ -402,6 +496,29 @@ knows why" on the device itself, without the Defender portal.
   connection, each with its step.
 - **Logged:** the adapter's kind and whether it has a usable address; never its name, an address
   or a Wi-Fi network.
+
+### Measure disk space (behind Analyze disk space)
+
+- **Changes:** nothing. The app scans the drive as the user; for the folders it could not open it
+  asks the service for their sizes, in batches of up to 50 folders, one request each. The sizes
+  appear batch by batch while the rest is measured, and **Stop** ends the measurement between two
+  batches. Between two batches the service is free for any other action.
+- **Measures:** only the folders the app names, and of those only a folder the service reaches from
+  the drive's root through folders the user may list, without passing a link, and that the user may
+  not list itself (or that is another person's profile or the FSLogix profile storage). Any other
+  folder gets no size, and the user is not told why, so the answer reveals nothing about it.
+- **Speed:** the engine measures below normal priority; in background mode (when the app asks for
+  it) at the lowest priority Windows gives a process for its processor, disk and memory use.
+- **Limits:** a user may send 100 measuring requests and name 4,000 folders an hour (one
+  whole measurement of up to 2,000 closed folders and one more after a new scan), and the
+  measurements may take 15 minutes of the service's time an hour; this does not use up the
+  limit of the other read-only checks. A request names at most 200 folders, and each
+  request has the service's 10-minute limit. A folder without a size after a measurement was
+  refused, not reached under these rules, or left when the time ran out.
+- **Results:** DISKMEASURE-DONE, DISKMEASURE-CUT (stopped on its time limit), DISKMEASURE-NO-PATHS
+  (the folders were not named correctly), DISKMEASURE-NO-DRIVE, DISKMEASURE-NO-CALLER,
+  DISKMEASURE-NO-CHECK.
+- **Logged:** counts only (folders asked, measured, not measured, bytes); never a folder name.
 
 ## Tools that run as the user
 
@@ -427,7 +544,57 @@ another user's profile. An organization can hide them, but a user could do the s
 the service. It is read-only: no sync, reset, timer change or restart. It reads what the IME
 recorded for each app of the device and of the signed-in user (never another user's apps), how
 far each app's newest attempt got in the IME log, and the IME's own next retry. It also lists MSI
-and MSIX line-of-business apps from the MDM stack's record and Microsoft Store apps.
+and MSIX line-of-business apps from the MDM stack's record, Microsoft Store apps, and Microsoft 365
+Apps as the Office CSP installs it.
+
+The status line after the diagnosis (and after the post-check of Retry work apps and settings)
+follows the same rule as Home's title: it is a WARNING only when an app needs a step from the user
+now. When no app that needs attention asks the user for a step (it needs IT support, is only
+offered in Company Portal, has a connection check that is switched off, or waits for the IME's next
+attempt), it is a calm line without a result word ("1 work app needs attention. Nothing for you to
+do now."). A diagnosis that could not run keeps its warning. The result cards keep each app's own
+severity for IT support; the run's word in Recent runs and the running list follows the status
+line, so a calm run shows "Nothing for you to do" instead of WARNING. **Show my apps** next to View
+details opens the list of apps that need attention from any other page.
+
+### Microsoft 365 Apps
+
+Intune installs Microsoft 365 Apps through the Office CSP on the MDM channel, not through the IME.
+The app list shows one row for the device, named "Microsoft 365 Apps", from the installations the
+Office CSP recorded on it (`HKLM\SOFTWARE\Microsoft\OfficeCSP\<id>`), each judged from:
+
+- the installation's `Status` and `FinalStatus` (Microsoft Learn, "Office CSP": 0 succeeded, 997 in
+  progress, every other status a failure from Microsoft's table; FinalStatus 70 succeeded, 60 failed);
+- whether Click-to-Run has every product the configuration adds (`ProductReleaseIds`), and its version;
+- the failed MDM commands on `./Vendor/MSFT/Office/Installation/<id>` in the MDM admin log, last 7 days.
+  An Add (or "Replace or Add") that the device answers with `0x82AA0002` is not counted: it means the
+  node already exists, the answer to an Add of an installation the device already has (Windows logs
+  the same answer for other CSPs). The card names how many there were, as no failure.
+
+When the device has more than one record (for example two Microsoft 365 Apps apps or assignments in
+Intune), one record decides the row. Office is installed when an installation succeeded and
+Click-to-Run has its products. A failed record counts as a duplicate when Office is installed and
+Click-to-Run already has every product that record adds; any other failed record (a removal, or one
+that adds a product Click-to-Run lacks, such as Visio or Project added later) stays a failure. The
+row is decided by, in this order: Office installed when no failure is left; a record that runs and
+was written in the last 24 hours (an older one is stale); a failed installation; a failed removal;
+a stale running record; one that succeeded. The other records are listed in the card's facts and in
+Copy details for IT. A failure beside installed Office says that Office itself is installed.
+
+| Record | Card | Step |
+|---|---|---|
+| Succeeded | Installed, with the version | None |
+| Succeeded and Office installed, while another record that adds nothing new failed (such as 17002) | Installed; another Microsoft 365 Apps installation from Intune failed; Office itself is not affected. Info, not a warning, and not counted as needing attention | Copy details for IT (the user need not act): check for two Microsoft 365 Apps apps or assignments in Intune and remove the one that is not needed |
+| Succeeded and Office installed, while another record runs | Installed, with a note that another installation runs | None |
+| In progress (997) | Being installed | Wait |
+| Failed, with a status from Microsoft's table | The status's name and meaning | Per status: open Office apps (17006), another installation running (17003), canceled (1602) wait; the download of the Office Deployment Tool (1460) leads to Check Microsoft connections; the Click-to-Run client that does not start (17000, 17001) to a restart; the others (such as 1603, an MSI Office or the other architecture installed) to Copy details for IT with the cause to check. When another record failed too, IT is also asked to check for two apps or assignments |
+| Succeeded, or running again with Office already installed, with at least 3 failed commands on the installation in 7 days that go on (the newest in the last 24 hours, the first at least 12 hours before it) | "Intune sends the installation again": Office is installed, Intune sent the installation again and the device answered with an error (how often, the newest); Intune may then show it as pending | Copy details for IT: check the Microsoft 365 Apps assignments (one app for both device and user, or two apps with different configurations) |
+
+The card's facts add the installation's id, the version installed and, when there were any, how
+often the installation was sent again with an error and between which times. The configuration XML
+is read for its product IDs only and never shown. Retry work apps and settings does not retry it:
+the IME does not install Office. These commands no longer count as failed settings under
+Work settings; the device report names their number there, "judged with the work apps".
 
 ### States and steps
 
@@ -435,7 +602,8 @@ Each app has one observed state and at most one next step.
 
 | Observed state | Meaning |
 |---|---|
-| Awaiting evidence | The IME is still on it, a restart is needed, the app is offered in Company Portal, or a step was taken and no newer record exists yet |
+| Awaiting evidence | The IME is still on it, a restart is needed, or a step was taken and no newer record exists yet |
+| Not installed (available) | Assigned as available (Intune's term) and not installed: it installs when the user chooses Install in Company Portal |
 | Detected | Installed and detected |
 | Failed | The newest attempt failed, with its code |
 | Unknown | The record cannot be trusted or matched; handed to IT |
@@ -451,13 +619,14 @@ Each app has one observed state and at most one next step.
 | Install canceled (exit code 1602, 0x80070642): "The installation was canceled before it finished" | Retry work apps and settings |
 | An Intune code (0x87D...) that Microsoft does not document: "Intune reported an error that Microsoft does not describe (0x...)" | Copy details for IT, not Retry; the IME logs in a support package show what happened before it |
 | Retry planned by the IME | Wait; the estimated time is shown |
-| Offered app that failed, or not tried | Open in Company Portal |
+| Available app that failed, or not installed | Open in Company Portal |
 | Restart needed | Restart |
 | Blocked by a dependency | The dependency is named where the device records it |
 | Requirements not met | Copy details for IT, with a plain sentence |
 | Removal failed | Retried like an install; the same failure after Retry goes to IT |
 | MSI line-of-business app | Identified by product code; never Retry, no Company Portal link |
 | MSIX line-of-business app | Identified by package family name; the AppX error code decides the step; never Retry |
+| Microsoft 365 Apps (Office CSP) | Identified by its Office CSP installation; the CSP's status decides the step; never Retry (see Microsoft 365 Apps above) |
 | Store app | Marked "Store"; the WinGet code in plain words decides the step |
 | An unknown state, two apps of one name, an app that is not in the list, the service offline or too old | Shown as uncertain, with Copy details for IT |
 
@@ -482,7 +651,7 @@ output), the revision with the day the device last checked it, and the full app 
 ### Old records
 
 A record older than seven days for an app that needs attention is called out of date and handed
-to IT. An **offered** app whose record is older than seven days says it may be out of date and keeps
+to IT. An **available** app whose record is older than seven days says it may be out of date and keeps
 **Open in Company Portal** as its step: opening Company Portal makes the IME fetch the user's apps
 again, which renews the record. On shared and virtual desktops this is common.
 
@@ -545,11 +714,14 @@ the 20 actions per hour.
 | Entry | What it is |
 |---|---|
 | `PackageIndex.txt` | What was taken, cut and left out, with sizes. Start here. |
+| `Diagnosis.html` | Added by the app: the device's and the user's diagnosis as one page to open in a browser, made from the two entries below |
+| `diagnosis/analysis.json` | The device diagnosis as SYSTEM: the device's IDs, what could not be collected, a verdict per area (join, IME service, MDM certificate, last sync, BitLocker, TPM, Secure Boot, firewall, clock, free space, pending restart) and the failed Win32, MSI and MSIX apps, remediations, Enrollment Status Page items and configuration settings |
+| `diagnosis/user.json` | Added by the app: the user's sign-in token, Windows Hello and the device management connection through the user's route, from the app's last health check; never the user name |
 | `MDMDiagnostics.zip` | The MDM diagnostics for device enrollment, provisioning and Autopilot (`mdmdiagnosticstool`), without the IME logs, which are in `IMELogs` |
 | `IMELogs/` | The IME logs by the rules below |
 | `dsregcmd_status.txt` | `dsregcmd /status` as SYSTEM, device sections only |
 | `dsregcmd_status_user.txt` | `dsregcmd /status` in the user's context (added by the app; names the user and the computer) |
-| `HealthReport.txt` | The device report, made just before the package |
+| `HealthReport.txt` | The device report, made just before the package, with the diagnosis in short at its end |
 | `history.log` | The user's action history |
 | `IntuneState.xlsx` | The tables below, as tabs |
 | `Win32AppState.csv`, `MsiApps.csv`, `MsixApps.csv`, `Remediations.csv` | The same data as plain CSV; the MSI and MSIX files only when there are records |
@@ -560,6 +732,32 @@ appear only as counts. The user is written as `User:` and the first eight charac
 object ID; in the copied service log other users' SIDs and runs are removed, and the engine log
 keeps only the requester's own runs. Remediation scripts and their output are never read.
 
+### Read the package without tools
+
+Extract the ZIP and open `Diagnosis.html` in any browser. The page runs no script and loads
+nothing from elsewhere. It shows:
+
+- **Overview:** how many areas are a problem, a warning, OK, or unknown or not collected, how many
+  issues are still open, and what needs attention, problems first.
+- **Areas:** every area of the device (read as SYSTEM) and of the user (read by the app in the
+  user's context) with its verdict, what was found, the evidence, when it was measured and the next
+  step. An action as next step is named as in the app ("Run Sync clock"). The device's analysis
+  marks the user's areas as not collected; the user's own rows take their place.
+- **Issues:** each failed or waiting Win32, MSI or MSIX app, remediation, Enrollment Status Page
+  item, configuration setting, check-in or sync, with its state, the setting path, product code,
+  package family name or exit code where there is one, when it was first and last seen, and the
+  next step. At most 200 are listed; the rest are counted.
+- **Device:** the product version, when the analysis was made, the device ID, tenant ID, Windows
+  build, enrollment ID and time zone, and what could not be collected.
+
+Times are the device's local time with their offset. The same content, shorter, is the DIAGNOSIS
+part at the end of `HealthReport.txt`: the areas that are not OK first, then the issues and what
+was not collected. The JSON files stay the source; the page and the section are views of them.
+When the device's diagnosis is missing from the package, cannot be read or is of a schema the app
+does not know, the page and the section say so and show the user's areas only. When the app cannot
+make the page or the section at all, the package is saved without it and the app names it among
+what was not added.
+
 ### The workbook
 
 | Tab | Holds |
@@ -567,7 +765,7 @@ keeps only the requester's own runs. Remediation scripts and their output are ne
 | Apps | Each Win32 app: verdict, state, installed, the IME status, assignment, scope, error code and text, version, last update, app ID |
 | Remediations | Each remediation: verdict, state, context, last run, exit codes, whether there was error output (yes or empty, never the output), status in words |
 | IME log summary | Per app the newest attempt's phase, exit code, downloaded bytes and the estimated next retry; the last check-in, a failed one after it and the last IME start; per IME log and component the errors and warnings of the last 7 days. No log text, command lines or scripts |
-| Configuration profiles | Errors and warnings of the MDM admin log, last 7 days: time, level, event ID, CSP path, result code |
+| Configuration profiles | Errors and warnings of the MDM admin log, last 7 days: time, level, event ID, CSP path, result code; a row on the Microsoft 365 Apps installation is noted as judged with the work apps |
 | Enrollment Status Page | The tracking state per app and policy, the expected items and whether the device or user page is skipped |
 | MSI apps | MSI line-of-business apps: status, error code, version, scope, product code, download host |
 | MSIX apps | MSIX line-of-business apps: package family, status, error code, installed version, scope |
@@ -612,9 +810,9 @@ never a path or a document. Get a new IP address never logs an address or a netw
 
 | Engine exit code | Meaning |
 |---|---|
-| 0 | Success |
+| 0 | Success; or an information result: the tool's own code was 2 but every finding is OK or information, such as a queued or throttled sync. The engine summary then has `"info": true`, the run log and the history say "completed (INFO)". |
 | 1 | Failed |
-| 2 | Completed with warnings, including a queued or unverified sync |
+| 2 | Completed with warnings, including an unverified sync |
 | 87 | Unknown action; nothing ran |
 | 69001 | Cooldown active; nothing changed |
 | 69002 | Blocked by a pending restart |
@@ -622,7 +820,7 @@ never a path or a document. Get a new IP address never logs an address or a netw
 
 | Service result | Meaning |
 |---|---|
-| Busy (20) | Another action runs on the device |
+| Busy (20) | A conflicting action runs on the device (named), the user's own earlier run of the same action still runs, the user already has three runs, or three reads already run |
 | ConfirmationRequired (21) | The confirmation was missing, or more users signed in since it was given |
 | RateLimited (22) | An hourly limit was reached |
 | MultiSessionBlocked (23) | Other users are signed in and the organization blocks it, or they cannot be counted |
@@ -653,7 +851,7 @@ On Azure Virtual Desktop multi-session hosts, and on any device where other user
   settings. A clock the host keeps is Info: "Synced by the virtual machine host".
 - **The app diagnosis** shows only the device's and the user's own apps. An app another user also
   has gets no log evidence, because a log line does not always say whose attempt it is.
-- **Old offered records** are common: Company Portal renews them.
+- **Old records of available apps** are common: Company Portal renews them.
 - **The device clock** may be in another zone (often UTC) than the user's; the device report names
   it.
 - **The window** follows a resized remote desktop, and the mascot stands still when Windows'

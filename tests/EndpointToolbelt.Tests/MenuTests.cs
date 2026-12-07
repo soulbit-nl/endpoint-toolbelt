@@ -69,7 +69,10 @@ public class MenuTests
     [Fact]
     public void Access_keys_in_the_main_window_are_unique()
     {
+        // The status line's "Show my apps" shares Y with the app path's "My app is not in this list": the
+        // link never shows on that page. Which keys are shown together is checked page by page in the window.
         var keys = MainWindow().Descendants()
+            .Where(e => (string)e.Attribute(X + "Name") != "StatusPageLink")
             .SelectMany(e => new[] { (string)e.Attribute("Content"), (string)e.Attribute("Header") })
             .Where(text => text != null && !text.StartsWith("{", StringComparison.Ordinal))
             .Select(text => Regex.Match(text.Replace("__", ""), "_(.)"))
@@ -218,8 +221,8 @@ public class MenuTests
         Assert.Equal(new[] { "FullResetButton", "RepairWuButton" }, buttons.Where(b => (string)b.Attribute("Style") == "{StaticResource DangerPrimaryRunButton}").Select(b => (string)b.Attribute(X + "Name")));
         Assert.All(buttons.Where(b => (string)b.Attribute("Style") != "{StaticResource DangerPrimaryRunButton}"), b => Assert.Equal("{StaticResource PrimaryRunButton}", (string)b.Attribute("Style")));
         Assert.Equal(new[] { "FullResetButton", "RepairWuButton" }, ToolCatalog.All.Where(t => t.Heavy).Select(t => t.Button));
-        Assert.Equal(24, ToolCatalog.All.Count);
-        Assert.Equal(new[] { 5, 2, 5, 4, 4, 4 }, new[] { ToolGroup.Apps, ToolGroup.SignIn, ToolGroup.Microsoft365, ToolGroup.Windows, ToolGroup.Defender, ToolGroup.NetworkStorage }.Select(g => ToolCatalog.InGroup(g).Count));
+        Assert.Equal(25, ToolCatalog.All.Count);
+        Assert.Equal(new[] { 5, 2, 5, 4, 4, 5 }, new[] { ToolGroup.Apps, ToolGroup.SignIn, ToolGroup.Microsoft365, ToolGroup.Windows, ToolGroup.Defender, ToolGroup.NetworkStorage }.Select(g => ToolCatalog.InGroup(g).Count));
         foreach (var tool in ToolCatalog.All)
         {
             Assert.Single(xaml.Descendants(), e => (string)e.Attribute(X + "Name") == tool.Button);
@@ -282,6 +285,7 @@ public class MenuTests
         foreach (var name in new[] { "AppListHost", "WindowListHost", "AdapterListHost" })
         {
             Assert.Null(Named(xaml, name).Attribute("MaxHeight"));
+            Assert.DoesNotContain(Named(xaml, name).Descendants(), e => e.Name.LocalName.EndsWith("ScrollViewer", StringComparison.Ordinal));
         }
     }
 
@@ -423,8 +427,8 @@ public class MenuTests
         Assert.Contains(ToolCatalog.Search("Company Portal"), t => t.Button == "ComplianceButton");
         Assert.Equal(new[] { "BackupKeyButton", "ComplianceButton" }, ToolCatalog.Search("BitLocker").Select(t => t.Button));
         Assert.Equal("ComplianceButton", ToolCatalog.Search("not compliant").First().Button);
-        Assert.Equal(24, ToolCatalog.Search("").Count);
-        Assert.Equal(24, ToolCatalog.Search("   ").Count);
+        Assert.Equal(25, ToolCatalog.Search("").Count);
+        Assert.Equal(25, ToolCatalog.Search("   ").Count);
         Assert.Empty(ToolCatalog.Search("no such tool"));
         Assert.Contains(ToolCatalog.Search("sign-in"), t => t.Button == "RefreshSignInButton");
     }
@@ -455,5 +459,37 @@ public class MenuTests
         // A tool row is one line: no line on what it does under the name.
         var toolRow = xaml.Descendants().Single(e => (string)e.Attribute(X + "Key") == "ToolRowTemplate");
         Assert.DoesNotContain(toolRow.Descendants(), e => (string)e.Attribute("Text") is "{Binding Line}" or "{Binding GroupLine}");
+    }
+
+    [Fact]
+    public void Analyze_disk_space_is_a_tool_of_Network_and_storage_and_Back_returns_to_For_IT()
+    {
+        var tool = ToolCatalog.ByButton("AnalyzeDiskTool");
+        Assert.Equal(ToolGroup.NetworkStorage, tool.Group);
+        Assert.Equal(ToolbeltAction.MeasureDiskSpace, tool.Action);
+        Assert.True(tool.OpensPage);
+        Assert.Equal("Open the analysis", tool.ButtonText);
+        // Home offers it too, so its line does not say to use it only when IT support asks.
+        Assert.False(ToolCatalog.ForItOnly(tool));
+        Assert.Contains(ToolCatalog.Search("disk"), t => t.Button == "AnalyzeDiskTool");
+        Assert.Contains(ToolCatalog.Search("folder size"), t => t.Button == "AnalyzeDiskTool");
+        MainWindowPagesTests.OnSta(() =>
+        {
+            var window = MainWindowPagesTests.NewWindow();
+            MainWindowPagesTests.Call(window, "ShowPage", MainWindowPagesTests.PageValue("It"), false);
+            MainWindowPagesTests.Call(window, "OnAnalyzeDisk", MainWindowPagesTests.Get<System.Windows.Controls.Button>(window, "AnalyzeDiskTool"), new System.Windows.RoutedEventArgs());
+            Assert.Equal(System.Windows.Visibility.Visible, MainWindowPagesTests.Get<System.Windows.Controls.ContentControl>(window, "DiskPage").Visibility);
+            Assert.Equal("Back to For IT support", System.Windows.Automation.AutomationProperties.GetName(MainWindowPagesTests.Get<System.Windows.Controls.Button>(window, "BackButton")));
+            Assert.Equal("Selected", MainWindowPagesTests.Get<System.Windows.Controls.Button>(window, "ItNav").Tag);
+            MainWindowPagesTests.Call(window, "OnPathBack", window, new System.Windows.RoutedEventArgs());
+            Assert.Equal(System.Windows.Visibility.Visible, MainWindowPagesTests.Get<System.Windows.FrameworkElement>(window, "ItPage").Visibility);
+            // From Home it goes back to Home, under Home's tab.
+            MainWindowPagesTests.Call(window, "ShowPage", MainWindowPagesTests.PageValue("Home"), false);
+            MainWindowPagesTests.Call(window, "OnAnalyzeDisk", MainWindowPagesTests.Get<System.Windows.Controls.Button>(window, "AnalyzeDiskButton"), new System.Windows.RoutedEventArgs());
+            Assert.Equal("Back to Home", System.Windows.Automation.AutomationProperties.GetName(MainWindowPagesTests.Get<System.Windows.Controls.Button>(window, "BackButton")));
+            Assert.Equal("Selected", MainWindowPagesTests.Get<System.Windows.Controls.Button>(window, "HomeNav").Tag);
+            MainWindowPagesTests.Call(window, "OnPathBack", window, new System.Windows.RoutedEventArgs());
+            Assert.Equal(System.Windows.Visibility.Visible, MainWindowPagesTests.Get<System.Windows.FrameworkElement>(window, "HomePage").Visibility);
+        });
     }
 }

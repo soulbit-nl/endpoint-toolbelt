@@ -60,8 +60,9 @@ public class HomeStatusCardTests
                     Assert.Equal(Visibility.Visible, button.Visibility);
                     Assert.Equal("View failed settings", button.Content);
                     Assert.Equal("View failed settings: Configuration profiles", AutomationProperties.GetName(button));
-                    // After the Retry link, with a gap a reader sees (the two links read as one line otherwise).
-                    Assert.True(button.Margin.Left >= 12);
+                    // Configuration profiles ask nothing of the user now: a calm status without a step, the link beside Check again.
+                    Assert.Equal(HomeSummary.CalmTitle, finding.Title);
+                    Assert.Equal("", finding.StepText);
                     break;
                 default:
                     Assert.Equal(Visibility.Collapsed, button.Visibility);
@@ -79,7 +80,7 @@ public class HomeStatusCardTests
             Assert.Equal(HomeLink.None, ((HomeFinding)MainWindowPagesTests.Field(window, "_home")).Link);
             Assert.Equal(Visibility.Collapsed, Get(window, "ReviewAppsLink").Visibility);
         });
-        var app = HomeSummary.Build(CompactLayoutTests.Health(), AppDecisions.From(AppDiagnosisTests.Outcome(AppDiagnosisTests.App("RETRY-HELPS")), DateTime.UtcNow), false);
+        var app = HomeSummary.Build(CompactLayoutTests.Health(), AppDecisions.From(AppDiagnosisTests.Outcome(AppDiagnosisTests.App("RETRY-HELPS")), new DateTime(2026, 11, 10, 14, 0, 0, DateTimeKind.Utc)), false);
         Assert.Equal(HomeLink.ReviewApps, app.Link);
         Assert.True(app.StepIsPrimary);
     }
@@ -89,7 +90,6 @@ public class HomeStatusCardTests
     [InlineData(HealthChecks.ImeService, true)]
     [InlineData(HealthChecks.LastSync, true)]
     [InlineData(HealthChecks.MdmCertificate, true)]
-    [InlineData(HealthChecks.Profiles, false)]
     [InlineData(HealthChecks.Clock, true)]
     public void Retry_apps_and_policies_is_primary_only_where_it_can_help(string warn, bool stepPrimary)
     {
@@ -123,7 +123,7 @@ public class HomeStatusCardTests
             var rows = ((System.Collections.Generic.IEnumerable<HealthRow>)MainWindowPagesTests.Get<ItemsControl>(window, "HealthList").ItemsSource).ToList();
             Assert.True(rows.Single(r => r.Name == HealthView.PlainName(HealthChecks.Profiles)).IsOpen);
             // It stays on Home: no app path, nothing ran.
-            Assert.Equal(Visibility.Visible, MainWindowPagesTests.Get<StackPanel>(window, "HomePage").Visibility);
+            Assert.Equal(Visibility.Visible, MainWindowPagesTests.Get<FrameworkElement>(window, "HomePage").Visibility);
         });
     }
 
@@ -157,15 +157,19 @@ public class HomeStatusCardTests
             Assert.Equal(readable, grid.MaxWidth);
             Assert.Equal(HorizontalAlignment.Stretch, grid.HorizontalAlignment);
             var content = (FrameworkElement)window.Content;
-            // Maximized on a wide screen: the column keeps its readable width, with equal space on both sides.
-            content.Measure(new Size(1900, 1000));
-            content.Arrange(new Rect(0, 0, 1900, 1000));
-            content.UpdateLayout();
+            // Large, below the wide breakpoint: the column keeps its readable width, with equal space on both sides;
+            // maximized past it, Home takes the wider column of the list beside its detail, centered too.
             var scroll = MainWindowPagesTests.Get<ScrollViewer>(window, "MainScroll");
-            var left = grid.TranslatePoint(new Point(0, 0), scroll).X;
-            var right = scroll.ViewportWidth - left - grid.ActualWidth;
-            Assert.Equal(readable, grid.ActualWidth, 1);
-            Assert.True(Math.Abs(left - right) <= 1, "left " + left + ", right " + right);
+            foreach (var (width, column) in new[] { (1250.0, readable), (1900.0, WideLayout.ContentMaxWidth) })
+            {
+                content.Measure(new Size(width, 1000));
+                content.Arrange(new Rect(0, 0, width, 1000));
+                content.UpdateLayout();
+                var left = grid.TranslatePoint(new Point(0, 0), scroll).X;
+                var right = scroll.ViewportWidth - left - grid.ActualWidth;
+                Assert.Equal(column, grid.ActualWidth, 1);
+                Assert.True(Math.Abs(left - right) <= 1, width + ": left " + left + ", right " + right);
+            }
             // Compact: the column fills the window as before.
             CompactLayoutTests.Fit(window, WindowLayout.DefaultClientWidth, WindowLayout.CompactClientHeight);
             Assert.Equal(0, grid.TranslatePoint(new Point(0, 0), scroll).X, 1);

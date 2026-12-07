@@ -7,7 +7,9 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using EndpointToolbelt.Engine.Ime;
+using EndpointToolbelt.Engine.Diagnosis;
 using EndpointToolbelt.Platform;
+using EndpointToolbelt.Protocol;
 
 namespace EndpointToolbelt.Engine.Support;
 
@@ -123,6 +125,8 @@ public class SupportPackage
             return false;
         }
         var device = DeviceSections(Regex.Split(run.Output ?? "", "\r?\n", RegexOptions.None, TimeSpan.FromSeconds(2)));
+        // The same device sections give the analysis its join area and the device's IDs.
+        DsregDeviceLines = device.Lines.ToList();
         var lines = new List<string>
         {
             string.Format(Invariant, "Collected by " + ProductInfo.DisplayName + " as SYSTEM on {0} at {1}.", Services.GetEnvironmentVariable("COMPUTERNAME"), Services.Clock.Now.ToString("yyyy-MM-dd HH:mm:ss zzz", Invariant)),
@@ -139,6 +143,9 @@ public class SupportPackage
         Run.Log("dsregcmd status captured: " + TextFormat.Count(device.Found, "device section") + ".");
         return device.Found > 0;
     }
+
+    /// <summary>The device sections of dsregcmd /status this run read; null when dsregcmd gave no output.</summary>
+    public List<string> DsregDeviceLines { get; set; }
 
     /// <summary>Best effort: a failure is logged and reported as a missing part, never fatal.</summary>
     public virtual bool AddDsreg(string stage)
@@ -697,8 +704,11 @@ public class SupportPackage
             Run.Log("The Win32 app state could not be read: " + ex.Message, LogSeverity.Warning);
             missing.Add("the Win32 app state");
         }
+        _appState = appState;
+        _tablesRead = true;
         if (appState != null)
         {
+            // The names first: the analysis (written after the tables) and the CSV both show them.
             if (appState.Rows.Count > 0)
             {
                 try
@@ -747,6 +757,7 @@ public class SupportPackage
             Run.Log("The MSI line-of-business apps could not be read: " + ex.Message, LogSeverity.Warning);
             missing.Add("the MSI line-of-business apps");
         }
+        _msiApps = msiApps;
         if (msiApps != null)
         {
             Run.Log(PackageSheets.MsiAppSummary(msiApps));
@@ -776,6 +787,7 @@ public class SupportPackage
         {
             Run.Log("The MSIX line-of-business app installs could not be read: " + ex.Message, LogSeverity.Warning);
         }
+        _msixApps = msixApps;
         if (msixApps == null || !msixApps.Present) { missing.Add("the MSIX line-of-business app installs"); }
         Run.Log(PackageSheets.MsixAppSummary(msixApps));
         if (msixApps != null && msixApps.Rows.Count > 0)
@@ -802,6 +814,7 @@ public class SupportPackage
             Run.Log("The remediation results could not be read: " + ex.Message, LogSeverity.Warning);
             missing.Add("the remediation results");
         }
+        _remediations = remediations;
         if (remediations != null)
         {
             try
@@ -849,7 +862,9 @@ public class SupportPackage
         Sheet espSheet;
         try
         {
-            espSheet = PackageSheets.EspSheet(EspState());
+            var esp = EspState();
+            _espRows = esp;
+            espSheet = PackageSheets.EspSheet(esp);
         }
         catch (Exception ex)
         {
@@ -873,6 +888,167 @@ public class SupportPackage
             missing.Add("IntuneState.xlsx");
         }
         return missing;
+    }
+
+    // --- The analysis ---------------------------------------------------------------------------
+
+    private bool _tablesRead;
+    private AppStateReadout _appState;
+    private MsiAppReadout _msiApps;
+    private MsixAppReadout _msixApps;
+    private RemediationState _remediations;
+    private List<EspRow> _espRows;
+
+    /// <summary>At most this many missing parts are named in the analysis's header.</summary>
+    public const int MaxMissingInHeader = 50;
+
+    /// <summary>
+    /// diagnosis/analysis.json: the device diagnosis in the schema of the live diagnosis, written after
+    /// the state tables so it holds their failures (MSI, MSIX, remediations, the Enrollment Status
+    /// Page) and the app names, with the areas of the device and the parts of the package known to be
+    /// missing at this point (<paramref name="missingSoFar"/>). Returns what is missing.
+    /// </summary>
+    public virtual List<string> AddAnalysis(string stage, IReadOnlyList<string> missingSoFar)
+    {
+        var missing = new List<string>();
+        try
+        {
+            var notes = new DiagnosisReadNotes();
+            var analysis = DeviceDiagnosis.Read(Run, _appState, Guid.NewGuid().ToString("N"), notes: notes, forPackage: true);
+            // Each part on its own: a part that fails is left out and named, and the rest stays.
+            var known = (missingSoFar ?? Array.Empty<string>()).ToList();
+            if (_tablesRead)
+            {
+                foreach (var (table, part) in IssueTables)
+                {
+                    try { analysis.Issues.AddRange(TableIssues(table)); }
+                    catch (Exception ex)
+                    {
+                        Run.Log("The analysis's " + part + " could not be read: " + ex.Message, LogSeverity.Warning);
+                        var name = "diagnosis/analysis.json: " + part;
+                        if (!known.Contains(name))
+                        {
+                            missing.Add(name);
+                            known.Add(name);
+                        }
+                    }
+                }
+            }
+            analysis.Areas = DeviceAreas.Build(AreaFacts(notes), AreaBuilders());
+            try { analysis.Header.Device = HeaderDevice(notes.EnrollmentId); }
+            catch (Exception ex) { Run.Log("The analysis's device facts could not be read: " + ex.Message, LogSeverity.Warning); }
+            var header = known.Select(DiagnosisAreaBounds.Clean).Where(m => m.Length > 0)
+                .Distinct(StringComparer.Ordinal).Take(MaxMissingInHeader).ToList();
+            analysis.Header.Missing = header.Count > 0 ? header : null;
+            using var contents = new MemoryStream();
+            DiagnosisSnapshot.Write(contents, analysis);
+            // The stage folder is the engine's own staging folder (never a caller's path).
+            WriteAnalysisFile(new DirectoryInfo(stage).CreateSubdirectory("diagnosis"), contents);
+            Run.Log(string.Format(Invariant, "diagnosis/analysis.json written: {0}, {1}.", TextFormat.Count(analysis.Issues.Count, "issue"), TextFormat.Count(analysis.Areas.Count, "area")));
+        }
+        catch (Exception ex)
+        {
+            Run.Log("diagnosis/analysis.json could not be written: " + ex.Message, LogSeverity.Warning);
+            missing.Add("diagnosis/analysis.json");
+        }
+        return missing;
+    }
+
+    /// <summary>The state tables whose failures become issues of the analysis, each with the part's name in "missing".</summary>
+    internal static readonly (string Table, string Part)[] IssueTables =
+    {
+        ("msi", "MSI install issues"), ("msix", "MSIX install issues"), ("remediations", "remediation issues"), ("esp", "Enrollment Status Page issues"),
+    };
+
+    /// <summary>The issues of one state table read by this package.</summary>
+    internal virtual IEnumerable<DiagnosisIssue> TableIssues(string table) => table switch
+    {
+        "msi" => PackageIssues.Msi(_msiApps).Take(PackageIssues.MaxPerType).ToList(),
+        "msix" => PackageIssues.Msix(_msixApps).Take(PackageIssues.MaxPerType).ToList(),
+        "remediations" => PackageIssues.Remediations(_remediations).Take(PackageIssues.MaxPerType).ToList(),
+        "esp" => PackageIssues.Esp(_espRows).Take(PackageIssues.MaxPerType).ToList(),
+        _ => new List<DiagnosisIssue>(),
+    };
+
+    /// <summary>The device areas and their builders.</summary>
+    internal virtual IReadOnlyList<(string Id, Func<DeviceAreaFacts, DiagnosisArea> Build)> AreaBuilders() => DeviceAreas.DeviceBuilders;
+
+    /// <summary>The device facts of the analysis's header, or null when none could be read.</summary>
+    internal virtual DiagnosisDevice HeaderDevice(string enrollment)
+    {
+        try { enrollment ??= Mdm.IntuneEnrollmentId(Run); } catch (Exception) { }
+        string zone = null;
+        try { zone = Services.TimeZoneId(); } catch (Exception) { }
+        return DeviceAreas.Device(DsregDeviceLines, OsBuild(), enrollment, zone);
+    }
+
+    /// <summary>Writes analysis.json as a new file in the package's diagnosis folder; a half-written file is removed.</summary>
+    private static void WriteAnalysisFile(DirectoryInfo folder, MemoryStream contents)
+    {
+        var target = new FileInfo(Path.Combine(folder.FullName, "analysis.json"));
+        var file = target.Open(FileMode.CreateNew, FileAccess.Write);
+        try
+        {
+            using (file)
+            {
+                contents.Position = 0;
+                contents.CopyTo(file);
+            }
+        }
+        catch (IOException)
+        {
+            target.Delete();
+            throw;
+        }
+    }
+
+    /// <summary>What the areas need, each part read on its own: one that fails is "not collected".</summary>
+    private DeviceAreaFacts AreaFacts(DiagnosisReadNotes notes)
+    {
+        var facts = new DeviceAreaFacts { NowUtc = Services.Clock.UtcNow, DsregLines = DsregDeviceLines, Sync = notes, Readouts = Run.DeviceReadouts, ReadoutsUtc = Run.DeviceReadoutsUtc };
+        try
+        {
+            facts.ImeStatus = Services.ServiceControl.Status("IntuneManagementExtension");
+            facts.ImeRead = true;
+        }
+        catch (Exception) { }
+        try
+        {
+            facts.CertificateExpiryUtc = Services.MdmCertificateExpiryUtc();
+            facts.CertificateRead = true;
+        }
+        catch (Exception) { }
+        var drive = Services.GetEnvironmentVariable("SystemDrive");
+        facts.SystemDrive = drive != null && Regex.IsMatch(drive, @"\A[A-Za-z]:\z", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)) ? drive.ToUpperInvariant() : "C:";
+        try { facts.FreeBytes = Services.FreeBytes(facts.SystemDrive); } catch (Exception) { }
+        try
+        {
+            facts.ServicingRestart = Run.State.PendingRestart();
+            facts.MarkerUtc = StateStore.FromStateTime(Run.State.Get("RestartRequiredSince"));
+            var by = RunContext.PlainText(Run.State.Get("RestartRequiredBy") ?? "");
+            facts.MarkerBy = by.Length > 80 ? by.Substring(0, 80) : by;
+        }
+        catch (Exception) { facts.ServicingRestart = null; }
+        try { facts.BootUtc = Services.BootUtc(); } catch (Exception) { }
+        return facts;
+    }
+
+    /// <summary>The Windows build as "10.0.26100.2605", or null when it cannot be read.</summary>
+    private string OsBuild()
+    {
+        try
+        {
+            var os = Services.ReadOsVersion(Services);
+            if (!int.TryParse(os.Build, NumberStyles.None, Invariant, out var build) || !int.TryParse(os.Ubr, NumberStyles.None, Invariant, out var ubr)) { return null; }
+            const string key = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+            var major = Services.Registry.GetValue(key, "CurrentMajorVersionNumber") is int a ? a : 10;
+            var minor = Services.Registry.GetValue(key, "CurrentMinorVersionNumber") is int b ? b : 0;
+            return string.Format(Invariant, "{0}.{1}.{2}.{3}", major, minor, build, ubr);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     // --- Zip and the action -----------------------------------------------------------------------
@@ -1002,8 +1178,13 @@ public class SupportPackage
             else if (!AddDsreg(stage)) { missing.Add("dsregcmd status"); }
             // 4. Win32 app state and remediation results.
             Run.StepHeader(4, 6, "Read the app and remediation state");
-            if (!HasTime()) { missing.Add("the app and remediation tables (no time left)"); }
-            else { missing.AddRange(AddStateTables(stage)); }
+            if (!HasTime()) { missing.Add("the app and remediation tables (no time left)"); missing.Add("diagnosis/analysis.json (no time left)"); }
+            else
+            {
+                missing.AddRange(AddStateTables(stage));
+                // After the tables, so it holds their failures and the parts known to be missing so far.
+                missing.AddRange(AddAnalysis(stage, missing));
+            }
             // 5. This product's own logs, last.
             Run.StepHeader(5, 6, "Add the " + ProductInfo.DisplayName + " logs");
             missing.AddRange(AddOwnLogs(stage));

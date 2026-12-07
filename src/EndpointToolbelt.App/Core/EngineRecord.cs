@@ -43,12 +43,20 @@ public sealed class EngineRecord
     [DataMember(Name = "exit")] public int? Exit { get; set; }
     [DataMember(Name = "changes")] public int? Changes { get; set; }
     [DataMember(Name = "restart")] public bool? Restart { get; set; }
+    /// <summary>The summary of an information result: exit 0 with only OK and information findings, where the tool said 2.</summary>
+    [DataMember(Name = "info")] public bool? Info { get; set; }
 
     // mdm-queued: when Windows retries the sync (UTC)
     [DataMember(Name = "at")] public string At { get; set; }
 
     // file
     [DataMember(Name = "name")] public string Name { get; set; }
+
+    // disk-closed: a folder the user may not open, by its path and the space the service measured.
+    [DataMember(Name = "path")] public string Path { get; set; }
+    [DataMember(Name = "bytes")] public long? Bytes { get; set; }
+    [DataMember(Name = "files")] public long? Files { get; set; }
+    [DataMember(Name = "complete")] public bool? Complete { get; set; }
 
     /// <summary>An <c>app-diagnosis</c> record's app; null for other records or one that could not be read.</summary>
     public AppEvidence App { get; set; }
@@ -128,14 +136,18 @@ public sealed class EngineRecord
         app.Phase = Clean(app.Phase) ?? "";
         app.Attempt = Clean(app.Attempt) ?? "";
         app.AttemptText = Clean(app.AttemptText) ?? "";
+        app.AttemptStartText = Clean(app.AttemptStartText) ?? "";
         app.NextRetryText = Clean(app.NextRetryText) ?? "";
         // The kind is one of three tokens; anything else (also no kind, from an older service) is a Win32 app.
-        app.Kind = (Clean(app.Kind) ?? "") is "msi" or "msix" or "store" ? app.Kind : "";
+        app.Kind = (Clean(app.Kind) ?? "") is "msi" or "msix" or "office" or "store" ? app.Kind : "";
         app.CodeMeaning = Clean(app.CodeMeaning) ?? "";
         app.CodeStep = Clean(app.CodeStep) ?? "";
         app.CodeSupport = Clean(app.CodeSupport) ?? "";
         app.CodeNext = (Clean(app.CodeNext) ?? "") is "connectivity" or "retry" or "it" or "restart" or "wait" or "none" ? app.CodeNext : "";
         app.Version = Clean(app.Version) ?? "";
+        app.FailFirstText = Clean(app.FailFirstText) ?? "";
+        app.FailLastText = Clean(app.FailLastText) ?? "";
+        if (app.Failures < 0) { app.Failures = 0; }
         // A host name only: a URL, a path or anything else is dropped.
         var host = Clean(app.DownloadHost) ?? "";
         app.DownloadHost = host.Length <= 253 && host.All(c => char.IsLetterOrDigit(c) || c == '.' || c == '-') ? host : "";

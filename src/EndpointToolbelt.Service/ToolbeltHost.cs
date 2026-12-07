@@ -163,7 +163,9 @@ public sealed class ToolbeltHost : IDisposable
             {
                 checkIn.Invalidate();
                 readouts.RefreshAfterRun(RunEndRefreshWait);
-            });
+            },
+            // The support package's analysis explains the device with the readouts the status already uses.
+            deviceReadouts: readouts.GetWithTime);
         if (!_production) { _log.Warn("Development run: the engine and its folder are not checked for protection."); }
         // Before the pipe opens, so no new run can be mistaken for an interrupted one.
         _coordinator.RecoverInterruptedRuns();

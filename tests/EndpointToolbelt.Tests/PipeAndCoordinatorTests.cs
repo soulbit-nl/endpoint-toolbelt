@@ -383,7 +383,7 @@ public class ActionCoordinatorTests : IDisposable
     }
 
     [Fact]
-    public void Only_one_action_runs_at_a_time_and_others_see_busy()
+    public void A_conflicting_action_waits_and_the_other_user_sees_busy_naming_it()
     {
         using var started = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
@@ -402,6 +402,9 @@ public class ActionCoordinatorTests : IDisposable
         _coordinator.RunAction(Run(ToolbeltAction.RetryAppsAndPolicies), other, 0, sink);
         var rejected = Assert.Single(sink.Responses);
         Assert.Equal(ResultCode.Busy, rejected.Result);
+        // The support package waits for every change, and a change for it.
+        Assert.Equal(ToolbeltAction.CollectDiag, rejected.BusyWith);
+        Assert.Contains("CollectDiag", rejected.Message);
         Assert.DoesNotContain("S-1-5-21-1000", rejected.Message);
 
         // The running user can watch progress; the other user gets no access to it.
@@ -467,7 +470,7 @@ public class ActionCoordinatorTests : IDisposable
     }
 
     [Fact]
-    public void A_produced_package_is_stored_for_the_user_and_streamed_with_its_hash_after_the_worker_is_free()
+    public void A_produced_package_is_stored_for_the_user_and_streamed_with_its_hash_while_the_run_still_counts()
     {
         var content = Enumerable.Range(0, 100_000).Select(i => (byte)(i % 251)).ToArray();
         _runner.Behaviour = (start, onRecord, _) =>
@@ -486,7 +489,10 @@ public class ActionCoordinatorTests : IDisposable
 
         _coordinator.RunAction(Run(ToolbeltAction.CollectDiag), _caller, 0, sink);
 
-        Assert.Null(runningAtFileStart);
+        // While the package streams the run still counts (for its caller and for conflicts); then it is released.
+        Assert.Equal(ToolbeltAction.CollectDiag, runningAtFileStart);
+        Assert.Null(_coordinator.GetRunning().Action);
+        Assert.True(_coordinator.WaitIdle(TimeSpan.Zero));
         var start = sink.Responses.Single(r => r.Type == ResponseType.FileStart);
         var data = sink.Responses.Where(r => r.Type == ResponseType.FileChunk).SelectMany(r => Convert.FromBase64String(r.Data)).ToArray();
         Assert.Equal(content, data);

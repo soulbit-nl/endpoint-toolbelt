@@ -55,7 +55,7 @@ public sealed class ReportCheck
         {
             ResultCode.Completed => null,
             ResultCode.RateLimited => "the hourly limit of read-only checks was reached",
-            ResultCode.Busy => "another action was running",
+            ResultCode.Busy => "a conflicting action was running",
             ResultCode.EngineTimeout => "it took longer than its time limit",
             _ => "the service did not run it (" + outcome.Result.ToString() + ")",
         };
@@ -103,6 +103,9 @@ public sealed class ReportCheck
         _ => CardKind.Info,
     };
 
+    /// <summary>A part's heading as a run log writes it before the part's first card: "== Last 3 days ==".</summary>
+    public static string SectionLine(string section) => "== " + (section ?? "").Trim() + " ==";
+
     /// <summary>The result cards of a run log ("[WORD] Title", then its indented detail, next step and support lines).</summary>
     internal static List<ResultCard> CardsFromLog(IEnumerable<string> lines)
     {
@@ -110,6 +113,7 @@ public sealed class ReportCheck
         var inResult = false;
         ResultCard card = null;
         var detail = new List<string>();
+        var section = "";
         void Close()
         {
             if (card == null) { return; }
@@ -124,12 +128,19 @@ public sealed class ReportCheck
             if (line.StartsWith("----- RESULT -----", StringComparison.Ordinal)) { inResult = true; continue; }
             if (!inResult) { continue; }
             if (line.StartsWith("----- ", StringComparison.Ordinal)) { break; }
+            if (line.Length > 6 && line.StartsWith("== ", StringComparison.Ordinal) && line.EndsWith(" ==", StringComparison.Ordinal))
+            {
+                Close();
+                section = line.Substring(3, line.Length - 6).Trim();
+                continue;
+            }
             var close = line.StartsWith("[", StringComparison.Ordinal) ? line.IndexOf(']') : -1;
             if (close > 1)
             {
                 Close();
                 var word = line.Substring(1, close - 1);
-                card = new ResultCard { Kind = KindOf(word), Word = word, Title = line.Substring(close + 1).Trim(), Detail = "", NextStep = "", Support = "" };
+                card = new ResultCard { Kind = KindOf(word), Word = word, Title = line.Substring(close + 1).Trim(), Detail = "", NextStep = "", Support = "", Section = section };
+                section = "";
                 continue;
             }
             if (card == null || line.Trim().Length == 0) { continue; }

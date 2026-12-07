@@ -351,6 +351,47 @@ public class PostCheckTests
     }
 
     [Fact]
+    public void A_newer_failure_that_is_the_newest_attempt_in_the_IME_log_is_said_once()
+    {
+        var failed = App("diag0002", "RETRY-HELPS", T0.AddMinutes(20), code: "0x80070643");
+        failed.Phase = "Install";
+        failed.Attempt = "install failed with exit code 1603";
+        failed.AttemptStartText = Utc(T0.AddMinutes(12));
+        failed.AttemptText = Utc(T0.AddMinutes(19));
+        var app = Assert.Single(PostCheck.Overlay(Diagnosis("diag0002", T0.AddMinutes(30), failed), new[] { Retry() }, T0.AddMinutes(31), Amsterdam).Apps);
+        Assert.Equal(PostCheckState.Failed, app.AfterRemedy);
+        Assert.DoesNotContain("Newest attempt in the IME log", app.Evidence);
+        Assert.DoesNotContain("no step recorded", app.Evidence);
+        Assert.Contains("After Retry work apps and settings (2026-11-10 15:05 (UTC+01:00)), a newer attempt failed with 0x80070643 (recorded 2026-11-10 15:20 (UTC+01:00), diagnosis diag0002); in the IME log: install failed with exit code 1603.", app.Evidence);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(app.Evidence, "attempt failed", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)).Cast<System.Text.RegularExpressions.Match>());
+
+        // An attempt in the IME log that is later than the failure is its own fact and stays.
+        var later = App("diag0002", "RETRY-HELPS", T0.AddMinutes(20), code: "0x80070643");
+        later.Phase = "Download";
+        later.Attempt = "downloading";
+        later.AttemptStartText = Utc(T0.AddMinutes(26));
+        later.AttemptText = Utc(T0.AddMinutes(28));
+        app = Assert.Single(PostCheck.Overlay(Diagnosis("diag0002", T0.AddMinutes(30), later), new[] { Retry() }, T0.AddMinutes(31), Amsterdam).Apps);
+        Assert.Contains("Newest attempt in the IME log: downloading.", app.Evidence);
+        Assert.EndsWith("diagnosis diag0002).", app.Evidence);
+
+        // A new attempt that starts 3 minutes after the failure record, with only its start line so far, is its own sentence.
+        var fresh = App("diag0002", "RETRY-HELPS", T0.AddMinutes(20), code: "0x80070643");
+        fresh.Phase = "Start";
+        fresh.Attempt = "started, no step recorded yet";
+        fresh.AttemptStartText = Utc(T0.AddMinutes(23));
+        fresh.AttemptText = Utc(T0.AddMinutes(23));
+        app = Assert.Single(PostCheck.Overlay(Diagnosis("diag0002", T0.AddMinutes(30), fresh), new[] { Retry() }, T0.AddMinutes(31), Amsterdam).Apps);
+        Assert.Contains("Newest attempt in the IME log: started, no step recorded yet.", app.Evidence);
+        Assert.EndsWith("(recorded 2026-11-10 15:20 (UTC+01:00), diagnosis diag0002).", app.Evidence);
+
+        // Without the attempt's start (an older engine) nothing is folded.
+        failed.AttemptStartText = "";
+        app = Assert.Single(PostCheck.Overlay(Diagnosis("diag0002", T0.AddMinutes(30), failed), new[] { Retry() }, T0.AddMinutes(31), Amsterdam).Apps);
+        Assert.Contains("Newest attempt in the IME log: install failed with exit code 1603.", app.Evidence);
+    }
+
+    [Fact]
     public void A_Full_IME_reset_ends_the_steps_before_it_and_the_page_says_the_list_is_read_again()
     {
         var before = Retry(at: T0.AddMinutes(5));
@@ -552,7 +593,7 @@ public class PostCheckTests
     [Fact]
     public void A_post_check_the_service_did_not_run_says_why_in_words()
     {
-        Assert.Contains("another action is running", PostCheck.NotChecked(ResultCode.Busy));
+        Assert.Contains("a conflicting action is running", PostCheck.NotChecked(ResultCode.Busy));
         Assert.Contains("at most 30 times an hour", PostCheck.NotChecked(ResultCode.RateLimited));
         Assert.All(new[] { ResultCode.Busy, ResultCode.RateLimited, ResultCode.Interrupted }, r => Assert.EndsWith("Nothing was changed.", PostCheck.NotChecked(r)));
     }

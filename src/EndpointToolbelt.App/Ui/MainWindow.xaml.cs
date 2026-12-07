@@ -29,6 +29,74 @@ namespace EndpointToolbelt.App.Ui;
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001", Justification = "A WPF Window is not disposable; the watcher is disposed when the window closes.")]
 public partial class MainWindow : Window
 {
+    // Analyze disk space: one view, on its page here or in a window of its own.
+    private DiskAnalyzerView _diskView;
+    private DiskWindow _diskWindow;
+
+    // The page Analyze disk space was opened from: Home (its button) or For IT support (its tool); Back returns there.
+    private Page _diskFrom = Page.Home;
+
+    private void OnAnalyzeDisk(object sender, RoutedEventArgs e)
+    {
+        // Switched off by the organization: Home's button is hidden and For IT's tool too.
+        if (ToolPolicy.IsOff(_switchedOff, ToolbeltAction.MeasureDiskSpace)) { return; }
+        if (_page != Page.Disk) { _diskFrom = _page == Page.It ? Page.It : Page.Home; }
+        if (_diskWindow != null)
+        {
+            if (_diskWindow.WindowState == WindowState.Minimized) { _diskWindow.WindowState = WindowState.Normal; }
+            _diskWindow.Activate();
+            return;
+        }
+        if (_diskView == null)
+        {
+            _diskView = new DiskAnalyzerView { Gateway = _gateway, Version = _version };
+            _diskView.PopOutRequested += OnDiskPopOut;
+            // Its measurement is a run of the user's own in the service: the other tools follow it.
+            _diskView.MeasuringInServiceChanged += (_, _) => SyncRunning();
+            // The mascot scans with it, and is happy for a moment when a scan ends with its results.
+            _diskView.ScanStateChanged += (_, _) => OnDiskScanState();
+            DiskPage.Content = _diskView;
+        }
+        ProblemTitle.Text = "Analyze disk space";
+        ShowPage(Page.Disk);
+        FitDiskPage();
+        // Again once the page is laid out: its header's height is known then.
+        Dispatcher.BeginInvoke(new Action(FitDiskPage), DispatcherPriority.Loaded);
+    }
+
+    // The tree and the lists scroll themselves: the page takes the height the window shows.
+    private void OnDiskScanState()
+    {
+        if (_diskView == null) { return; }
+        // Only a scan's start or end moves the moment of the bounce (the light scan switch does not).
+        if (_diskView.Scanning != _diskScanSeen)
+        {
+            _diskScanSeen = _diskView.Scanning;
+            // The bounce only for a scan that ends while its page is shown; one that ended elsewhere stays quiet.
+            _scanDoneUntilUtc = !_diskScanSeen && _diskView.ScanEndedWell && _page == Page.Disk ? DateTime.UtcNow + HelperRules.EndedFor : DateTime.MinValue;
+        }
+        ApplyHelpers();
+    }
+
+    private void OnDiskPopOut(object sender, EventArgs e)
+    {
+        if (_diskView == null || _diskWindow != null) { return; }
+        DiskPage.Content = null;
+        _diskView.ClearValue(HeightProperty);
+        _diskWindow = new DiskWindow(_diskView) { Owner = this };
+        _diskWindow.Closed += (_, _) =>
+        {
+            // The view comes back to its page with its results.
+            _diskWindow = null;
+            if (_diskView == null) { return; }
+            DiskPage.Content = _diskView;
+            _diskView.InOwnWindow = false;
+            FitDiskPage();
+        };
+        _diskWindow.Show();
+        if (_page == Page.Disk) { ShowPage(_diskFrom); }
+    }
+
     private const double FullDrawerWidth = 440;
     private const double SmallestDrawerWidth = 280;
 
@@ -78,10 +146,42 @@ public partial class MainWindow : Window
     private bool _heightChosen;
     private double? _sizeStartHeight;
 
-    // One thing at a time: every button handler runs through Guarded, and nothing else starts
-    // while one runs or while a run is being followed.
+    // The status area shows one thing of the window's own at a time: every button handler runs
+    // through Guarded. A run in the service it shows moves to the Running list when another tool
+    // starts; other work (a tool that works in the app, the health checks) holds the area until it
+    // has finished, and then only the service tools that start straight into the Running list can start.
     private bool _busy;
     private bool _following;
+
+    /// <summary>
+    /// One button handler's work, as it flows through its awaits: the status area's generation it
+    /// started in (it changes when the run it shows moves to the Running list, so the handler no
+    /// longer touches the area), whether it started beside other work straight into the Running
+    /// list, and its run's entry there once it has one.
+    /// </summary>
+    private sealed class WorkContext
+    {
+        public int Generation { get; set; }
+        public bool Beside { get; set; }
+        public RunningEntry Entry { get; set; }
+    }
+
+    private static readonly System.Threading.AsyncLocal<WorkContext> CurrentWork = new();
+    private int _workGeneration;
+    private WorkContext _shownWork;
+
+    /// <summary>The handler that runs here started beside other work: its run goes straight into the Running list.</summary>
+    private static bool WorkIsBeside => CurrentWork.Value?.Beside == true;
+
+    /// <summary>The handler that runs here no longer owns the status area: its run moved to the Running list.</summary>
+    private bool WorkMovedAside => CurrentWork.Value is { Beside: false } work && work.Generation != _workGeneration;
+
+    // The Running list: the window's own runs in the service beside what the status area shows.
+    private readonly RunningList _running = new();
+    private DispatcherTimer _runningListTimer;
+
+    // The run in the service the status area shows while it goes on (it can move to the Running list).
+    private RunOutcome _shownLive;
 
     // Keyboard focus. A result that was just shown gets it when the run ends (if the drawer is
     // open); the element that had it before gets it back when the drawer closes. A followed run
@@ -138,7 +238,7 @@ public partial class MainWindow : Window
     // The page shown, the app diagnosis that Home and "An app won't install" both show, the
     // run it came from (for Copy details for IT), the app whose details are shown, and the problem path.
     // NotListed is "My problem is not listed", the handover page; not a problem path.
-    private enum Page { Home, Problems, Apps, Problem, It, Windows, Ip, NotListed }
+    private enum Page { Home, Problems, Apps, Problem, It, Windows, Ip, NotListed, Disk }
 
     // Bring my window back: the window system (a test replaces it), the windows listed, the one
     // chosen, and the page the window page was opened from (Back and Cancel return there).
@@ -259,6 +359,9 @@ public partial class MainWindow : Window
     private DateTime? _healthCheckedUtc;
     private DateTime _doneUntilUtc;
     private DateTime _runHelperUntilUtc;
+    // A disk scan just ended with its results: the happy bounce until then (on the disk page).
+    private DateTime _scanDoneUntilUtc;
+    private bool _diskScanSeen;
     private readonly DispatcherTimer _helperTimer;
     private bool _highContrast = SystemParameters.HighContrast;
 
@@ -315,6 +418,9 @@ public partial class MainWindow : Window
             [PowerPointSafeButton] = AppButton.PowerPointSafe,
             [ResetOneDriveButton] = AppButton.ResetOneDrive,
             [RenewIpButton] = AppButton.RenewIp,
+            // Analyze disk space opens its page (Home's button and its tool): it waits only for the window's own work.
+            [AnalyzeDiskTool] = AppButton.AnalyzeDisk,
+            [AnalyzeDiskButton] = AppButton.AnalyzeDisk,
             [ComplianceButton] = AppButton.Compliance,
             [PortalButton] = AppButton.Portal,
             [FullResetButton] = AppButton.FullReset,
@@ -360,7 +466,12 @@ public partial class MainWindow : Window
         Activated += (_, _) => RefreshDatesIfTheDayChanged();
         // ... and at midnight, for a window that stays the active one overnight.
         ScheduleMidnight();
-        Closed += (_, _) => _midnightTimer?.Stop();
+        Closed += (_, _) =>
+        {
+            _midnightTimer?.Stop();
+            // The runs in the Running list go on in the service; the window stops asking for them.
+            _runningListTimer?.Stop();
+        };
         SystemParameters.StaticPropertyChanged += OnSystemParameterChanged;
         // A key turns the keyboard cues on before the window's own keys are handled (Backspace and
         // Alt+Left move the focus there), and also for a key a control already handled.
@@ -370,6 +481,9 @@ public partial class MainWindow : Window
         // after a run, a page change or a dialog) keeps the focus for a screen reader, without the ring;
         // the element gets its ring back when it loses the focus, so at most one is held.
         PreviewGotKeyboardFocus += (_, e) => { if (!_keyboardCues && e.NewFocus is FrameworkElement element) { QuietFocusVisual(element); } };
+        // The running list closes when the focus moves anywhere but the list and its button, and when the window is left.
+        PreviewGotKeyboardFocus += (_, e) => CloseRunsFlyoutOnFocus(e.NewFocus as DependencyObject);
+        Deactivated += (_, _) => HideRunsFlyout();
         PreviewLostKeyboardFocus += (_, e) => { if (e.OldFocus is FrameworkElement element) { RestoreFocusVisual(element); } };
         // After its own handler, a button's click tells which Home element opened a path (handled clicks too).
         AddHandler(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, new RoutedEventHandler(OnAnyButtonClick), handledEventsToo: true);
@@ -401,6 +515,9 @@ public partial class MainWindow : Window
         ToolInvoker = RaiseTool;
         // A screen that changes while the app is open (scale here; resolution and work area once shown).
         DpiChanged += (_, _) => ScheduleRefit();
+        // One column or the list beside its detail, from the width the page area has (in device-independent units).
+        MainScroll.SizeChanged += (_, _) => UpdateWide();
+        DpiChanged += (_, _) => Dispatcher.BeginInvoke(new Action(UpdateWide), DispatcherPriority.Loaded);
         _watcher.ShuttingDown += () => Dispatcher.BeginInvoke(new Action(() =>
         {
             // The service stops for an upgrade or uninstall; the app closes so its files can be replaced.
@@ -410,6 +527,9 @@ public partial class MainWindow : Window
         _watcher.Lost += () => Dispatcher.BeginInvoke(new Action(OnServiceLost));
         ShowHome();
         ShowSupportContact();
+        RunsFlyout.DataContext = _running;
+        // A click outside the running list closes it, as a click outside any flyout does.
+        PreviewMouseDown += OnWindowMouseDownForRuns;
     }
 
     /// <summary>
@@ -425,9 +545,26 @@ public partial class MainWindow : Window
     /// overlap; an unexpected error is shown instead of closing the app. Keyboard focus returns
     /// to where it was, or goes to the result that was just shown.
     /// </summary>
-    private async void Guarded(Func<Task> work, bool byUser = true, bool showStatus = true)
+    /// <param name="tool">
+    /// The tool's button, for a tool that may start beside other work of the window straight into
+    /// the Running list (<see cref="ButtonRules.StartsBeside"/>).
+    /// </param>
+    private async void Guarded(Func<Task> work, bool byUser = true, bool showStatus = true, AppButton? tool = null)
     {
-        if (_busy) { return; }
+        if (_busy || _following)
+        {
+            // A run in the service moves to the Running list, so the user can start something else.
+            if (byUser && _buttons.CanMoveAside) { MoveShownAside(); }
+            else if (byUser && tool is AppButton beside && ButtonRules.StartsBeside(beside) && _buttons.IsEnabled(beside))
+            {
+                await RunBesideAsync(work);
+                return;
+            }
+            else { return; }
+        }
+        var context = new WorkContext { Generation = _workGeneration };
+        CurrentWork.Value = context;
+        _shownWork = context;
         var focused = Keyboard.FocusedElement as IInputElement;
         // A tool shows its progress and result in the status below the page it was started
         // from; the page stays, and the status is brought into view. A check the app starts by
@@ -455,9 +592,404 @@ public partial class MainWindow : Window
         }
         finally
         {
-            if (_statusTool == null && StatusText.Text == statusBefore) { SetStatusTool(toolBefore); }
-            // A run that is being followed keeps the window busy until its result is in.
-            if (!_following) { EndBusy(focused); }
+            // A handler whose run moved to the Running list no longer owns the status area.
+            if (context.Generation == _workGeneration)
+            {
+                if (_statusTool == null && StatusText.Text == statusBefore) { SetStatusTool(toolBefore); }
+                // A run that is being followed keeps the window busy until its result is in.
+                if (!_following) { EndBusy(focused); }
+            }
+        }
+    }
+
+    /// <summary>
+    /// A service tool started while other work holds the status area: its confirmation, if any,
+    /// and then its run go straight into the Running list (<see cref="RunActionAsync"/>); the status
+    /// area keeps what it shows.
+    /// </summary>
+    private async Task RunBesideAsync(Func<Task> work)
+    {
+        CurrentWork.Value = new WorkContext { Generation = _workGeneration, Beside = true };
+        try { await work(); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            App.LogError(ex);
+            MessageDialog.Show(this, ProductInfo.DisplayName, "Something went wrong: " + ex.Message + " Try again; if it repeats, contact your IT support.");
+        }
+    }
+
+    /// <summary>
+    /// The run in the service that the status area shows moves to the Running list, where it goes
+    /// on and ends; the status area is free for the tool the user starts now. Its handler no longer
+    /// touches the status area (its generation is over).
+    /// </summary>
+    private void MoveShownAside()
+    {
+        var live = _following ? _followed : _shownLive;
+        if (live == null) { return; }
+        var entry = _running.Add(live);
+        if (_shownWork != null) { _shownWork.Entry = entry; }
+        _workGeneration++;
+        if (_following)
+        {
+            // Followed through its stored result: the list asks for it by its run ID from now on.
+            _followTimer?.Stop();
+            _following = false;
+            _buttons.StopFollowing();
+            _followed = null;
+            entry.Polled = true;
+        }
+        else
+        {
+            // Its connection goes on: RunActionAsync ends the entry when the result is in.
+            _liveTimer.Stop();
+            lock (_liveLock) { _live = null; _liveTimeline = null; }
+        }
+        _shownLive = null;
+        _buttons.Show(null);
+        _busy = false;
+        ClearResult();
+        SetStatusTool(null);
+        SetStatus(entry.Name + " goes on in the background; the running button at the bottom of the window shows it.", Tone.Neutral);
+        ShowBusy(false);
+        SyncRunning();
+    }
+
+    /// <summary>The running button and its list on screen, and the window's own runs in the service for the buttons.</summary>
+    private void SyncRunning()
+    {
+        ShowRunsButton();
+        var aside = _running.RunningActions();
+        if (_diskView?.MeasuringInService == true) { aside.Add(ToolbeltAction.MeasureDiskSpace); }
+        _buttons.SetAside(aside);
+        if (_running.Visible)
+        {
+            if (_runningListTimer == null)
+            {
+                _runningListTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromSeconds(5) };
+                _runningListTimer.Tick += async (_, _) => await PollRunningListAsync();
+            }
+            _runningListTimer.Start();
+        }
+        else { _runningListTimer?.Stop(); }
+        UpdateButtons();
+    }
+
+    private bool _runningListPolling;
+
+    /// <summary>
+    /// Every few seconds: the running time of each run in the list, and for the runs whose connection
+    /// ended one status request that says which of them still go on; only a run that is no longer
+    /// among them has its stored result asked for (by its run ID). A run the service does not answer
+    /// for is given up.
+    /// </summary>
+    private async Task PollRunningListAsync()
+    {
+        _running.Tick(DateTime.UtcNow);
+        if (_runningListPolling) { return; }
+        _runningListPolling = true;
+        try
+        {
+            var polled = _running.Entries.Where(e => e.Polled && !e.Ended).ToList();
+            if (polled.Count == 0) { return; }
+            // One status for all of them (a service that does not list the user's runs: each is asked for).
+            StatusInfo status = null;
+            try { status = await Task.Run(() => _gateway.GetStatus()); }
+            catch (ServiceException) { status = null; }
+            var stillRunning = status?.OwnRuns == null ? null : new HashSet<string>(status.OwnRuns.Select(r => r.RunId), StringComparer.Ordinal);
+            foreach (var entry in polled)
+            {
+                if (stillRunning != null && !string.IsNullOrEmpty(entry.Outcome.RunId) && stillRunning.Contains(entry.Outcome.RunId))
+                {
+                    entry.FailedPolls = 0;
+                    continue;
+                }
+                ReceivedFile file = null;
+                var runId = entry.Outcome.RunId;
+                var outcome = await Task.Run(() => _gateway.GetLastResult(out file, runId));
+                if (!_running.Entries.Contains(entry) || entry.Ended) { ReceivedFile.Discard(file); continue; }
+                if (outcome == null || (!string.IsNullOrEmpty(runId) && outcome.RunId != runId))
+                {
+                    ReceivedFile.Discard(file);
+                    if (++entry.FailedPolls < MaxFailedPolls) { continue; }
+                    entry.End(new RunOutcome
+                    {
+                        Action = entry.Action, RunId = runId, StartedUtc = entry.Outcome.StartedUtc, Result = ResultCode.ServiceUnavailable,
+                        Message = entry.Name + " may still be running, but the " + ProductInfo.DisplayName + " service does not answer. Open this window again later to see the result.",
+                    }, null, _switchedOff);
+                    continue;
+                }
+                entry.FailedPolls = 0;
+                if (outcome.InProgress) { ReceivedFile.Discard(file); continue; }
+                entry.End(outcome, file, _switchedOff);
+                RecordInList(entry);
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            App.LogError(ex);
+        }
+        finally
+        {
+            _runningListPolling = false;
+            SyncRunning();
+        }
+    }
+
+    /// <summary>
+    /// A row's button in the Running list: a run that goes on is followed in the status area again
+    /// (what the status area showed moves to the list, when it is a run); a run that ended shows its
+    /// result there and in the drawer, and the row goes away.
+    /// </summary>
+    private void OnRunningShow(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not RunningEntry entry || !_running.Entries.Contains(entry)) { return; }
+        // The list closes and the focus goes back to its button; when the list is empty after this, to View details.
+        var last = _running.Entries.Count == 1;
+        CloseRunsFlyout(focusButton: true);
+        Guarded(async () =>
+        {
+            _running.Remove(entry);
+            SyncRunning();
+            if (last) { _ = Dispatcher.BeginInvoke(new Action(() => { if (StatusPanel.Visibility == Visibility.Visible) { RequestFocus(DetailsButton); } }), DispatcherPriority.Loaded); }
+            ClearResult();
+            if (!entry.Ended)
+            {
+                StartFollowing(entry.Outcome);
+                return;
+            }
+            var outcome = entry.Outcome;
+            SetStatusTool(ToolCatalog.ByAction(outcome.Action));
+            var view = ShowFinal(outcome, earlierRun: entry.Earlier);
+            var applied = outcome.Action != ToolbeltAction.DiagnoseApps || ApplyDiagnosis(outcome);
+            // Its history, remedies and package were done when it ended; what is left is showing them.
+            if (!_listRuns.TryGetValue(entry, out var run)) { run = new RunResult { Outcome = outcome, File = entry.File }; }
+            _listRuns.Remove(entry);
+            run.View = view;
+            await FinishRunAsync(run);
+            entry.AfterShow?.Invoke();
+            if (outcome.Action == ToolbeltAction.DiagnoseApps) { await ShowPostCheckStatusAsync(outcome, applied); }
+        });
+    }
+
+    // The running button's last name, so a screen reader hears it only when it changes.
+    private string _runsButtonName = "";
+
+    /// <summary>
+    /// The footer's running button ("● 2 running · 1 result"): shown while the list has a run, its
+    /// name a polite live region that is announced when it changes. An empty list closes the flyout.
+    /// </summary>
+    private void ShowRunsButton()
+    {
+        var shown = _running.Visible;
+        RunsButton.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+        RunsButton.Content = _running.ButtonText;
+        var name = _running.ButtonName;
+        AutomationProperties.SetName(RunsButton, name);
+        AutomationProperties.SetItemStatus(RunsButton, RunsFlyout.Visibility == Visibility.Visible ? "Expanded" : "Collapsed");
+        if (!shown) { CloseRunsFlyout(focusButton: false); }
+        if (name != _runsButtonName)
+        {
+            _runsButtonName = name;
+            if (shown) { Announce(RunsButton); }
+        }
+    }
+
+    /// <summary>The running button opens its list (and closes it when it is open).</summary>
+    private void OnRunsButton(object sender, RoutedEventArgs e)
+    {
+        if (RunsFlyout.Visibility == Visibility.Visible) { CloseRunsFlyout(focusButton: true); }
+        else { OpenRunsFlyout(); }
+    }
+
+    /// <summary>Opens the list above the running button, the keyboard focus on its first row's button.</summary>
+    private void OpenRunsFlyout()
+    {
+        if (!_running.Visible) { return; }
+        RunsFlyout.Visibility = Visibility.Visible;
+        AutomationProperties.SetItemStatus(RunsButton, "Expanded");
+        // While its rows cannot be pressed (a run is being shown), the list only shows them: the focus stays and Tab leaves it.
+        var usable = RunningList.IsEnabled;
+        KeyboardNavigation.SetTabNavigation(RunsFlyout, usable ? KeyboardNavigationMode.Cycle : KeyboardNavigationMode.Continue);
+        if (!usable) { return; }
+        _ = Dispatcher.BeginInvoke(new Action(() =>
+        {
+            RunningList.UpdateLayout();
+            if (RunsFlyout.Visibility == Visibility.Visible && FirstButton(RunningList) is Button first) { RequestFocus(first); }
+        }), DispatcherPriority.Loaded);
+    }
+
+    /// <summary>Closes the list; the focus returns to the running button when asked (Esc, Show) or when it was in the list.</summary>
+    private void CloseRunsFlyout(bool focusButton)
+    {
+        if (RunsFlyout.Visibility != Visibility.Visible) { return; }
+        var hadFocus = RunsFlyout.IsKeyboardFocusWithin;
+        HideRunsFlyout();
+        if ((focusButton || hadFocus) && RunsButton.Visibility == Visibility.Visible) { RequestFocus(RunsButton); }
+    }
+
+    // The element the window's own code last moved the keyboard focus to (a test reads it: its window is never shown).
+    private UIElement _focusRequested;
+
+    /// <summary>Moves the keyboard focus to an element, and remembers that it asked to.</summary>
+    private void RequestFocus(UIElement element)
+    {
+        _focusRequested = element;
+        element.Focus();
+    }
+
+    /// <summary>Esc in the list closes it, the focus back on the running button.</summary>
+    private void OnRunsFlyoutKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape) { return; }
+        CloseRunsFlyout(focusButton: true);
+        e.Handled = true;
+    }
+
+    /// <summary>The keyboard focus left the list for somewhere else than its button (an access key, a page): it closes.</summary>
+    private void OnRunsFlyoutFocus(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (RunsFlyout.IsKeyboardFocusWithin || RunsFlyout.Visibility != Visibility.Visible) { return; }
+        if (ReferenceEquals(Keyboard.FocusedElement, RunsButton)) { return; }
+        CloseRunsFlyout(focusButton: false);
+    }
+
+    /// <summary>The keyboard focus moved to an element outside the list and its button: the list closes, the focus going where it was going.</summary>
+    private void CloseRunsFlyoutOnFocus(DependencyObject focus)
+    {
+        if (RunsFlyout.Visibility != Visibility.Visible || focus == null) { return; }
+        if (IsWithin(focus, RunsFlyout) || IsWithin(focus, RunsButton)) { return; }
+        HideRunsFlyout();
+    }
+
+    /// <summary>Hides the list without moving the keyboard focus (the focus is moving elsewhere, or the window was left).</summary>
+    private void HideRunsFlyout()
+    {
+        if (RunsFlyout.Visibility != Visibility.Visible) { return; }
+        RunsFlyout.Visibility = Visibility.Collapsed;
+        AutomationProperties.SetItemStatus(RunsButton, "Collapsed");
+    }
+
+    /// <summary>A press of the mouse outside the list and its button closes the list.</summary>
+    private void OnWindowMouseDownForRuns(object sender, MouseButtonEventArgs e)
+    {
+        if (RunsFlyout.Visibility != Visibility.Visible || e.OriginalSource is not DependencyObject source) { return; }
+        if (IsWithin(source, RunsFlyout) || IsWithin(source, RunsButton)) { return; }
+        CloseRunsFlyout(focusButton: false);
+    }
+
+    /// <summary>The list is never wider than the footer it sits above (the narrow default window).</summary>
+    private void OnRunsFlyoutHostSize(object sender, SizeChangedEventArgs e)
+    {
+        if (e.NewSize.Width > 0) { RunsFlyout.MaxWidth = Math.Min(380, e.NewSize.Width); }
+    }
+
+    /// <summary>The element is <paramref name="ancestor"/> or inside it (a run of text included).</summary>
+    private static bool IsWithin(DependencyObject element, DependencyObject ancestor)
+    {
+        for (var current = element; current != null; current = current is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(current) : LogicalTreeHelper.GetParent(current))
+        {
+            if (ReferenceEquals(current, ancestor)) { return true; }
+        }
+        return false;
+    }
+
+    /// <summary>The first shown button in an element's visual tree, or null.</summary>
+    private static Button FirstButton(DependencyObject parent)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is Button button && button.Visibility == Visibility.Visible) { return button; }
+            if (FirstButton(child) is Button deeper) { return deeper; }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// A run that went on in the Running list ended (its connection brought the result, or the
+    /// connection ended first and the list asks for it). Nothing of the status area changes: the row
+    /// shows the result word and offers Show result.
+    /// </summary>
+    private void EndInList(RunningEntry entry, RunOutcome outcome, ReceivedFile file)
+    {
+        // Brought back to the status area meanwhile: it is followed there and gets its result there.
+        if (!_running.Entries.Contains(entry) || entry.Ended) { ReceivedFile.Discard(file); return; }
+        if (outcome.InProgress)
+        {
+            entry.Polled = true;
+            if (string.IsNullOrEmpty(entry.Outcome.RunId)) { entry.Outcome.RunId = outcome.RunId; }
+        }
+        else
+        {
+            entry.End(outcome, file, _switchedOff);
+            RecordInList(entry);
+        }
+        SyncRunning();
+    }
+
+    /// <summary>The runs that ended in the Running list, with what their bookkeeping found, until the user shows them.</summary>
+    private readonly Dictionary<RunningEntry, RunResult> _listRuns = new();
+
+    /// <summary>
+    /// The bookkeeping of a run that ended in the Running list, done when it ends rather than when
+    /// the user shows it: the run history, its run log, the remedies, the support package saved to
+    /// Downloads, the restart banner, and the health rows read again while nothing else holds the
+    /// window. The status area is not touched.
+    /// </summary>
+    private async void RecordInList(RunningEntry entry)
+    {
+        var outcome = entry.Outcome;
+        var view = ResultPresenter.Final(outcome, switchedOff: _switchedOff);
+        var run = new RunResult { Outcome = outcome, File = entry.File, View = view };
+        _listRuns[entry] = run;
+        if (entry.Earlier)
+        {
+            // An earlier window's run: only its result is offered (as a repair that ended while the
+            // window was closed), and a support package it made is saved to Downloads as usual.
+            if (outcome.Action == ToolbeltAction.CollectDiag) { run.Recording = SavePackageAsync(run); }
+            else
+            {
+                ReceivedFile.Discard(run.File);
+                run.File = null;
+                run.Recording = Task.CompletedTask;
+            }
+            try { await run.Recording; }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { App.LogError(ex); }
+            return;
+        }
+        try
+        {
+            await RecordRunEndAsync(run);
+            if (_settings.See(outcome.RunId)) { _settings.Save(SettingsPath); }
+            if (ResultPresenter.BelongsInHistory(outcome))
+            {
+                var header = NewHeader(outcome, null);
+                var lines = view.LogLines.ToList();
+                var cards = view.Cards.ToList();
+                var folder = RunsFolderOverride ?? UserFiles.RunsFolder();
+                _ = Task.Run(() => RunLogStore.Save(header, lines, cards, folder)).ContinueWith(task =>
+                {
+                    var error = task.Exception?.GetBaseException();
+                    if (error != null && error is not OutOfMemoryException) { App.LogError(error); }
+                    _ = Dispatcher.BeginInvoke(new Action(() => { if (_page == Page.It) { ShowIt(); } }));
+                }, TaskScheduler.Default);
+            }
+            if (view.RestartNeeded)
+            {
+                RestartBanner.Visibility = Visibility.Visible;
+                Announce(RestartBanner);
+            }
+            var tool = ToolCatalog.ByAction(outcome.Action);
+            var afterTool = tool != null && HealthAfterTools && ResultPresenter.BelongsInHistory(outcome);
+            if ((NeedsHealthAfter(run) || afterTool) && !_busy && !_following && !_checkingHealth)
+            {
+                Guarded(async () => await RefreshHealthAsync(keepStatus: true), byUser: false, showStatus: false);
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            App.LogError(ex);
         }
     }
 
@@ -605,17 +1137,48 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// A repair still running from an earlier session is followed again; one that finished while the
-    /// window was closed is shown once.
+    /// window was closed and was the last run is shown once. The user's other runs of an earlier
+    /// window, going on or ended without being seen, are offered in the Running list.
     /// </summary>
     private async Task ShowEarlierRunAsync()
     {
+        // The user's other runs that still go on (an earlier window started them) are in the Running
+        // list, so the tools wait for them and their results can be shown; Windows Update's repair is
+        // followed in the status area as before. The disk page's measurement ended with its page.
+        var repair = _status?.OwnRuns?.FirstOrDefault(r => r.Action == ToolbeltAction.RepairWU);
+        foreach (var run in _status?.OwnRuns ?? new List<OwnRunInfo>())
+        {
+            if (run == repair || run.Action == ToolbeltAction.MeasureDiskSpace || _running.ByRunId(run.RunId) != null) { continue; }
+            var entry = _running.Add(new RunOutcome { Action = run.Action, RunId = run.RunId, StartedUtc = TimeText.ParseUtc(run.StartedUtc), InProgress = true });
+            entry.Polled = true;
+            entry.Earlier = true;
+        }
+        // The last run, when it is a repair of Windows Update that ended unseen, is shown in the status area below.
+        var lastRepair = repair == null && _status?.LastResultAction == ToolbeltAction.RepairWU ? _status.LastResultRunId : null;
+        // The runs that ended while the window was closed (and none of its own saw): offered with their result.
+        foreach (var run in (_status?.EndedRuns ?? new List<OwnRunInfo>()).Take(KeptEarlierRuns))
+        {
+            if (run.Action == ToolbeltAction.MeasureDiskSpace || run.RunId == lastRepair || _settings.Saw(run.RunId) || _running.ByRunId(run.RunId) != null) { continue; }
+            var entry = _running.Add(new RunOutcome { Action = run.Action, RunId = run.RunId, StartedUtc = TimeText.ParseUtc(run.StartedUtc), InProgress = true });
+            entry.Polled = true;
+            entry.Earlier = true;
+        }
+        SyncRunning();
+        if (_running.Entries.Any(e => e.Polled && !e.Ended)) { _ = PollRunningListAsync(); }
+        if (repair != null)
+        {
+            ClearResult();
+            StartFollowing(new RunOutcome { Action = ToolbeltAction.RepairWU, RunId = repair.RunId, StartedUtc = TimeText.ParseUtc(repair.StartedUtc), InProgress = true });
+            return;
+        }
         if (_status?.LastResultAction != ToolbeltAction.RepairWU) { return; }
-        if (_status.LastResultInProgress)
+        if (_status.LastResultInProgress && _status.OwnRuns == null)
         {
             ClearResult();
             StartFollowing(new RunOutcome { Action = ToolbeltAction.RepairWU, RunId = _status.LastResultRunId, InProgress = true });
             return;
         }
+        if (_status.LastResultInProgress) { return; }
         if (_status.LastResultRunId == _settings.LastShownRunId) { return; }
         ReceivedFile file = null;
         var outcome = await Task.Run(() => _gateway.GetLastResult(out file));
@@ -628,10 +1191,25 @@ public partial class MainWindow : Window
         RememberShown(outcome.RunId);
     }
 
+    /// <summary>The ended runs of an earlier window offered at start-up, at most.</summary>
+    private const int KeptEarlierRuns = 5;
+
+    /// <summary>
+    /// A run the window started in the background and read itself (the device report's checks, the
+    /// app check around Retry work apps and settings) ended in this window: the next start does not
+    /// offer it in the Running list as a result not seen. One still going on stays unseen.
+    /// </summary>
+    private void SeeBackgroundRun(RunOutcome outcome)
+    {
+        if (outcome == null || outcome.InProgress) { return; }
+        if (_settings.See(outcome.RunId)) { _settings.Save(SettingsPath); }
+    }
+
     private void RememberShown(string runId)
     {
         if (string.IsNullOrEmpty(runId)) { return; }
         _settings.LastShownRunId = runId;
+        _settings.See(runId);
         _settings.Save(SettingsPath);
     }
 
@@ -679,6 +1257,7 @@ public partial class MainWindow : Window
     {
         _following = true;
         _buttons.StartFollowing();
+        _buttons.Show(run.Action);
         _followed = run;
         SetStatusTool(ToolCatalog.ByAction(run.Action));
         // The run followed is the run shown: its log and ticket name it while it goes on.
@@ -707,6 +1286,7 @@ public partial class MainWindow : Window
         _followTimer?.Stop();
         _following = false;
         _buttons.StopFollowing();
+        _buttons.Show(null);
         _followed = null;
         ShowStatusForPage();
     }
@@ -718,8 +1298,9 @@ public partial class MainWindow : Window
         try
         {
             ReceivedFile file = null;
-            var outcome = await Task.Run(() => _gateway.GetLastResult(out file));
-            if (!_following) { ReceivedFile.Discard(file); return; }
+            var followedId = _followed.RunId;
+            var outcome = await Task.Run(() => _gateway.GetLastResult(out file, followedId));
+            if (!_following || _followed?.RunId != followedId) { ReceivedFile.Discard(file); return; }
             var name = ActionText.Name(_followed.Action);
             if (outcome == null || (!string.IsNullOrEmpty(_followed.RunId) && outcome.RunId != _followed.RunId))
             {
@@ -816,6 +1397,7 @@ public partial class MainWindow : Window
     private (int Fails, int Warns) ApplyHealth(StatusInfo status, bool missing, List<HealthResult> health, DsregInfo dsreg, bool keepStatus)
     {
         _status = status;
+        TrackRunning(missing ? null : status);
         _switchedOff = SwitchedOffTools.From(missing ? null : status, SwitchedOffTools.ReadPolicy);
         _health = health;
         _dsreg = dsreg;
@@ -853,9 +1435,11 @@ public partial class MainWindow : Window
     private void ShowHealth()
     {
         // At most two rows that need attention, problems first; the others behind Show all (Home must fit 540 x 640 at 150 %).
-        var visible = HealthView.Visible(_healthRows, _showAllHealth, HealthView.HomeAttentionRows);
-        HealthList.ItemsSource = visible.Select(NewHealthRow).ToList();
+        // On a wide window every check is a row on the left (there is room): no Show all needed.
+        var visible = HealthView.Visible(_healthRows, _showAllHealth || _wide, HealthView.HomeAttentionRows);
+        HealthList.ItemsSource = visible.Select(NewHomeRow).ToList();
         HealthList.Visibility = visible.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        ShowHealthDetail();
         HealthVerdict.Text = _healthRows.Count == 0 ? "" : HealthView.Verdict(_healthRows);
         // No empty, sizeless text before the first check is in.
         HealthVerdict.Visibility = _healthRows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -868,7 +1452,7 @@ public partial class MainWindow : Window
         // A short text on the verdict's line; its name says what it shows or hides.
         AutomationProperties.SetName(HealthToggle, HealthView.ToggleName(_healthRows, _showAllHealth, HealthView.HomeAttentionRows));
         // In the health view Back is the way out, so the link is not shown there.
-        HealthToggle.Visibility = toggle.Length == 0 || _showAllHealth ? Visibility.Collapsed : Visibility.Visible;
+        HealthToggle.Visibility = toggle.Length == 0 || _showAllHealth || _wide ? Visibility.Collapsed : Visibility.Visible;
         ShowHealthView();
     }
 
@@ -883,9 +1467,14 @@ public partial class MainWindow : Window
         HealthViewHeader.Visibility = view ? Visibility.Visible : Visibility.Collapsed;
         // The view's title already says Device health; the card keeps only its verdict there.
         HealthCardTitle.Visibility = view ? Visibility.Collapsed : Visibility.Visible;
-        foreach (var part in new UIElement[] { StatusCard, StatusButtons, HomeProblemsHeading, HomeTiles, HomePersonLine })
+        foreach (var part in new UIElement[] { StatusCard, StatusButtons })
         {
             part.Visibility = view ? Visibility.Collapsed : Visibility.Visible;
+        }
+        // On a wide window the problems and the line for a person stay on the right side.
+        foreach (var part in new UIElement[] { HomeProblemsHeading, HomeTiles, HomePersonLine })
+        {
+            part.Visibility = view && !_wide ? Visibility.Collapsed : Visibility.Visible;
         }
     }
 
@@ -984,6 +1573,20 @@ public partial class MainWindow : Window
         public ResultView View { get; set; }
 
         public ReceivedFile File { get; set; }
+
+        /// <summary>
+        /// The bookkeeping of its end (history, remedies, the package saved), once started; showing it
+        /// awaits this, so a package still being saved is shown when it is in Downloads.
+        /// </summary>
+        public Task Recording { get; set; }
+
+        /// <summary>A Retry work apps and settings that retried no app (set by the bookkeeping).</summary>
+        public bool NoneRetried { get; set; }
+
+        /// <summary>The support package as saved to Downloads: its path and what was not added, or why it was not saved.</summary>
+        public string PackagePath { get; set; }
+        public List<string> PackageNotAdded { get; set; }
+        public PackageSaveException PackageError { get; set; }
     }
 
     /// <summary>
@@ -997,6 +1600,7 @@ public partial class MainWindow : Window
     /// </param>
     private async Task<RunResult> RunActionAsync(ToolbeltAction action, bool confirmed, int confirmedOtherSessions, string runningText, Func<RunOutcome, bool> handBack = null, int interfaceIndex = 0)
     {
+        if (WorkIsBeside) { return await RunInListAsync(action, confirmed, confirmedOtherSessions, handBack, interfaceIndex); }
         // The status is this action's from now on (a tool's, or none for the package and the diagnosis).
         SetStatusTool(ToolCatalog.ByAction(action));
         SetStatus(runningText, Tone.Neutral);
@@ -1008,6 +1612,11 @@ public partial class MainWindow : Window
         _shownRun = live;
         ShowCopyLinks();
         _liveTimer.Start();
+        // Shown in the status area while it goes on; another tool started now moves it to the Running list.
+        _shownLive = live;
+        _buttons.Show(action);
+        UpdateButtons();
+        var work = CurrentWork.Value;
         RunOutcome outcome;
         ReceivedFile file = null;
         try
@@ -1027,15 +1636,27 @@ public partial class MainWindow : Window
         }
         finally
         {
-            _liveTimer.Stop();
-            lock (_liveLock) { _live = null; _liveTimeline = null; }
+            if (work?.Entry == null)
+            {
+                _liveTimer.Stop();
+                lock (_liveLock) { _live = null; _liveTimeline = null; }
+                _shownLive = null;
+                _buttons.Show(null);
+            }
         }
+        if (work?.Entry != null)
+        {
+            // It moved to the Running list while it went on: it ends there.
+            EndInList(work.Entry, outcome, file);
+            return null;
+        }
+        UpdateButtons();
 
         if (outcome.InProgress)
         {
             // "Taking longer than expected; it continues in the background."
             RenderView(ResultPresenter.Live(outcome, DateTime.UtcNow), final: false, setStatus: false, StatusChange.LiveUpdate);
-            StartFollowing(outcome, ResultPresenter.Final(outcome).Status);
+            StartFollowing(outcome, ResultPresenter.Final(outcome, switchedOff: _switchedOff).Status);
             return null;
         }
         if (handBack?.Invoke(outcome) == true)
@@ -1053,8 +1674,46 @@ public partial class MainWindow : Window
         return result;
     }
 
-    /// <summary>What follows every run once its result is in: history, the package, the health view.</summary>
-    private async Task FinishRunAsync(RunResult run)
+    /// <summary>
+    /// A run started beside other work of the window: it goes straight into the Running list, where
+    /// it goes on and ends; nothing of the status area changes. Returns null (the list shows the
+    /// result); with <paramref name="handBack"/> a request the service wants confirmed again is
+    /// handed back without an entry.
+    /// </summary>
+    private async Task<RunResult> RunInListAsync(ToolbeltAction action, bool confirmed, int confirmedOtherSessions, Func<RunOutcome, bool> handBack, int interfaceIndex)
+    {
+        var live = new RunOutcome { Action = action, StartedUtc = DateTime.UtcNow, InProgress = true };
+        var entry = _running.Add(live);
+        CurrentWork.Value.Entry = entry;
+        SyncRunning();
+        ReceivedFile file = null;
+        var outcome = await Task.Run(() => _gateway.Run(action, confirmed, confirmedOtherSessions, record =>
+        {
+            lock (_liveLock) { live.Records.Add(record); }
+        }, out file, runId =>
+        {
+            lock (_liveLock) { live.RunId = runId; }
+        }, interfaceIndex));
+        if (handBack?.Invoke(outcome) == true)
+        {
+            ReceivedFile.Discard(file);
+            _running.Remove(entry);
+            CurrentWork.Value.Entry = null;
+            SyncRunning();
+            return new RunResult { Outcome = outcome };
+        }
+        EndInList(entry, outcome, file);
+        return null;
+    }
+
+    /// <summary>
+    /// The bookkeeping of a run's end, which does not show anything in the status area: the run
+    /// history, the remedies a retry took, the Windows Update verdict and the support package saved
+    /// to Downloads. A run that ends in the Running list gets it at once; showing it comes later.
+    /// </summary>
+    private Task RecordRunEndAsync(RunResult run) => run.Recording ??= RecordRunEndCoreAsync(run);
+
+    private async Task RecordRunEndCoreAsync(RunResult run)
     {
         var outcome = run.Outcome;
         if (ResultPresenter.BelongsInHistory(outcome)) { History.Add(outcome.Action.ToString(), ResultPresenter.HistoryResult(outcome), HistoryOverride); }
@@ -1063,7 +1722,6 @@ public partial class MainWindow : Window
         FollowWuCheck(outcome);
 
         // The apps were read before the retry and none of them is one it retries (none failed, or each is only offered).
-        var noneRetried = false;
         if (outcome.Action == ToolbeltAction.RetryAppsAndPolicies)
         {
             // A retry the engine ran is a remedy for every app it retries, tied to the
@@ -1071,21 +1729,25 @@ public partial class MainWindow : Window
             // other signed-in users retried nothing.
             var retried = _retryApps;
             _retryApps = null;
-            noneRetried = retried is { Count: 0 } && _diagnosisBase is { Run: DiagnosisRunState.Finished };
+            run.NoneRetried = retried is { Count: 0 } && _diagnosisBase is { Run: DiagnosisRunState.Finished };
             if (ResultPresenter.BelongsInHistory(outcome) && retried is { Count: > 0 } && !ResultPresenter.RetrySkipped(outcome))
             {
                 RecordRemedies(retried, RemedyKind.RetryAppsAndPolicies, outcome.RunId ?? "", _retryPressedUtc);
             }
         }
 
-        if (outcome.Action == ToolbeltAction.CollectDiag)
-        {
-            await FinishPackageAsync(run);
-        }
-        else
-        {
-            ReceivedFile.Discard(run.File);
-        }
+        if (outcome.Action == ToolbeltAction.CollectDiag) { await SavePackageAsync(run); }
+        else { ReceivedFile.Discard(run.File); }
+    }
+
+    /// <summary>What follows every run once its result is in: the bookkeeping, then the package and the health view on screen.</summary>
+    private async Task FinishRunAsync(RunResult run)
+    {
+        var outcome = run.Outcome;
+        await RecordRunEndAsync(run);
+        var noneRetried = run.NoneRetried;
+
+        if (outcome.Action == ToolbeltAction.CollectDiag) { ShowPackage(run); }
 
         // The health view agrees with the result: after the actions that change the device, whenever a
         // restart is now needed (the pending-restart row flips) and after every tool that ran (the
@@ -1093,7 +1755,7 @@ public partial class MainWindow : Window
         // new state in one line.
         var tool = ToolCatalog.ByAction(outcome.Action);
         var afterTool = tool != null && HealthAfterTools && ResultPresenter.BelongsInHistory(outcome) && !outcome.InProgress;
-        if (run.View.RestartNeeded || outcome.Action is ToolbeltAction.RetryAppsAndPolicies or ToolbeltAction.FullReset or ToolbeltAction.RepairWU || afterTool)
+        if (NeedsHealthAfter(run) || afterTool)
         {
             var before = HealthRowNamed(tool?.HealthRow);
             var counts = await RefreshHealthAsync(keepStatus: true);
@@ -1117,6 +1779,10 @@ public partial class MainWindow : Window
             }
         }
     }
+
+    /// <summary>The run changes what the health rows show: a restart is now needed, or it is one of the repairs that change the device's state.</summary>
+    private static bool NeedsHealthAfter(RunResult run)
+        => (run.View?.RestartNeeded ?? false) || run.Outcome.Action is ToolbeltAction.RetryAppsAndPolicies or ToolbeltAction.FullReset or ToolbeltAction.RepairWU;
 
     /// <summary>
     /// The verdict of "Windows Update keeps failing" follows the latest Check Windows Update, not the
@@ -1205,7 +1871,7 @@ public partial class MainWindow : Window
 
     private ResultView ShowFinal(RunOutcome outcome, bool earlierRun = false)
     {
-        var view = ResultPresenter.Final(outcome, earlierRun);
+        var view = ResultPresenter.Final(outcome, earlierRun, switchedOff: _switchedOff);
         _shownRun = outcome;
         // A status that the health checks replace at once is not read out twice.
         RenderView(view, final: true, setStatus: true, ResultPresenter.HealthStatusFollows(outcome, view) ? StatusChange.Quiet : StatusChange.Once);
@@ -1263,6 +1929,7 @@ public partial class MainWindow : Window
     {
         Outcome = run,
         Check = run == null ? check : null,
+        Calm = AppDecisions.CalmResult(run, _switchedOff),
         ActionName = "(none: no run shown)",
         AppVersion = _version,
         DeviceName = Environment.MachineName,
@@ -1475,8 +2142,8 @@ public partial class MainWindow : Window
         if (run != null) { await FinishRunAsync(run); }
     });
 
-    /// <summary>The package the service delivered, saved to Downloads with the user's own files.</summary>
-    private async Task FinishPackageAsync(RunResult run)
+    /// <summary>The package the service delivered, saved to Downloads with the user's own files (nothing on screen yet).</summary>
+    private async Task SavePackageAsync(RunResult run)
     {
         var outcome = run.Outcome;
         if (ResultPresenter.ReportsPackageCreated(outcome, run.File != null))
@@ -1484,7 +2151,43 @@ public partial class MainWindow : Window
             var text = string.Format(CultureInfo.InvariantCulture, ProductInfo.DisplayName + " {0}: support package created.", _version);
             _ = Task.Run(() => _gateway.ReportEvent(EventId.ClientPackageCreated, text));
         }
-        if (run.File == null)
+        if (run.File == null) { return; }
+        try
+        {
+            var dsreg = _dsreg?.Lines ?? Array.Empty<string>();
+            var file = run.File;
+            // The user's own areas, from what the last health check read (no new check for the package).
+            // Built inside the save, which leaves the entry out when it fails.
+            var dsregInfo = _dsreg;
+            var health = _health;
+            var checkedUtc = _healthCheckedUtc;
+            var version = _version;
+            Func<DiagnosisAnalysis> user = () => UserDiagnosis.Build(dsregInfo, health, checkedUtc, version, DateTime.UtcNow);
+            var (path, notAdded) = await Task.Run(() => SupportPackage.Save(file, UserFiles.Downloads(), DateTime.Now,
+                UserFiles.ReportFile(), UserFiles.HistoryFile(), dsreg, Environment.UserDomainName + "\\" + Environment.UserName, Environment.MachineName, user));
+            run.PackagePath = path;
+            run.PackageNotAdded = notAdded.ToList();
+            _lastPackagePath = path;
+        }
+        catch (PackageSaveException ex)
+        {
+            run.PackageError = ex;
+        }
+    }
+
+    /// <summary>The saved support package on screen: the status, a card with where it is, and File Explorer with it selected.</summary>
+    private void ShowPackage(RunResult run)
+    {
+        var outcome = run.Outcome;
+        if (run.PackageError is PackageSaveException ex)
+        {
+            SetStatus("The support package was created, but could not be saved to your Downloads folder.", Tone.Warning);
+            AddCard(ResultCard.From(FindingSeverity.Warning, "The support package could not be saved to your Downloads folder",
+                ex.Message + Environment.NewLine + "It is still at " + ex.ReceivedPath,
+                "Copy it from there, or free up space in Downloads and create the support package again."));
+            return;
+        }
+        if (run.PackagePath == null)
         {
             if (!string.IsNullOrEmpty(outcome.FileError))
             {
@@ -1492,29 +2195,16 @@ public partial class MainWindow : Window
             }
             return;
         }
-        try
-        {
-            var dsreg = _dsreg?.Lines ?? Array.Empty<string>();
-            var (path, notAdded) = await Task.Run(() => SupportPackage.Save(run.File, UserFiles.Downloads(), DateTime.Now,
-                UserFiles.ReportFile(), UserFiles.HistoryFile(), dsreg, Environment.UserDomainName + "\\" + Environment.UserName, Environment.MachineName));
-            var partial = outcome.ExitCode == EngineExitCode.Warnings;
-            SetStatus(partial ? "Support package saved to your Downloads folder, but parts are missing. See the details." : "Support package saved to your Downloads folder.",
-                partial ? Tone.Warning : Tone.Success);
-            var detail = path + Environment.NewLine + "Contains the MDM diagnostics, the IME logs, the app and remediation state (IntuneState.xlsx), dsregcmd, the " + ProductInfo.DisplayName + " logs and this device report.";
-            if (notAdded.Count > 0) { detail += Environment.NewLine + "Not added: " + string.Join(", ", notAdded) + "."; }
-            _lastPackagePath = path;
-            AddCard(ResultCard.From(FindingSeverity.Ok, "Support package saved to your Downloads folder", detail, "Give this zip to your IT support. File Explorer has opened with it selected."));
-            AppendLog("Package: " + path);
-            // Explorer with the file selected, so the user sees exactly which file to send.
-            try { Process.Start(ExplorerPath, "/select,\"" + path + "\""); } catch (Win32Exception) { }
-        }
-        catch (PackageSaveException ex)
-        {
-            SetStatus("The support package was created, but could not be saved to your Downloads folder.", Tone.Warning);
-            AddCard(ResultCard.From(FindingSeverity.Warning, "The support package could not be saved to your Downloads folder",
-                ex.Message + Environment.NewLine + "It is still at " + ex.ReceivedPath,
-                "Copy it from there, or free up space in Downloads and create the support package again."));
-        }
+        var path = run.PackagePath;
+        var partial = outcome.ExitCode == EngineExitCode.Warnings;
+        SetStatus(partial ? "Support package saved to your Downloads folder, but parts are missing. See the details." : "Support package saved to your Downloads folder.",
+            partial ? Tone.Warning : Tone.Success);
+        var detail = path + Environment.NewLine + "Contains the MDM diagnostics, the IME logs, the app and remediation state (IntuneState.xlsx), dsregcmd, the " + ProductInfo.DisplayName + " logs and this device report.";
+        if (run.PackageNotAdded is { Count: > 0 }) { detail += Environment.NewLine + "Not added: " + string.Join(", ", run.PackageNotAdded) + "."; }
+        AddCard(ResultCard.From(FindingSeverity.Ok, "Support package saved to your Downloads folder", detail, "Give this zip to your IT support. File Explorer has opened with it selected."));
+        AppendLog("Package: " + path);
+        // Explorer with the file selected, so the user sees exactly which file to send.
+        try { Process.Start(ExplorerPath, "/select,\"" + path + "\""); } catch (Win32Exception) { }
     }
 
     private void OnReport(object sender, RoutedEventArgs e) => Guarded(async () =>
@@ -1627,7 +2317,7 @@ public partial class MainWindow : Window
             var (outcome, why) = await RunServiceForReportAsync(action);
             if (why == null)
             {
-                var view = ResultPresenter.Final(outcome);
+                var view = ResultPresenter.Final(outcome, switchedOff: _switchedOff);
                 checks.Add(ReportCheck.Ran(name, view.Status, view.Tone, view.Cards, outcome.StartedUtc ?? DateTime.UtcNow));
             }
             else
@@ -1685,10 +2375,11 @@ public partial class MainWindow : Window
             ReceivedFile.Discard(file);
             return result;
         });
+        SeeBackgroundRun(outcome);
         if (ResultPresenter.BelongsInHistory(outcome))
         {
             History.Add(outcome.Action.ToString(), ResultPresenter.HistoryResult(outcome), HistoryOverride);
-            var view = ResultPresenter.Final(outcome);
+            var view = ResultPresenter.Final(outcome, switchedOff: _switchedOff);
             SaveToHistory(NewHeader(outcome, null), view.LogLines.ToList(), view.Cards.ToList());
         }
         return (outcome, ReportCheck.WhyNot(outcome));
@@ -1792,7 +2483,8 @@ public partial class MainWindow : Window
     /// </summary>
     private void OnPathBack(object sender, RoutedEventArgs e)
     {
-        if (_page == Page.Apps && _appDetailView)
+        // Side by side the list is in view beside the app: Back leaves the page (or the all-apps view).
+        if (_page == Page.Apps && _appDetailView && !_wide)
         {
             LeaveAppDetail();
             return;
@@ -1812,11 +2504,24 @@ public partial class MainWindow : Window
             LeaveIp();
             return;
         }
+        if (_page == Page.Disk)
+        {
+            if (_diskFrom == Page.It)
+            {
+                ShowPage(Page.It, focus: false);
+                var tool = ToolCatalog.ByButton(nameof(AnalyzeDiskTool));
+                if (tool != null) { FocusToolRow(tool, run: true); }
+                return;
+            }
+            ShowPage(Page.Home, focus: false);
+            Dispatcher.BeginInvoke(new Action(() => AnalyzeDiskButton.Focus()), DispatcherPriority.Loaded);
+            return;
+        }
         if (_pathFrom == Page.It)
         {
             // Show the apps on the Retry tool's page: back to that page, as the window and adapter pages go back to For IT.
             ShowPage(Page.It, focus: false);
-            Dispatcher.BeginInvoke(new Action(() => ToolDetailTitle.Focus()), DispatcherPriority.Loaded);
+            Dispatcher.BeginInvoke(new Action(() => RequestFocus(ToolDetail.Visibility == Visibility.Visible ? ToolDetailTitle : ToolSearch)), DispatcherPriority.Loaded);
             return;
         }
         if (_pathFrom == Page.Home)
@@ -1880,6 +2585,7 @@ public partial class MainWindow : Window
     /// </summary>
     private void ShowPage(Page page, bool focus = true)
     {
+        CloseRunsFlyout(focusButton: false);
         // A page that is no path ends the wait for the click that opened one.
         if (!IsPathPage(page)) { _awaitingOpener = false; }
         // A path opened from a page that is no path (a tab's page) remembers where it came from.
@@ -1894,7 +2600,7 @@ public partial class MainWindow : Window
         _page = page;
         HomePage.Visibility = page == Page.Home ? Visibility.Visible : Visibility.Collapsed;
         ProblemsPage.Visibility = page == Page.Problems ? Visibility.Visible : Visibility.Collapsed;
-        ProblemHeader.Visibility = page is Page.Apps or Page.Problem or Page.Windows or Page.Ip or Page.NotListed ? Visibility.Visible : Visibility.Collapsed;
+        ProblemHeader.Visibility = page is Page.Apps or Page.Problem or Page.Windows or Page.Ip or Page.NotListed or Page.Disk ? Visibility.Visible : Visibility.Collapsed;
         AppsPage.Visibility = page == Page.Apps ? Visibility.Visible : Visibility.Collapsed;
         if (page != Page.Apps)
         {
@@ -1902,6 +2608,7 @@ public partial class MainWindow : Window
             _appSearchOpen = false;
             _appDetailView = false;
             _appChecksOpen = false;
+            _appDetailFrom = AppsView.Attention;
         }
         ProblemPage.Visibility = page == Page.Problem ? Visibility.Visible : Visibility.Collapsed;
         NotListedPage.Visibility = page == Page.NotListed ? Visibility.Visible : Visibility.Collapsed;
@@ -1911,8 +2618,10 @@ public partial class MainWindow : Window
         if (page is Page.Apps or Page.Problem) { AutomationProperties.SetName(PathCopyTicketButton, "Copy details for IT: " + PathTitle()); }
         WindowsPage.Visibility = page == Page.Windows ? Visibility.Visible : Visibility.Collapsed;
         IpPage.Visibility = page == Page.Ip ? Visibility.Visible : Visibility.Collapsed;
-        AutomationProperties.SetName(BackButton, (page == Page.Windows && _windowsFrom == Page.It) || (page == Page.Ip && _ipFrom == Page.It) ? "Back to For IT support"
+        DiskPage.Visibility = page == Page.Disk ? Visibility.Visible : Visibility.Collapsed;
+        AutomationProperties.SetName(BackButton, (page == Page.Windows && _windowsFrom == Page.It) || (page == Page.Ip && _ipFrom == Page.It) || (page == Page.Disk && _diskFrom == Page.It) ? "Back to For IT support"
             : page == Page.Ip ? "Back to " + ProblemPaths.Get(Problem.CantConnect).Title
+            : page == Page.Disk ? "Back to Home"
             : IsPathPage(page) && _pathFrom == Page.Home ? "Back to Home"
             : IsPathPage(page) && _pathFrom == Page.It ? "Back to For IT support" : "Back to Choose a problem");
         ItPage.Visibility = page == Page.It ? Visibility.Visible : Visibility.Collapsed;
@@ -1923,7 +2632,8 @@ public partial class MainWindow : Window
         // A path opened from Home stays under Home's tab, as a page opened from For IT stays under For IT.
         var entry = page switch
         {
-            Page.Home => HomeNav,
+            Page.Disk when _diskFrom == Page.It => ItNav,
+            Page.Home or Page.Disk => HomeNav,
             Page.It => ItNav,
             Page.Windows when _windowsFrom == Page.It => ItNav,
             Page.Ip when _ipFrom == Page.It => ItNav,
@@ -1939,13 +2649,14 @@ public partial class MainWindow : Window
         }
         if (page == Page.It) { ShowIt(); } else { PlaceStatus(); }
         ApplyContentWidth();
+        ApplyPageScroll();
         ApplyHelpers();
         if (!focus) { return; }
         UIElement target = page switch
         {
             Page.Home => MainFindingTitle,
             Page.Problems => ProblemAppButton,
-            Page.Apps or Page.Problem or Page.Windows or Page.Ip or Page.NotListed => BackButton,
+            Page.Apps or Page.Problem or Page.Windows or Page.Ip or Page.NotListed or Page.Disk => BackButton,
             // The search is always at the top of For IT.
             _ => ToolSearch,
         };
@@ -2077,9 +2788,24 @@ public partial class MainWindow : Window
         PrimaryStepButton.ToolTip = stepHelp;
         PrimaryStepButton.Visibility = _home.StepText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         ApplyHomeButtons(checking);
+        ShowCalmApps();
         RefreshStepButtons();
         ShowUptime();
     }
+
+    /// <summary>
+    /// The calm line in the health card: the work apps that need attention but no step from the user
+    /// now ("2 work apps need attention · Review"), or an app check that did not run through; collapsed for neither.
+    /// </summary>
+    private void ShowCalmApps()
+    {
+        var line = _home?.CalmLine ?? "";
+        CalmAppsText.Text = line;
+        CalmAppsLine.Visibility = line.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    /// <summary>Review on the calm line: the app path, with each app's own next step.</summary>
+    private void OnReviewCalmApps(object sender, RoutedEventArgs e) => OpenAppPath();
 
     // --- First-line facts, Copy details for IT on Home and the paths, the uptime signal ---------------
 
@@ -2199,7 +2925,7 @@ public partial class MainWindow : Window
         if (_page == Page.NotListed) { return NotListedTicketText(); }
         if (_page == Page.Apps && _diagnosis != null && (_diagnosisRun != null || _diagnosisCheck != null))
         {
-            var (status, tone) = AppDecisions.Status(_diagnosis);
+            var (status, tone) = AppDecisions.Status(_diagnosis, _switchedOff);
             return RunTicket.Text(NewHeader(_diagnosisRun, _diagnosisCheck?.Snapshot()), _diagnosis.Cards(), status, tone, facts: TicketFacts(), tried: TriedLines(Problem.AppWontInstall));
         }
         var path = _page == Page.Apps ? ProblemPaths.Get(Problem.AppWontInstall) : ProblemPaths.Get(_problem);
@@ -2310,7 +3036,7 @@ public partial class MainWindow : Window
     /// <summary>Opens one health row on Home (all rows shown when it is among the OK ones) and gives it the keyboard focus.</summary>
     private void OpenHealthRow(string name)
     {
-        if (!HealthView.Visible(_healthRows, _showAllHealth, HealthView.HomeAttentionRows).Any(r => r.Name == name))
+        if (!HealthView.Visible(_healthRows, _showAllHealth || _wide, HealthView.HomeAttentionRows).Any(r => r.Name == name))
         {
             _showAllHealth = true;
             ShowHealth();
@@ -2858,7 +3584,7 @@ public partial class MainWindow : Window
         ShowAppChecks();
         ShowApps(focusList: false);
         ShowPage(Page.Apps);
-        if (_diagnosis == null || _diagnosis.Run == DiagnosisRunState.NotRun) { RunDiagnosis(); }
+        if (_diagnosis == null || _diagnosis.Run == DiagnosisRunState.NotRun) { RunDiagnosis(byUser: false); }
     }
 
     /// <summary>When this device's last Full IME reset ran without failing, from the run history; null without one.</summary>
@@ -2903,7 +3629,7 @@ public partial class MainWindow : Window
         AutomationProperties.SetName(AppChecksLink, (_appChecksOpen ? "Hide: " : "Show: ") + AppChecksLink.Content);
         AutomationProperties.SetItemStatus(AppChecksLink, _appChecksOpen ? "Expanded" : "Collapsed");
         _imeMissingForApps = imeMissing;
-        AppsRetry.Visibility = imeMissing || _showAllApps || (_appDetailView && _selectedApp != null && _selectedApp.Next != AppNextStep.Wait) ? Visibility.Collapsed : Visibility.Visible;
+        AppsRetry.Visibility = imeMissing || _showAllApps || (!_wide && _appDetailView && _selectedApp != null && _selectedApp.Next != AppNextStep.Wait) ? Visibility.Collapsed : Visibility.Visible;
         RetryButton.Visibility = AppsRetry.Visibility;
         RetryWhyLink.Visibility = AppsRetry.Visibility;
         AppsFooter.Visibility = AppsRetry.Visibility == Visibility.Visible || AppsActions.Visibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
@@ -2922,9 +3648,12 @@ public partial class MainWindow : Window
     /// Runs the read-only app diagnosis in the service. Without the service it does not try:
     /// the list then says that nothing could be read and offers the handover.
     /// </summary>
-    private void RunDiagnosis()
+    /// <param name="byUser">Pressed by the user: a run the status area shows moves to the Running list; the app's own start waits for it.</param>
+    private void RunDiagnosis(bool byUser = true)
     {
-        if (_busy || _following) { return; }
+        if ((_busy || _following) && !(byUser && _buttons.CanMoveAside)) { return; }
+        // The app diagnosis already runs (in the Running list): it shows its result there.
+        if (_buttons.OwnRuns.Contains(ToolbeltAction.DiagnoseApps)) { return; }
         if (_buttons.ServiceMissing)
         {
             SetDiagnosis(AppDecisions.From(null, DateTime.UtcNow), null);
@@ -2984,17 +3713,25 @@ public partial class MainWindow : Window
             SetStatus(PostCheck.NotChecked(outcome.Result), Tone.Warning);
             return;
         }
-        if (_checkedNow.Count == 0) { return; }
+        // Apps that need attention but no step from the user make a calm line, as on Home (the same rule).
+        var userMustAct = HomeSummary.AnyUserMustAct(_diagnosis, _switchedOff);
+        if (_checkedNow.Count == 0)
+        {
+            // The result as shown, by the diagnosis Home shows (its steps and the tools switched off), when that changes its tone.
+            var (own, ownTone) = AppDecisions.Status(_diagnosis, _switchedOff);
+            if (ownTone != _statusTone && _diagnosis?.Problem == null) { SetStatus(own, ownTone, announce: false); }
+            return;
+        }
         var group = PostCheck.RetryGroup(_remedies, DateTime.UtcNow);
         if (group.Any(r => _checkedNow.Contains(r)))
         {
             var counts = await RefreshHealthAsync(keepStatus: true);
             var (retry, retryTone) = ResultPresenter.RetryDone(counts.Fails, counts.Warns, PostCheck.AfterRetry(group), otherApps: PostCheck.OtherAttention(_diagnosis, group.Concat(_checkedNow)));
-            SetStatus(retry, retryTone);
+            SetStatus(retry, PostCheck.CalmWhenNothingToDo(retryTone, userMustAct, counts.Fails + counts.Warns));
             return;
         }
         var (text, tone) = PostCheck.Status(_checkedNow, PostCheck.OtherAttention(_diagnosis, _checkedNow));
-        SetStatus(text, tone);
+        SetStatus(text, PostCheck.CalmWhenNothingToDo(tone, userMustAct, 0));
     }
 
     /// <summary>
@@ -3010,10 +3747,11 @@ public partial class MainWindow : Window
             ReceivedFile.Discard(file);
             return result;
         });
+        SeeBackgroundRun(outcome);
         if (ResultPresenter.BelongsInHistory(outcome))
         {
             History.Add(outcome.Action.ToString(), ResultPresenter.HistoryResult(outcome), HistoryOverride);
-            var view = ResultPresenter.Final(outcome);
+            var view = ResultPresenter.Final(outcome, switchedOff: _switchedOff);
             SaveToHistory(NewHeader(outcome, null), view.LogLines.ToList(), view.Cards.ToList());
         }
         if (outcome.InProgress) { return false; }
@@ -3152,7 +3890,8 @@ public partial class MainWindow : Window
         AppListLinks.Visibility = AppFindLink.Visibility == Visibility.Visible || AppListToggle.Visibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
         // Three ways to show the page: the list (the top, the short list, the actions), the all-apps view (the
         // list alone) and the chosen app's view (its details alone, with Retry when its step is to wait).
-        var detail = _appDetailView && _selectedApp != null && !view;
+        // On a wide window the list stays beside the chosen app's details: only one column has the app's view of its own.
+        var detail = _appDetailView && _selectedApp != null && !view && !_wide;
         AppsTop.Visibility = view || detail ? Visibility.Collapsed : Visibility.Visible;
         AppsListPanel.Visibility = detail ? Visibility.Collapsed : Visibility.Visible;
         AppsActions.Visibility = view || detail ? Visibility.Collapsed : Visibility.Visible;
@@ -3164,11 +3903,16 @@ public partial class MainWindow : Window
         AppsFooter.Visibility = AppsRetry.Visibility == Visibility.Visible || AppsActions.Visibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
         if (_page == Page.Apps)
         {
-            AutomationProperties.SetName(BackButton, view || detail ? "Back to the apps that need attention" : _pathFrom == Page.Home ? "Back to Home" : _pathFrom == Page.It ? "Back to For IT support" : "Back to Choose a problem");
+            AutomationProperties.SetName(BackButton, detail && _appDetailFrom == AppsView.All ? "Back to all apps"
+                : detail && _appDetailFrom == AppsView.Search ? "Back to the app search"
+                : view || detail ? "Back to the apps that need attention"
+                : _pathFrom == Page.Home ? "Back to Home" : _pathFrom == Page.It ? "Back to For IT support" : "Back to Choose a problem");
         }
-        // The details are filled for the chosen app (Home and the tests read them) but shown only in its view.
+        // The details are filled for the chosen app (Home and the tests read them) but shown only in its view,
+        // or beside the list on a wide window (the app chosen, else the main finding).
         ShowAppDetail(_selectedApp ?? (diagnosis?.Main is { SameNameAsAnother: true } twin ? ChooseOne(twin) : null));
-        if (!detail) { AppDetail.Visibility = Visibility.Collapsed; }
+        if (!detail && !_wide) { AppDetail.Visibility = Visibility.Collapsed; }
+        AppDetailEmpty.Visibility = _wide && AppDetail.Visibility != Visibility.Visible && AppListHost.Visibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
         if (focusList && !detail) { Dispatcher.BeginInvoke(new Action(() => FocusFirst(AppList)), DispatcherPriority.Loaded); }
     }
 
@@ -3257,7 +4001,21 @@ public partial class MainWindow : Window
     private void SelectApp(AppFinding finding)
     {
         _selectedApp = finding;
-        // The app's view: its details alone, from the top; Back returns to the list.
+        if (_wide)
+        {
+            // Side by side: the details show beside the list, which stays as it is; the focus stays in the list (or the search).
+            var inList = AppList.IsKeyboardFocusWithin;
+            RememberAppDetailFrom();
+            _appDetailView = true;
+            ShowApps(focusList: false);
+            AppTechPanel.Visibility = Visibility.Collapsed;
+            ShowAppTechToggle();
+            AppsDetailPane.ScrollToTop();
+            if (inList) { FocusAppRow(finding); }
+            return;
+        }
+        // The app's view: its details alone, from the top; Back returns to where it was chosen.
+        RememberAppDetailFrom();
         _showAllApps = false;
         _appDetailView = true;
         ShowApps(focusList: false);
@@ -3323,14 +4081,41 @@ public partial class MainWindow : Window
         }), DispatcherPriority.Loaded);
     }
 
-    /// <summary>Back from the app's view to the list, the focus on its row (or the list's first).</summary>
+    // Where the app's view was opened from: the list of apps that need attention, the all-apps view, or
+    // the search (its text stays in the box), and how far the page was scrolled; Back returns there.
+    private enum AppsView { Attention, All, Search }
+
+    private AppsView _appDetailFrom = AppsView.Attention;
+    private double _appDetailScroll;
+
+    /// <summary>Notes the list an app (or "My app is not in this list") is chosen from, and its scroll position.</summary>
+    private void RememberAppDetailFrom()
+    {
+        // Side by side the list stays as it is: the place an app is chosen from is noted at each choice.
+        if (_appDetailView && !_wide) { return; }
+        var searching = (AppSearch.Text ?? "").Trim().Length > 0 && AppSearchBox.Visibility == Visibility.Visible;
+        _appDetailFrom = _showAllApps ? AppsView.All : searching || _appSearchOpen ? AppsView.Search : AppsView.Attention;
+        _appDetailScroll = MainScroll.VerticalOffset;
+    }
+
+    /// <summary>
+    /// Back from the app's view to the list it was chosen from (the attention list, all apps, or the
+    /// search with its text), at the same scroll position, the focus on its row (or the list's first).
+    /// </summary>
     private void LeaveAppDetail()
     {
         _appDetailView = false;
+        _showAllApps = _appDetailFrom == AppsView.All;
+        if (_appDetailFrom == AppsView.Search) { _appSearchOpen = true; }
+        var scroll = _appDetailScroll;
+        _appDetailFrom = AppsView.Attention;
         var chosen = _selectedApp;
         ShowApps(focusList: false);
         Dispatcher.BeginInvoke(new Action(() =>
         {
+            MainScroll.UpdateLayout();
+            // Unknown after the app was chosen on a wide window: the chosen row is brought into view below.
+            if (!double.IsNaN(scroll)) { MainScroll.ScrollToVerticalOffset(scroll); }
             AppList.UpdateLayout();
             for (var i = 0; i < AppList.Items.Count; i++)
             {
@@ -3338,7 +4123,8 @@ public partial class MainWindow : Window
                     && AppList.ItemContainerGenerator.ContainerFromIndex(i) is ContentPresenter container
                     && VisualTreeHelper.GetChildrenCount(container) > 0 && VisualTreeHelper.GetChild(container, 0) is UIElement element)
                 {
-                    element.Focus();
+                    RequestFocus(element);
+                    if (double.IsNaN(scroll)) { container.BringIntoView(); }
                     return;
                 }
             }
@@ -3375,12 +4161,18 @@ public partial class MainWindow : Window
     {
         _selectedApp = AppDecisions.NotListed(_diagnosis);
         if (AppList.ItemsSource is IEnumerable<AppRowView> rows) { AppList.ItemsSource = rows.Select(r => new AppRowView(r.Finding, false)).ToList(); }
-        // Shown as the app view too: its details alone, Back returns to the list.
-        _showAllApps = false;
+        // Shown as the app view too: its details alone, Back returns to the list it was opened from.
+        RememberAppDetailFrom();
+        if (!_wide) { _showAllApps = false; }
         _appDetailView = true;
         ShowApps(focusList: false);
         AppTechPanel.Visibility = Visibility.Collapsed;
         ShowAppTechToggle();
+        if (_wide)
+        {
+            AppsDetailPane.ScrollToTop();
+            return;
+        }
         Dispatcher.BeginInvoke(new Action(() => { MainScroll.ScrollToTop(); AppDetailTitle.Focus(); }), DispatcherPriority.Loaded);
     }
 
@@ -3440,7 +4232,16 @@ public partial class MainWindow : Window
         }
         if (!target.IsEnabled)
         {
-            SetStatus(_buttons.Busy || _following ? "Another action is running. Wait until it has finished." : ButtonRules.ServiceMissing, Tone.Warning);
+            var block = _actionButtons.TryGetValue(target, out var which) ? _buttons.Why(which) : ButtonBlock.WindowBusy;
+            SetStatus(block switch
+            {
+                ButtonBlock.ServiceMissing => ButtonRules.ServiceMissing,
+                ButtonBlock.AlreadyRunning => ButtonRules.AlreadyRunningText,
+                ButtonBlock.TooMany => ButtonRules.TooManyText,
+                ButtonBlock.Conflict => ButtonRules.WaitStatus(_buttons.WaitsFor(which).Value),
+                ButtonBlock.WindowBusy => ButtonRules.WindowBusyText,
+                _ => ButtonRules.ServiceMissing,
+            }, Tone.Warning);
             return;
         }
         target.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, target));
@@ -3484,7 +4285,7 @@ public partial class MainWindow : Window
         var cards = new List<ResultCard>();
         if (finding != null) { cards.Add(finding.Card()); }
         cards.AddRange(diagnosis.Cards().Where(c => finding == null || c.Title != finding.Title));
-        var (status, tone) = AppDecisions.Status(diagnosis);
+        var (status, tone) = AppDecisions.Status(diagnosis, _switchedOff);
         var data = new DataObject();
         // An app after a remedy also carries the original diagnosis, the remedy and the post-check result.
         // On the app path, its case file's Tried lines too.
@@ -3639,7 +4440,8 @@ public partial class MainWindow : Window
         ToolListHeading.Text = searching ? "Tools found" : ToolCatalog.GroupName(_itGroup);
         // A row rebuilt while it had the keyboard focus keeps it (its last run changed).
         var kept = RowFocus(ToolList);
-        ToolList.ItemsSource = tools.Select(t => NewToolRow(t, searching, selected: false)).ToList();
+        // On a wide window the tool whose detail shows beside the list is marked in it.
+        ToolList.ItemsSource = tools.Select(t => NewToolRow(t, searching, selected: _wide && _itView == ItView.Detail && ReferenceEquals(t, _itTool))).ToList();
         if (kept.Tool != null) { FocusToolRow(kept.Tool, kept.Run); }
     }
 
@@ -3765,9 +4567,11 @@ public partial class MainWindow : Window
         var view = searching && _itView == ItView.Tiles ? ItView.List : _itView;
         ItBackBar.Visibility = view == ItView.Tiles ? Visibility.Collapsed : Visibility.Visible;
         CategoryTiles.Visibility = view == ItView.Tiles ? Visibility.Visible : Visibility.Collapsed;
-        ToolListPanel.Visibility = view == ItView.List && showList ? Visibility.Visible : Visibility.Collapsed;
+        // On a wide window the list stays beside a tool's detail, and the report, the package and the recent runs
+        // take the right side while no tool is chosen.
+        ToolListPanel.Visibility = (view == ItView.List || (_wide && view == ItView.Detail)) && showList ? Visibility.Visible : Visibility.Collapsed;
         ToolDetail.Visibility = view == ItView.Detail ? Visibility.Visible : Visibility.Collapsed;
-        ItExtras.Visibility = view == ItView.Tiles ? Visibility.Visible : Visibility.Collapsed;
+        ItExtras.Visibility = view == ItView.Tiles || (_wide && view == ItView.List) ? Visibility.Visible : Visibility.Collapsed;
         // The Back bar names the list or the group already.
         var back = view == ItView.Detail ? (searching ? "the tools found" : ToolCatalog.GroupName(_itGroup)) : "For IT support";
         ItPathText.Text = view == ItView.Detail ? ToolCatalog.GroupName(_itTool.Group) : searching ? "Tools found" : ToolCatalog.GroupName(_itGroup);
@@ -3797,7 +4601,8 @@ public partial class MainWindow : Window
         if (_page != Page.It) { ToolSearch.Text = ""; }
         // From a problem page the detail says which problem suggested it, not the tab's intro.
         _toolSuggestedFor = _page != Page.It ? PathTitle() : null;
-        OpenTool(row.Tool, focusTitle: true);
+        // Side by side a row of For IT's list shows its tool beside the list and keeps the focus.
+        OpenTool(row.Tool, focusTitle: !(_wide && _page == Page.It));
     }
 
     /// <summary>Shows a tool's detail page in For IT.</summary>
@@ -3807,6 +4612,8 @@ public partial class MainWindow : Window
         if (!Searching) { _itGroup = tool.Group; }
         _itView = ItView.Detail;
         if (_page != Page.It) { ShowPage(Page.It, focus: false); } else { ShowIt(); }
+        // Side by side a new tool's page shows from its top; the focus is placed below as before.
+        ItSidePane.ScrollToTop();
         if (!focusTitle) { return; }
         _focusIntent = "title";
         Dispatcher.BeginInvoke(new Action(() => ToolDetailTitle.Focus()), DispatcherPriority.Loaded);
@@ -3873,7 +4680,7 @@ public partial class MainWindow : Window
             OnHealthBack(this, new RoutedEventArgs());
             return true;
         }
-        if (_page is Page.Apps or Page.Problem or Page.Windows or Page.Ip or Page.NotListed)
+        if (_page is Page.Apps or Page.Problem or Page.Windows or Page.Ip or Page.NotListed or Page.Disk)
         {
             OnPathBack(this, new RoutedEventArgs());
             return true;
@@ -3889,6 +4696,13 @@ public partial class MainWindow : Window
     {
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         var modifiers = Keyboard.Modifiers;
+        // Esc closes the running list wherever the focus is, the focus back on its button.
+        if (key == Key.Escape && modifiers == ModifierKeys.None && RunsFlyout.Visibility == Visibility.Visible)
+        {
+            CloseRunsFlyout(focusButton: true);
+            e.Handled = true;
+            return;
+        }
         // On the app path with its search shown, Ctrl+F searches the apps.
         if (modifiers == ModifierKeys.Control && key == Key.F && _page == Page.Apps && (_diagnosis?.Apps?.Count ?? 0) >= AppDecisions.SearchFrom)
         {
@@ -4042,20 +4856,24 @@ public partial class MainWindow : Window
     /// </summary>
     private void OnMainScrollChanged(object sender, ScrollChangedEventArgs e)
     {
+        // The viewport's height is up to date here (not yet when the scroll viewer's size changes).
+        if (_page == Page.Disk && (e.ViewportHeightChange != 0 || e.ExtentHeightChange != 0)) { FitDiskPage(); }
         if (e.ViewportWidthChange == 0 && e.ExtentHeightChange == 0) { return; }
         ApplyContentWidth();
     }
 
     /// <summary>
     /// One readable width for every page (ContentMaxWidth); a wider window centers the column
-    /// and only adds margin. The tabs and the footer follow it, leaving out the scroll bar's width.
+    /// and only adds margin. The tabs and the footer keep it, leaving out the scroll bar's width. On a
+    /// wide window the pages with a list and its detail side by side take the wider column.
     /// </summary>
     private void ApplyContentWidth()
     {
         var readable = (double)FindResource("ContentMaxWidth");
-        ContentColumn.MaxWidth = readable;
+        var column = _wide && WidensWhenWide(_page) ? WideLayout.ContentMaxWidth : readable;
+        ContentColumn.MaxWidth = column;
         // The column is centered in a wider window (a maximized one), not kept at the left with empty space beside it.
-        ContentGrid.MaxWidth = readable;
+        ContentGrid.MaxWidth = column;
         FooterGrid.MaxWidth = readable;
         TabsGrid.MaxWidth = readable;
         var viewport = MainScroll.ViewportWidth > 0 ? MainScroll.ViewportWidth : double.PositiveInfinity;
@@ -4101,6 +4919,66 @@ public partial class MainWindow : Window
         var running = _busy || _following;
         var here = _statusPage == null || _statusPage == PageKey();
         StatusPanel.Visibility = _statusWanted && (running || here) ? Visibility.Visible : Visibility.Collapsed;
+        ShowStatusPageLink(running);
+    }
+
+    /// <summary>
+    /// The link beside View details to the page the result belongs to ("Show apps" after the app
+    /// diagnosis or Retry work apps and settings): only while nothing runs and that page is not the
+    /// one shown. The result's word and tone stay as they are.
+    /// </summary>
+    private void ShowStatusPageLink(bool running)
+    {
+        var page = ResultLinks.PageOf(_shownRun?.Action ?? _statusTool?.Action);
+        var onThatPage = page == ResultPage.AppsNeedingAttention && _page == Page.Apps;
+        var shown = ResultLinks.Shown(page, running, onThatPage);
+        if (shown)
+        {
+            StatusPageLink.Content = ResultLinks.Text(page);
+            AutomationProperties.SetName(StatusPageLink, ResultLinks.Name(page));
+            AutomationProperties.SetHelpText(StatusPageLink, ResultLinks.HelpText(page));
+            StatusPageLink.Tag = page;
+        }
+        else if (StatusPageLink.IsKeyboardFocused && DetailsButton.Visibility == Visibility.Visible) { RequestFocus(DetailsButton); }
+        StatusPageLink.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>The status line's link: the page the result belongs to.</summary>
+    private void OnStatusPageLink(object sender, RoutedEventArgs e)
+    {
+        if (StatusPageLink.Tag is ResultPage.AppsNeedingAttention) { OpenAttentionList(); }
+    }
+
+    /// <summary>
+    /// The app path's list "Apps that need attention", from its top, the focus on the list: never one
+    /// app's view, the all-apps view or a search, because the result may be about several apps. Back
+    /// returns to the page it was opened from (For IT when that was a tool's page).
+    /// </summary>
+    private void OpenAttentionList()
+    {
+        // From For IT (its list or a tool's page), Back returns to For IT.
+        _appsFromRetryTool = _page == Page.It;
+        try
+        {
+            _showAllApps = false;
+            _appDetailView = false;
+            _appSearchOpen = false;
+            AppSearch.Text = "";
+            // Its focus on Back is replaced below, by the list's first row.
+            OpenAppPath();
+        }
+        finally { _appsFromRetryTool = false; }
+        _ = Dispatcher.BeginInvoke(new Action(() =>
+        {
+            MainScroll.ScrollToTop();
+            AppList.UpdateLayout();
+            if (AppListHost.Visibility == Visibility.Visible && AppList.Items.Count > 0 && AppList.ItemContainerGenerator.ContainerFromIndex(0) is ContentPresenter first
+                && VisualTreeHelper.GetChildrenCount(first) > 0 && VisualTreeHelper.GetChild(first, 0) is UIElement row)
+            {
+                RequestFocus(row);
+            }
+            else { RequestFocus(BackButton); }
+        }), DispatcherPriority.Loaded);
     }
 
     // --- The mascot ---------------------------------------------------------------
@@ -4127,12 +5005,21 @@ public partial class MainWindow : Window
         var ranJustNow = now < _runHelperUntilUtc;
         // The health checks just ended: a happy bounce when the page shows nothing wrong.
         var checkedJustNow = !ranJustNow && now < _doneUntilUtc && !problem;
-        Mascot.Mood = HelperRules.ForPage(running, ranJustNow || checkedJustNow, ranJustNow ? _statusTone : Tone.Success, missing, problem);
+        // Analyze disk space on its page (opened from Home or For IT): scanning while its scan runs,
+        // the happy bounce for a moment when it ended with its results.
+        var onDisk = _page == Page.Disk && _diskView != null;
+        var scanning = onDisk && _diskView.Scanning;
+        // Leaving the page ends the moment of the bounce: it never plays again on coming back.
+        if (!onDisk) { _scanDoneUntilUtc = DateTime.MinValue; }
+        var scannedJustNow = onDisk && !ranJustNow && now < _scanDoneUntilUtc;
+        Mascot.LightScan = DiskAnalyzerView.LightScan;
+        Mascot.Mood = HelperRules.ForPage(running, ranJustNow || checkedJustNow || scannedJustNow, ranJustNow ? _statusTone : Tone.Success, missing, problem, scanning);
         Mascot.HighContrast = _highContrast;
         Mascot.Paused = !(WindowShownOverride ?? IsVisible) || WindowState == WindowState.Minimized;
         Mascot.AnimationsEnabled = HelperRules.Animate(WindowsAnimations ?? SystemParameters.ClientAreaAnimation);
         // One one-shot timer brings the page's own mood back when the moment after a run or check is over.
         var until = _runHelperUntilUtc > _doneUntilUtc ? _runHelperUntilUtc : _doneUntilUtc;
+        if (_scanDoneUntilUtc > until) { until = _scanDoneUntilUtc; }
         _helperTimer.Stop();
         if (now < until)
         {
@@ -4213,7 +5100,7 @@ public partial class MainWindow : Window
         if (!MessageDialog.Confirm(this, ActionText.Name(ToolbeltAction.ClearAppCache), Confirmations.Text(ToolbeltAction.ClearAppCache), NetworkWarning(ResetTool.AppContent), "C_lear content")) { return; }
         var run = await RunActionAsync(ToolbeltAction.ClearAppCache, true, -1, "Clearing downloaded app content...");
         if (run != null) { await FinishRunAsync(run); }
-    });
+    }, tool: AppButton.ClearCache);
 
     /// <summary>The routes Check Microsoft connections uses (direct and the two proxies); a test replaces them.</summary>
     internal Func<IProxyRoutes> ConnectionRoutes { get; set; } = () => new SystemHealthSource();
@@ -4300,26 +5187,26 @@ public partial class MainWindow : Window
     {
         var run = await RunActionAsync(ToolbeltAction.BackupRecoveryKey, false, -1, "Backing up the BitLocker recovery key to Microsoft Entra ID...");
         if (run != null) { await FinishRunAsync(run); }
-    });
+    }, tool: AppButton.BackupKey);
 
     private void OnSyncClock(object sender, RoutedEventArgs e) => Guarded(async () =>
     {
         var run = await RunActionAsync(ToolbeltAction.SyncClock, false, -1, "Synchronising the clock...");
         if (run != null) { await FinishRunAsync(run); }
-    });
+    }, tool: AppButton.SyncClock);
 
     private void OnUpdateDefender(object sender, RoutedEventArgs e) => Guarded(async () =>
     {
         var run = await RunActionAsync(ToolbeltAction.UpdateDefender, false, -1, "Updating Microsoft Defender's security intelligence. This can take a few minutes.");
         if (run != null) { await FinishRunAsync(run); }
-    });
+    }, tool: AppButton.UpdateDefender);
 
     /// <summary>The read-only check of the Microsoft Defender log; no confirmation, it changes nothing.</summary>
     private void OnCheckDefender(object sender, RoutedEventArgs e) => Guarded(async () =>
     {
         var run = await RunActionAsync(ToolbeltAction.CheckDefenderBlocks, false, -1, "Reading what Microsoft Defender detected or blocked (read-only)...");
         if (run != null) { await FinishRunAsync(run); }
-    });
+    }, tool: AppButton.CheckDefender);
 
     private void OnFreeSpace(object sender, RoutedEventArgs e) => Guarded(async () =>
     {
@@ -4333,9 +5220,15 @@ public partial class MainWindow : Window
         var detail = temp.NotRun != null
             ? "Not cleaned: " + temp.NotRun + "."
             : Words.Count(temp.FilesRemoved, "file") + " removed (" + freed + ")" + "." + (temp.Skipped > 0 ? " " + Words.Count(temp.Skipped, "item") + " still in use or protected stayed; that is normal." : "");
-        AddCard(ResultCard.From(temp.NotRun == null ? FindingSeverity.Ok : FindingSeverity.Info, "Your temporary files", detail, ""));
-        AppendLog("Own temporary folder: " + detail);
-    });
+        void ShowTemp()
+        {
+            AddCard(ResultCard.From(temp.NotRun == null ? FindingSeverity.Ok : FindingSeverity.Info, "Your temporary files", detail, ""));
+            AppendLog("Own temporary folder: " + detail);
+        }
+        // A run in the Running list shows this part with its result.
+        if (CurrentWork.Value?.Entry is RunningEntry entry && _running.Entries.Contains(entry)) { entry.AfterShow = ShowTemp; }
+        else if (!WorkMovedAside) { ShowTemp(); }
+    }, tool: AppButton.FreeSpace);
 
     // --- Sign-in and Microsoft 365, in the user's own context ---------------------------------
 
@@ -4629,7 +5522,7 @@ public partial class MainWindow : Window
     {
         var run = await RunActionAsync(ToolbeltAction.CheckWindowsUpdate, false, -1, "Checking Windows Update (read-only)...");
         if (run != null) { await FinishRunAsync(run); }
-    });
+    }, tool: AppButton.CheckWu);
 
     private void OnRepairWu(object sender, RoutedEventArgs e) => Guarded(async () =>
     {
@@ -4643,7 +5536,7 @@ public partial class MainWindow : Window
         }
         await RunForAllSessionsAsync(ToolbeltAction.RepairWU, "_Start the repair",
             "Repair Windows Update is running in the background (typically 15 to 60 minutes). You can close this window; it shows the result when you open it again.");
-    });
+    }, tool: AppButton.RepairWu);
 
     /// <summary>
     /// An action that affects every signed-in session: the sessions are counted, the user
@@ -4691,6 +5584,8 @@ public partial class MainWindow : Window
     /// <summary>The second question was not answered with yes: nothing ran, and the window says so.</summary>
     private void NotStarted(string name)
     {
+        // Beside other work the status area keeps what it shows; the user answered the question themselves.
+        if (WorkIsBeside) { return; }
         ClearResult();
         _focusResultAtEnd = false;
         SetStatus(name + " was not started.", Tone.Neutral);
@@ -4705,10 +5600,16 @@ public partial class MainWindow : Window
         // The check's own status line goes away again (without being read out a second time), so
         // a declined confirmation changes nothing.
         var (beforeText, beforeTone, beforeTool) = (StatusText.Text, _statusTone, _statusTool);
-        SetStatusTool(ToolCatalog.ByAction(action));
-        SetStatus("Checking whether " + ActionText.Name(action) + " can run now...", Tone.Neutral);
+        // Beside other work the status area keeps what it shows.
+        var beside = WorkIsBeside;
+        if (!beside)
+        {
+            SetStatusTool(ToolCatalog.ByAction(action));
+            SetStatus("Checking whether " + ActionText.Name(action) + " can run now...", Tone.Neutral);
+        }
         void Restore()
         {
+            if (beside) { return; }
             SetStatus(beforeText, beforeTone, announce: false);
             SetStatusTool(beforeTool);
         }
@@ -4726,17 +5627,32 @@ public partial class MainWindow : Window
         }
         _status = status;
         _switchedOff = SwitchedOffTools.From(status, SwitchedOffTools.ReadPolicy);
+        TrackRunning(status);
         Restore();
         string reason = null;
+        // The user's own runs: those the window has, and those the service names (also of another window of this user).
+        var own = _buttons.OwnRuns;
+        foreach (var run in RunGate.OwnRuns(status)) { if (!own.Contains(run)) { own.Add(run); } }
+        var waitsFor = RunGate.WaitsFor(action, status, own);
         if (ToolPolicy.IsOff(_switchedOff, action))
         {
             // Switched off since the window last looked; the service would refuse it too.
             reason = SwitchedOffText;
             UpdateButtons();
         }
-        else if (status.RunningAction.HasValue)
+        else if (own.Contains(action))
         {
-            reason = "Another action is still running (" + ActionText.Name(status.RunningAction.Value) + "). Wait until it has finished.";
+            // A tool does not run twice at once.
+            reason = ActionText.Name(action) + " is running already. You can follow it with the running button at the bottom of the window.";
+        }
+        else if (own.Count >= ActionConflicts.RunsPerCaller)
+        {
+            reason = ButtonRules.TooManyText;
+        }
+        else if (waitsFor.HasValue)
+        {
+            // Only an action this one may not run beside; every other tool can start.
+            reason = ButtonRules.WaitStatus(waitsFor.Value);
         }
         else if (status.OtherSessions < 0)
         {
@@ -4805,7 +5721,8 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// The About dialog's text: the publisher line and version, the description (which says
-    /// what the product is for, Intune only as an adjective), copyright and licence, the statement
+    /// what the product is for, Intune only as an adjective), copyright and licence with the note that
+    /// the licence does not cover the publisher's name and logo, the statement
     /// that Microsoft does not endorse it and the trademark notice. No compatibility sentence: "Works
     /// with Microsoft Intune" read as if it operated Intune.
     /// </summary>
@@ -4813,8 +5730,9 @@ public partial class MainWindow : Window
         ProductInfo.NameWithPublisher + ", version " + version + (newer != null ? Environment.NewLine + UpdateCheck.AboutLine(newer) : ""),
         ProductInfo.Description + ".",
         "",
-        "Copyright (c) 2026 " + ProductInfo.Publisher + ".",
+        ProductInfo.Copyright,
         "Licensed under the MIT License.",
+        ProductInfo.PublisherTrademarkNotice,
         "",
         ProductInfo.DisplayName + " is not affiliated with or endorsed by Microsoft.",
         ProductInfo.TrademarkNotice);
@@ -4829,6 +5747,47 @@ public partial class MainWindow : Window
     }
 
     // --- Window state ---------------------------------------------------------------------
+
+    /// <summary>How often the window asks what runs on the device while something runs for someone else.</summary>
+    private static readonly TimeSpan RunningPollInterval = TimeSpan.FromSeconds(15);
+
+    private DispatcherTimer _runningTimer;
+    private bool _runningPolling;
+
+    /// <summary>
+    /// What runs on the device by a status the service sent (null: the service is missing). A tool
+    /// that may not run beside it waits; every other stays usable. While something runs for someone
+    /// else, the window asks again now and then, so a tool is usable again soon after it ended.
+    /// </summary>
+    private void TrackRunning(StatusInfo status)
+    {
+        _buttons.SetRunning(status);
+        UpdateButtons();
+        if (_buttons.OthersRunning)
+        {
+            if (_runningTimer == null)
+            {
+                _runningTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = RunningPollInterval };
+                _runningTimer.Tick += async (_, _) => await PollRunningAsync();
+            }
+            _runningTimer.Start();
+        }
+        else { _runningTimer?.Stop(); }
+    }
+
+    private async Task PollRunningAsync()
+    {
+        if (_runningPolling) { return; }
+        _runningPolling = true;
+        try
+        {
+            StatusInfo status;
+            try { status = await Task.Run(_gateway.GetStatus); }
+            catch (ServiceException) { return; } // the watcher says when the service is gone
+            TrackRunning(status);
+        }
+        finally { _runningPolling = false; }
+    }
 
     private void ShowBusy(bool busy)
     {
@@ -4852,6 +5811,8 @@ public partial class MainWindow : Window
 
     private void UpdateButtons()
     {
+        // Analyze disk space follows the policy name of its measurement: switched off, Home does not offer it either.
+        AnalyzeDiskButton.Visibility = ToolPolicy.IsOff(_switchedOff, ToolbeltAction.MeasureDiskSpace) ? Visibility.Collapsed : Visibility.Visible;
         RefreshBringBack();
         RefreshRenewNow();
         // A safe-mode tool is off while its app is not installed, and Reset OneDrive while OneDrive is not; they say so.
@@ -4867,17 +5828,13 @@ public partial class MainWindow : Window
                 ? SwitchedOffText
                 : notInstalled.TryGetValue(button, out var why) ? why : null;
             button.IsEnabled = _buttons.IsEnabled(pair.Value) && unavailable == null;
-            var missing = _buttons.OffForService(pair.Value);
-            AutomationProperties.SetHelpText(button, unavailable ?? (missing ? ButtonRules.ServiceMissing : _helpTexts[button] ?? ""));
-            if (unavailable != null)
+            // A tool that waits says why: the service is missing, it runs already, too many runs of the user's own,
+            // or an action it may not run beside (the user's own or anyone's). Nothing while other work holds the window.
+            var reason = unavailable ?? _buttons.WhyText(pair.Value);
+            AutomationProperties.SetHelpText(button, reason ?? _helpTexts[button] ?? "");
+            if (reason != null)
             {
-                button.ToolTip = unavailable;
-                ToolTipService.SetShowOnDisabled(button, true);
-                _reasonToolTips.Add(button);
-            }
-            else if (missing)
-            {
-                button.ToolTip = ButtonRules.ServiceMissing;
+                button.ToolTip = reason;
                 ToolTipService.SetShowOnDisabled(button, true);
                 _reasonToolTips.Add(button);
             }
@@ -4888,6 +5845,8 @@ public partial class MainWindow : Window
             }
         }
         RefreshStepButtons();
+        // The running list's buttons bring a run into the status area: not while work there cannot move aside.
+        RunningList.IsEnabled = !_buttons.Occupied;
     }
 
     /// <param name="announce">Tell a screen reader; false for a status it has already heard or does not need.</param>
@@ -4971,6 +5930,8 @@ public partial class MainWindow : Window
         WorksNowQuestion.Visibility = Visibility.Collapsed;
         WorksNowAnswerText.Visibility = Visibility.Collapsed;
         ShowHandoverLine();
+        // The link to the result's page belongs to the result too.
+        ShowStatusPageLink(_busy || _following);
     }
 
     /// <summary>Shows the cards; a card that had the keyboard focus keeps it (by position).</summary>
@@ -5351,6 +6312,8 @@ public partial class MainWindow : Window
         SystemParameters.StaticPropertyChanged -= OnSystemParameterChanged;
         _helperTimer.Stop();
         _followTimer?.Stop();
+        _diskView?.StopScan();
+        _diskWindow?.Close();
         _liveTimer.Stop();
         if (WindowState == WindowState.Normal)
         {

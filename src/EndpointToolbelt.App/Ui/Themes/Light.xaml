@@ -23,6 +23,11 @@
     <SolidColorBrush x:Key="ToneNeutral" Color="#2F2F2F" />
     <SolidColorBrush x:Key="LogBackground" Color="#EEEEEE" />
     <SolidColorBrush x:Key="BannerBackground" Color="#FFF4E0" />
+    <!-- The selected row of Analyze disk space. -->
+    <SolidColorBrush x:Key="DiskSelection" Color="#FBEADF" />
+    <SolidColorBrush x:Key="DiskSelectionEdge" Color="#E2B08C" />
+    <SolidColorBrush x:Key="DiskFolderFill" Color="#F5C54F" />
+    <SolidColorBrush x:Key="DiskFolderStroke" Color="#8F6206" />
     <SolidColorBrush x:Key="FocusBrush" Color="#A14B0D" />
     <!-- Disabled buttons: dimmed as a whole; the same colours as when enabled. -->
     <sys:Double x:Key="DisabledOpacity">0.45</sys:Double>
@@ -37,6 +42,7 @@
     <SolidColorBrush x:Key="HelperBit" Color="#4E4E4E" />
     <SolidColorBrush x:Key="HelperSoft" Color="#A6A6A6" />
     <SolidColorBrush x:Key="HelperMark" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="HelperGlass" Color="#FFFFFF" />
     <!-- The For IT tiles' icons, one colour each (blue, violet, pink, cyan, indigo, orchid): never green, amber or red, which stay for results; each at least 3:1 against SurfaceBackground (a test measures it). -->
     <SolidColorBrush x:Key="TileIconApps" Color="#1F5FA8" />
     <SolidColorBrush x:Key="TileIconSignIn" Color="#5B3FC0" />
@@ -44,4 +50,13 @@
     <SolidColorBrush x:Key="TileIconWindows" Color="#00707F" />
     <SolidColorBrush x:Key="TileIconDefender" Color="#3949AB" />
     <SolidColorBrush x:Key="TileIconNetwork" Color="#8A3FA8" />
+    <!-- The treemap of Analyze disk space: one colour per folder below the top (blue, orange, green, violet, pink, cyan, amber, orchid), mixed into the card so the text on a tile stays readable (a test measures it). -->
+    <SolidColorBrush x:Key="DiskMap1" Color="#1F5FA8" />
+    <SolidColorBrush x:Key="DiskMap2" Color="#A14B0D" />
+    <SolidColorBrush x:Key="DiskMap3" Color="#1E7A3C" />
+    <SolidColorBrush x:Key="DiskMap4" Color="#5B3FC0" />
+    <SolidColorBrush x:Key="DiskMap5" Color="#A8306A" />
+    <SolidColorBrush x:Key="DiskMap6" Color="#00707F" />
+    <SolidColorBrush x:Key="DiskMap7" Color="#9A5A00" />
+    <SolidColorBrush x:Key="DiskMap8" Color="#8A3FA8" />
 </ResourceDictionary>

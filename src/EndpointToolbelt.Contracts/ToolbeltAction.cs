@@ -29,6 +29,10 @@ public enum ToolbeltAction
 
     // The read-only check of what Microsoft Defender detected or blocked. It changes nothing on the device.
     CheckDefenderBlocks = 13,
+
+    // The read-only size of the folders the signed-in user may not open, for Analyze disk space:
+    // each such folder by name and size, never what is in it. It changes nothing on the device.
+    MeasureDiskSpace = 14,
 }
 
 /// <summary>Static rules per action. The service enforces these for every caller.</summary>
@@ -72,7 +76,7 @@ public sealed class ActionInfo
     /// <summary>
     /// The action only reads: no sync, reset, timer change, service restart or package. It
     /// does not count toward <c>UserRateLimitPerHour</c>; the service gives it a limit of its own
-    /// per caller, so a read cannot use up the repairs and cannot keep the single worker busy.
+    /// per caller, so a read cannot use up the repairs and cannot keep the read pool busy.
     /// </summary>
     public bool ReadOnly { get; }
 }
@@ -104,6 +108,9 @@ public static class ActionCatalog
         // Reads the block and detection events of the Microsoft Defender operational log; changes
         // nothing. It shares the read-only limit of the app diagnosis.
         [ToolbeltAction.CheckDefenderBlocks] = new(ToolbeltAction.CheckDefenderBlocks, requiresConfirmation: false, affectsAllSessions: false, TimeSpan.FromMinutes(5), producesFile: false, countsTowardRateLimit: false, readOnly: true),
+        // Reads the folder lists and security descriptors of one fixed drive; changes nothing. It
+        // shares the read-only limit of the app diagnosis.
+        [ToolbeltAction.MeasureDiskSpace] = new(ToolbeltAction.MeasureDiskSpace, requiresConfirmation: false, affectsAllSessions: false, TimeSpan.FromMinutes(10), producesFile: false, countsTowardRateLimit: false, readOnly: true),
     };
 
     public static IReadOnlyCollection<ToolbeltAction> All => Actions.Keys;

@@ -351,6 +351,17 @@ public static class PostCheck
         return view;
     }
 
+    /// <summary>
+    /// The newest attempt in the IME log is the failure the record holds, not a later attempt: it
+    /// started before the record was written (the IME writes the record when the attempt ends; an
+    /// attempt that starts after it is a new one, however soon). Unknown times are no proof either way.
+    /// </summary>
+    internal static bool IsTheFailedAttempt(AppEvidence app)
+        => app?.AttemptStartUtc is DateTime started && app.ObservedUtc is DateTime recorded && started <= recorded.AddSeconds(SameAttemptSeconds);
+
+    /// <summary>The record's time and the log's time can differ by a second or so (rounding, separate clock reads).</summary>
+    private const int SameAttemptSeconds = 5;
+
     /// <summary>A copy of the finding with its post-check state.</summary>
     private static AppFinding Shown(AppFinding app, RemedyRecord remedy, PostCheckState state, PostCheckReason reason, TimeZoneInfo zone)
     {
@@ -400,8 +411,18 @@ public static class PostCheck
                     + ", after " + (remedy.Kind == RemedyKind.CopyForIt ? "it was sent to IT support" : RemedyName(remedy))
                     + (remedy.AtUtc is DateTime takenAt ? " " + ToolRuns.ShortWhen(takenAt, zone, DateTime.UtcNow) : "") + ".";
                 f.Text = again + " " + app.Text;
-                f.Evidence = (string.IsNullOrEmpty(f.Evidence) ? "" : f.Evidence.TrimEnd() + " ") + (after + ", a newer attempt failed" + (string.IsNullOrEmpty(app.App.Code) ? "" : " with " + app.App.Code)
-                    + " (recorded " + (app.App.ObservedUtc is DateTime recordedAt ? AppDecisions.When(recordedAt, zone) : "at an unknown time") + ", diagnosis " + app.DiagnosisId + ").");
+                var newer = after + ", a newer attempt failed" + (string.IsNullOrEmpty(app.App.Code) ? "" : " with " + app.App.Code)
+                    + " (recorded " + (app.App.ObservedUtc is DateTime recordedAt ? AppDecisions.When(recordedAt, zone) : "at an unknown time") + ", diagnosis " + app.DiagnosisId + ")";
+                var evidence = f.Evidence ?? "";
+                var attemptLine = AppDecisions.AttemptLine(app.App);
+                if (IsTheFailedAttempt(app.App) && attemptLine.Length > 0 && evidence.Contains(attemptLine))
+                {
+                    // The newest attempt in the IME log is this failure itself: said once, with how far it
+                    // got (a block start alone adds nothing to the failure).
+                    evidence = evidence.Replace(" " + attemptLine, "").Replace(attemptLine + " ", "").Replace(attemptLine, "").Trim();
+                    if (app.App.Phase != "Start") { newer += "; in the IME log: " + app.App.Attempt; }
+                }
+                f.Evidence = (string.IsNullOrWhiteSpace(evidence) ? "" : evidence.TrimEnd() + " ") + newer + ".";
                 // Already with IT support: a retry promises nothing new; they need the newer failure.
                 if (remedy.Kind == RemedyKind.CopyForIt)
                 {
@@ -635,12 +656,21 @@ public static class PostCheck
         return ("Post-check: " + string.Join(" ", parts) + " Nothing was changed.", tone);
     }
 
+    /// <summary>
+    /// The tone of a post-check status: a warning that comes from the apps alone becomes a calm line when
+    /// no app needs a step from the user (only IT support can help, or the apps wait for their next try),
+    /// the rule of Home's headline. A problem, a success, and a warning from the health checks stay.
+    /// </summary>
+    /// <param name="healthPoints">The health checks that are not OK after the run (they keep a warning).</param>
+    public static Tone CalmWhenNothingToDo(Tone tone, bool userMustAct, int healthPoints)
+        => tone == Tone.Warning && !userMustAct && healthPoints == 0 ? Tone.Neutral : tone;
+
     private static string Names(IEnumerable<RemedyRecord> records) => string.Join(", ", records.Select(r => r.Label).Distinct(StringComparer.CurrentCulture));
 
     /// <summary>A post-check the service did not run (busy, or its hourly limit): the previous list stays, and this says why.</summary>
     public static string NotChecked(ResultCode result) => result switch
     {
-        ResultCode.Busy => "The apps were not checked again: another action is running on this device. Choose Check this app again when it has finished. Nothing was changed.",
+        ResultCode.Busy => "The apps were not checked again: a conflicting action is running on this device. Choose Check this app again when it has finished. Nothing was changed.",
         ResultCode.RateLimited => "The apps were not checked again: they were checked too often in the last hour (at most 30 times an hour). Try again later. Nothing was changed.",
         _ => "The apps were not checked again. Try again later. Nothing was changed.",
     };

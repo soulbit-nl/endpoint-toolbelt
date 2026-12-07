@@ -209,12 +209,12 @@ public class MainWindowPagesTests
         OnSta(() =>
         {
             var window = NewWindow();
-            Assert.Equal(Visibility.Visible, Get<StackPanel>(window, "HomePage").Visibility);
+            Assert.Equal(Visibility.Visible, Get<FrameworkElement>(window, "HomePage").Visibility);
             Assert.Equal("Selected", Get<Button>(window, "HomeNav").Tag);
 
             Call(window, "ShowPage", PageValue("It"), false);
-            Assert.Equal(Visibility.Visible, Get<StackPanel>(window, "ItPage").Visibility);
-            Assert.Equal(Visibility.Collapsed, Get<StackPanel>(window, "HomePage").Visibility);
+            Assert.Equal(Visibility.Visible, Get<FrameworkElement>(window, "ItPage").Visibility);
+            Assert.Equal(Visibility.Collapsed, Get<FrameworkElement>(window, "HomePage").Visibility);
             Assert.Equal("Selected", Get<Button>(window, "ItNav").Tag);
             Assert.Equal("Selected", AutomationProperties.GetItemStatus(Get<Button>(window, "ItNav")));
             Assert.Null(Get<Button>(window, "HomeNav").Tag);
@@ -378,11 +378,11 @@ public class MainWindowPagesTests
         OnSta(() =>
         {
             var window = NewWindow();
-            Assert.Equal(Visibility.Visible, Get<StackPanel>(window, "HomePage").Visibility);
+            Assert.Equal(Visibility.Visible, Get<FrameworkElement>(window, "HomePage").Visibility);
             System.Windows.Input.Keyboard.ClearFocus();
             // Ctrl is not down here, so the handler is asked directly with its keys.
             Call(window, "FocusToolSearch");
-            Assert.Equal(Visibility.Visible, Get<StackPanel>(window, "ItPage").Visibility);
+            Assert.Equal(Visibility.Visible, Get<FrameworkElement>(window, "ItPage").Visibility);
             Assert.Equal("search", Field(window, "_focusIntent"));
             Call(window, "OpenTool", ToolCatalog.ByButton("TeamsCacheButton"), true);
             Assert.True((bool)Invoke(window, "GoBack"));
@@ -419,7 +419,7 @@ public class MainWindowPagesTests
             Assert.Equal("2 tools", Get<TextBlock>(window, "SignInTileSummary").Text);
             Assert.Equal("4 tools", Get<TextBlock>(window, "DefenderTileSummary").Text);
             Assert.Equal("5 tools", Get<TextBlock>(window, "AppsTileSummary").Text);
-            Assert.Equal("4 tools", Get<TextBlock>(window, "NetworkTileSummary").Text);
+            Assert.Equal("5 tools", Get<TextBlock>(window, "NetworkTileSummary").Text);
             Assert.Equal("Microsoft 365, 5 tools, 1 warning", AutomationProperties.GetName(Get<Button>(window, "MicrosoftTile")));
             // The recent runs say how each ended, and name a check in the app as people know it.
             var recent = ((IEnumerable<RecentRunView>)Get<ItemsControl>(window, "RecentRuns").ItemsSource).ToList();
@@ -486,7 +486,7 @@ public class MainWindowPagesTests
             Assert.Equal(Visibility.Visible, Get<StackPanel>(window, "ProblemPage").Visibility);
             // The name opens the tool's detail page in its group (an earlier search is cleared).
             Call(window, "OnToolRow", new Button { DataContext = rows[1] }, new RoutedEventArgs());
-            Assert.Equal(Visibility.Visible, Get<StackPanel>(window, "ItPage").Visibility);
+            Assert.Equal(Visibility.Visible, Get<FrameworkElement>(window, "ItPage").Visibility);
             Assert.Equal("Detail", ItViewOf(window));
             Assert.Equal("Reset sign-in cache", Get<TextBlock>(window, "ToolDetailTitle").Text);
             Assert.Equal("", Get<TextBox>(window, "ToolSearch").Text);
@@ -545,8 +545,17 @@ public class MainWindowPagesTests
             Assert.True(run.IsTabStop && run.Focusable);
             Assert.True(name.TranslatePoint(new Point(0, 0), run).X < 0);
             Call(window, "ShowBusy", true);
+            // Work of the window that cannot move aside: Sync clock still starts (straight into the
+            // Running list), a tool that needs the window waits, and the row follows its button.
+            Assert.True(Get<Button>(window, "SyncClockButton").IsEnabled);
+            Assert.True(run.IsEnabled);
+            Assert.False(Get<Button>(window, "ComplianceButton").IsEnabled);
+            // A clean-up of the user's own beside it: Sync clock waits (two changes never run at once), and so does its row.
+            ((ButtonState)Field(window, "_buttons")).SetAside(new[] { ToolbeltAction.FreeDiskSpace });
+            Call(window, "UpdateButtons");
             Assert.False(Get<Button>(window, "SyncClockButton").IsEnabled);
             Assert.False(run.IsEnabled);
+            ((ButtonState)Field(window, "_buttons")).SetAside(null);
             Call(window, "ShowBusy", false);
             Assert.True(run.IsEnabled);
             // The heavy tool's row keeps the red outline.
@@ -813,7 +822,7 @@ public class MainWindowPagesTests
     }
 
     [Fact]
-    public void Home_and_the_app_path_show_the_same_finding_and_step_for_the_same_diagnosis()
+    public void The_app_path_shows_an_app_only_IT_can_help_and_Home_counts_it_on_its_calm_line()
     {
         OnSta(() =>
         {
@@ -831,13 +840,16 @@ public class MainWindowPagesTests
                 new EngineRecord { Type = "apps-diagnosis", Closing = new DiagnosisClose { Present = true, Records = 2, Listed = 2, UserScope = true }, Utc = now },
                 new EngineRecord { Type = "summary", Exit = 0, Utc = now },
             });
+            Invoke(window, "ApplyHealth", new Protocol.StatusInfo(), false, CompactLayoutTests.Health(), new DsregInfo(), false);
             Call(window, "SetDiagnosis", AppDecisions.From(outcome, now), outcome);
 
-            var title = Get<TextBlock>(window, "MainFindingTitle").Text;
-            Assert.Equal("Contoso Agent: installed, but not detected", title);
-            Assert.Equal(title, Get<TextBlock>(window, "AppDetailTitle").Text);
-            Assert.Equal("Copy details for IT", Get<Button>(window, "PrimaryStepButton").Content);
+            Assert.Equal("Contoso Agent: installed, but not detected", Get<TextBlock>(window, "AppDetailTitle").Text);
             Assert.Equal("Copy details for IT", Get<Button>(window, "AppStepButton").Content);
+            // Only IT support can help this app: Home's status asks nothing of the user and counts the app on its calm line.
+            Assert.Equal(HomeSummary.CalmTitle, Get<TextBlock>(window, "MainFindingTitle").Text);
+            Assert.Equal(Visibility.Collapsed, Get<Button>(window, "PrimaryStepButton").Visibility);
+            Assert.Equal("1 work app needs attention", Get<TextBlock>(window, "CalmAppsText").Text);
+            Assert.Equal(Visibility.Visible, Get<WrapPanel>(window, "CalmAppsLine").Visibility);
             Assert.StartsWith("Status: Failed", Get<TextBlock>(window, "AppDetailState").Text);
             // The run's line is short on the page; the whole line is its automation name.
             var runText = Get<TextBlock>(window, "DiagnosisRunText");
@@ -870,17 +882,17 @@ public class MainWindowPagesTests
             Assert.Equal(Visibility.Collapsed, Get<WrapPanel>(window, "AppsActions").Visibility);
             Assert.Equal(Visibility.Visible, Get<Border>(window, "AppDetail").Visibility);
             Assert.Equal(Visibility.Collapsed, Get<StackPanel>(window, "AppTechPanel").Visibility);
-            Assert.Equal("Back to the apps that need attention", System.Windows.Automation.AutomationProperties.GetName(Get<Button>(window, "BackButton")));
+            Assert.Equal("Back to all apps", System.Windows.Automation.AutomationProperties.GetName(Get<Button>(window, "BackButton")));
             Call(window, "OnAppTechToggle", window, new RoutedEventArgs());
             Assert.Equal(Visibility.Visible, Get<StackPanel>(window, "AppTechPanel").Visibility);
             Assert.Equal("Hide technical details", Get<Button>(window, "AppTechToggle").Content);
-            // Back returns to the list, the details hidden again.
+            // Back returns to the list it was chosen from (all apps), the details hidden again.
             Call(window, "OnPathBack", window, new RoutedEventArgs());
             Assert.Equal(Visibility.Visible, Get<StackPanel>(window, "AppsListPanel").Visibility);
             Assert.Equal(Visibility.Collapsed, Get<Border>(window, "AppDetail").Visibility);
-            Assert.Equal(new[] { "Contoso Agent" }, ((IEnumerable<AppRowView>)Get<ItemsControl>(window, "AppList").ItemsSource).Select(r => r.Label));
-            // Back from the all-apps view returns to the page too.
-            Call(window, "OnAppListToggle", window, new RoutedEventArgs());
+            Assert.Equal(new[] { "Contoso Agent", "Contoso Viewer" }, ((IEnumerable<AppRowView>)Get<ItemsControl>(window, "AppList").ItemsSource).Select(r => r.Label));
+            Assert.Equal("All apps (2)", Get<TextBlock>(window, "AppListHeading").Text);
+            // Back from the all-apps view returns to the page.
             Call(window, "OnPathBack", window, new RoutedEventArgs());
             Assert.Equal(Visibility.Visible, Get<Grid>(window, "AppsPage").Visibility);
             Assert.Equal("Apps that need attention (1)", Get<TextBlock>(window, "AppListHeading").Text);
@@ -1019,6 +1031,7 @@ public class MainWindowPagesTests
             var window = NewWindow();
             UseRemedies(window, folder.Combine(RemedyStore.FileName));
             var now = DateTime.UtcNow;
+            Invoke(window, "ApplyHealth", new Protocol.StatusInfo(), false, CompactLayoutTests.Health(), new DsregInfo(), false);
             var first = Diagnosis("diag0001", now.AddMinutes(-2), "RETRY-HELPS", now.AddHours(-1), "0x80070643");
             Call(window, "SetDiagnosis", AppDecisions.From(first, now), first);
             Call(window, "ShowPage", PageValue("Apps"), false);
@@ -1031,8 +1044,9 @@ public class MainWindowPagesTests
             Assert.Equal(Visibility.Visible, Get<Button>(window, "CheckAgainButton").Visibility);
             Assert.Equal(Visibility.Collapsed, Get<Button>(window, "AppStepButton").Visibility);
             Assert.StartsWith("Post-check: Awaiting evidence · The handover to IT at", Get<TextBlock>(window, "AppDetailPostCheck").Text);
-            Assert.Equal("Contoso Agent: awaiting evidence", Get<TextBlock>(window, "MainFindingTitle").Text);
-            Assert.Equal("Check this app again", Get<Button>(window, "PrimaryStepButton").Content);
+            // Handed to IT: Home asks nothing of the user now and counts the app on its calm line.
+            Assert.Equal(HomeSummary.CalmTitle, Get<TextBlock>(window, "MainFindingTitle").Text);
+            Assert.Equal("1 work app needs attention", Get<TextBlock>(window, "CalmAppsText").Text);
             // The run's state keeps its own line.
             Assert.StartsWith("Checked", Get<TextBlock>(window, "DiagnosisRunText").Text);
             Assert.StartsWith("Diagnosis: finished at", System.Windows.Automation.AutomationProperties.GetName(Get<TextBlock>(window, "DiagnosisRunText")));

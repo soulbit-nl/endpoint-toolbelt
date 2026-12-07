@@ -551,6 +551,12 @@ public class AppHelperRuleTests
         Assert.Equal(HelperMood.Error, HelperRules.ForPage(false, false, Tone.Neutral, serviceMissing: true, pageShowsProblem: true));
         Assert.Equal(HelperMood.Attention, HelperRules.ForPage(false, false, Tone.Neutral, false, pageShowsProblem: true));
         Assert.Equal(HelperMood.Idle, HelperRules.ForPage(false, false, Tone.Success, false, false));
+        // A disk scan: below a run and the tone a run just ended with, above the service's absence and a page's problem.
+        Assert.Equal(HelperMood.Scanning, HelperRules.ForPage(false, false, Tone.Neutral, serviceMissing: true, pageShowsProblem: true, scanning: true));
+        Assert.Equal(HelperMood.Working, HelperRules.ForPage(running: true, false, Tone.Neutral, false, false, scanning: true));
+        Assert.Equal(HelperMood.Error, HelperRules.ForPage(false, justEnded: true, Tone.Error, false, false, scanning: true));
+        Assert.Equal(HelperMood.Attention, HelperRules.ForPage(false, justEnded: true, Tone.Warning, false, false, scanning: true));
+        Assert.Equal(HelperMood.Scanning, HelperRules.ForPage(false, justEnded: true, Tone.Neutral, false, false, scanning: true));
     }
 
     [Fact]
@@ -619,5 +625,75 @@ public class AppHelperRuleTests
         var warned = new RunOutcome { Action = ToolbeltAction.RetryAppsAndPolicies, RunId = "8a2a9a12", Result = ResultCode.Completed, ExitCode = 2 }.With(new[] { new EngineRecord { Type = "finding", Severity = "WARNING", Id = "APPS-FAILED", Title = "Apps need attention" } });
         Assert.Equal("2", ResultPresenter.HistoryResult(warned));
         Assert.EndsWith("completed with warnings (2)", RunWords.HistoryLine("2026-11-17 15:08:36 +01:00;user;RetryAppsAndPolicies;2"));
+    }
+
+    /// <summary>
+    /// The engine ends such a run with exit 0 and marks its summary as an information result.
+    /// The status has the info tone and never says "successfully"; the closing line and the history
+    /// say "completed (INFO)". A plain exit 0 keeps its words.
+    /// </summary>
+    [Fact]
+    public void An_information_result_ends_with_exit_0_and_reads_completed_INFO_in_the_info_tone()
+    {
+        var records = new[]
+        {
+            new EngineRecord { Type = "finding", Severity = "OK", Id = "APPS-OK", Title = "No Win32 app needs attention" },
+            new EngineRecord { Type = "finding", Severity = "INFO", Id = "MDM-SYNC-THROTTLED", Title = "Intune is rate limiting this device; the sync is queued" },
+            new EngineRecord { Type = "summary", Exit = 0, Changes = 3, Restart = false, Info = true },
+        };
+        var outcome = new RunOutcome { Action = ToolbeltAction.RetryAppsAndPolicies, RunId = "8a2a9a13", Result = ResultCode.Completed, ExitCode = 0 }.With(records);
+        Assert.Equal("0|8a2a9a13|info", ResultPresenter.HistoryResult(outcome));
+        Assert.EndsWith("Retry work apps and settings: completed (INFO) (0, reference 8a2a9a13)", RunWords.HistoryLine("2026-11-26 10:46:14 +01:00;user;RetryAppsAndPolicies;0|8a2a9a13|info"));
+        Assert.StartsWith("RESULT: completed (INFO) (exit 0), 3 changes", RunWords.ResultLine(outcome, 3, false), StringComparison.Ordinal);
+        var view = ResultPresenter.Final(outcome);
+        Assert.Equal(Tone.Info, view.Tone);
+        Assert.Equal("Retry work apps and settings: Intune is rate limiting this device; the sync is queued.", view.Status);
+        Assert.DoesNotContain("successfully", view.Status, StringComparison.Ordinal);
+
+        // A plain exit 0 (no information result) keeps "completed".
+        var plain = new RunOutcome { Action = ToolbeltAction.RetryAppsAndPolicies, RunId = "8a2a9a14", Result = ResultCode.Completed, ExitCode = 0 }.With(new[]
+        {
+            new EngineRecord { Type = "finding", Severity = "OK", Id = "MDM-SYNC-OK", Title = "Intune sync completed" },
+            new EngineRecord { Type = "summary", Exit = 0, Changes = 3, Restart = false },
+        });
+        Assert.Equal("0", ResultPresenter.HistoryResult(plain));
+        Assert.StartsWith("RESULT: completed (exit 0)", RunWords.ResultLine(plain, 3, false), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A read-only check with an information result keeps one rule for its status: its answer, in
+    /// the info tone, and its card opens.
+    /// </summary>
+    [Fact]
+    public void A_read_only_information_result_says_its_answer_in_the_info_tone()
+    {
+        var records = new[]
+        {
+            new EngineRecord { Type = "finding", Severity = "INFO", Id = "WUCHECK-DEFERRED", Title = "Quality updates are deferred by policy" },
+            new EngineRecord { Type = "finding", Severity = "INFO", Id = "WUCHECK-WSUS", Title = "This device gets its updates from WSUS" },
+            new EngineRecord { Type = "summary", Exit = 0, Changes = 0, Restart = false, Info = true },
+        };
+        var view = ResultPresenter.Final(new RunOutcome { Action = ToolbeltAction.CheckWindowsUpdate, RunId = "8a2a9a16", Result = ResultCode.Completed, ExitCode = 0 }.With(records));
+        Assert.Equal(Tone.Info, view.Tone);
+        Assert.StartsWith("Check Windows Update: ", view.Status, StringComparison.Ordinal);
+        Assert.DoesNotContain("successfully", view.Status, StringComparison.Ordinal);
+        Assert.DoesNotContain("See the details", view.Status, StringComparison.Ordinal);
+        Assert.True(view.ShowAnswer);
+    }
+
+    /// <summary>While the sync follows a session that has started, the running status says so; a new step ends it.</summary>
+    [Fact]
+    public void The_running_status_says_that_the_sync_has_started_and_is_followed()
+    {
+        var step = new EngineRecord { Type = "progress", Severity = "info", Text = "== Step 5/5: Ask Intune to check this device (sync) ==" };
+        var live = new EngineRecord { Type = "live", Text = "The sync has started. Waiting for Intune to answer (up to 3 more minutes)." };
+        var outcome = new RunOutcome { Action = ToolbeltAction.RetryAppsAndPolicies, RunId = "8a2a9a15", Result = ResultCode.Completed }.With(new[] { step });
+        Assert.Equal("Retry work apps and settings is running...", ResultPresenter.LiveStatus(outcome, DateTime.UtcNow).Status);
+        outcome = new RunOutcome { Action = ToolbeltAction.RetryAppsAndPolicies, RunId = "8a2a9a15", Result = ResultCode.Completed }.With(new[] { step, live });
+        Assert.Equal("Retry work apps and settings is running. The sync has started. Waiting for Intune to answer (up to 3 more minutes).", ResultPresenter.LiveStatus(outcome, DateTime.UtcNow).Status);
+        // A newer step header: the line belonged to the step before.
+        var next = new EngineRecord { Type = "progress", Severity = "info", Text = "== Step 6/6: Something else ==" };
+        outcome = new RunOutcome { Action = ToolbeltAction.RetryAppsAndPolicies, RunId = "8a2a9a15", Result = ResultCode.Completed }.With(new[] { step, live, next });
+        Assert.Equal("Retry work apps and settings is running...", ResultPresenter.LiveStatus(outcome, DateTime.UtcNow).Status);
     }
 }

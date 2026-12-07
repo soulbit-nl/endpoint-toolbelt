@@ -22,6 +22,8 @@ public static class RunFrame
     private static readonly Regex RunIdPattern = new(@"\A[A-Za-z0-9]{1,32}\z", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
     // [0-9], not \d: .NET's \d also matches other scripts' digits, which no SID contains.
     private static readonly Regex SidPattern = new(@"\AS-1-[0-9]{1,3}(-[0-9]{1,10}){1,15}\z", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly Regex DrivePattern = new(@"\A[A-Za-z]\z", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly Regex GroupPattern = new(@"\A(S-1-(?:[0-9]{1,15}|0x[0-9A-Fa-f]{12})(?:-[0-9]{1,10}){1,15}):([0-9]{1,10})\z", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     /// <summary>The cache path when it is absolute and names the cache file itself; empty otherwise.</summary>
     internal static string AppNameCachePath(string text)
@@ -94,8 +96,40 @@ public static class RunFrame
             if (RequestFile.Has(request, "timeLimitMinutes")) { run.TimeLimitMinutes = Math.Max(0, RequestFile.ToInt(request.Get("timeLimitMinutes"), 0)); }
             // A number only; the handler finds the adapter itself under it.
             if (RequestFile.Has(request, "interfaceIndex")) { run.InterfaceIndex = Math.Max(0, RequestFile.ToInt(request.Get("interfaceIndex"), 0)); }
+            // One letter only; the handler measures only a fixed local drive it finds under it.
+            if (RequestFile.Has(request, "drive") && DrivePattern.IsMatch(RequestFile.Text(request, "drive"))) { run.Drive = RequestFile.Text(request, "drive").ToUpperInvariant(); }
+            // "SID:attributes" each. One group that cannot be read drops them all, and a run without
+            // groups measures nothing: a group left out could be a deny-only one, and without it the
+            // access check would allow more than Windows does.
+            if (RequestFile.Has(request, "callerGroups"))
+            {
+                foreach (var item in request.Get("callerGroups").Items)
+                {
+                    var match = GroupPattern.Match(item.AsText() ?? "");
+                    if (!match.Success || !uint.TryParse(match.Groups[2].Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var attributes))
+                    {
+                        run.CallerGroups.Clear();
+                        break;
+                    }
+                    run.CallerGroups.Add((match.Groups[1].Value, attributes));
+                }
+            }
+            // Text items only, one more than a request may hold at most, so the handler sees a list that is too long.
+            if (RequestFile.Has(request, "closedPaths"))
+            {
+                foreach (var item in request.Get("closedPaths").Items)
+                {
+                    if (run.ClosedPaths.Count > EndpointToolbelt.Protocol.MeasurePaths.MaxPerRequest) { break; }
+                    run.ClosedPaths.Add(item.AsText());
+                }
+            }
+            if (RequestFile.Has(request, "light")) { run.Light = string.Equals(RequestFile.Text(request, "light"), "true", StringComparison.OrdinalIgnoreCase); }
             // An absolute path to the cache file by its own name only; the cache checks its folder before it writes.
             if (RequestFile.Has(request, "appNameCache")) { run.AppNameCacheFile = AppNameCachePath(RequestFile.Text(request, "appNameCache")); }
+            // Tokens the service read as SYSTEM, for the support package's analysis; each value is checked as a token again.
+            if (RequestFile.Has(request, "deviceReadouts")) { run.DeviceReadouts = Diagnosis.DeviceAreas.ReadoutsFrom(request.Get("deviceReadouts")); }
+            if (RequestFile.Has(request, "deviceReadoutsUtc") && DateTime.TryParseExact(RequestFile.Text(request, "deviceReadoutsUtc"), "o", CultureInfo.InvariantCulture,
+                DateTimeStyles.RoundtripKind, out var readoutsUtc)) { run.DeviceReadoutsUtc = readoutsUtc.ToUniversalTime(); }
         }
         holder.Run = run;
 
@@ -147,11 +181,26 @@ public static class RunFrame
             exitCode = EngineExitCode.Failed;
         }
 
-        WriteSummary(run, exitCode.Value);
+        var info = InfoOnly(run, exitCode.Value);
+        if (info)
+        {
+            run.Log("Every finding of this run is OK or information, so it ends with exit 0 instead of 2.");
+            exitCode = EngineExitCode.Success;
+        }
+        WriteSummary(run, exitCode.Value, info);
         return exitCode.Value;
     }
 
-    internal static void WriteSummary(RunContext run, int exitCode)
+    /// <summary>
+    /// One rule for every tool: a run that would end with exit 2 while every finding is OK
+    /// or information ends with exit 0, and its summary says it is an information result. A run
+    /// with a warning or a problem keeps the handler's code, and so does a run without findings.
+    /// </summary>
+    internal static bool InfoOnly(RunContext run, int exitCode)
+        => exitCode == EngineExitCode.Warnings && run.Findings.Count > 0
+            && run.CountFindings(FindingLevel.Error) == 0 && run.CountFindings(FindingLevel.Warning) == 0;
+
+    internal static void WriteSummary(RunContext run, int exitCode, bool info = false)
     {
         var errors = run.CountFindings(FindingLevel.Error);
         var warnings = run.CountFindings(FindingLevel.Warning);
@@ -162,10 +211,11 @@ public static class RunFrame
             RunContext.Field("errors", errors),
             RunContext.Field("warnings", warnings),
             RunContext.Field("changes", run.Changes.Count),
-            RunContext.Field("restart", run.RestartRequired));
+            RunContext.Field("restart", run.RestartRequired),
+            RunContext.Field("info", info));
         run.PersistentLog(string.Format(CultureInfo.InvariantCulture,
-            "EndpointToolbelt:SUMMARY exit={0} findings={1} errors={2} warnings={3} changes={4} restart={5} ids={6}",
-            exitCode, run.Findings.Count, errors, warnings, run.Changes.Count, run.RestartRequired ? "yes" : "no",
+            "EndpointToolbelt:SUMMARY exit={0} findings={1} errors={2} warnings={3} changes={4} restart={5} info={6} ids={7}",
+            exitCode, run.Findings.Count, errors, warnings, run.Changes.Count, run.RestartRequired ? "yes" : "no", info ? "yes" : "no",
             string.Join(",", run.Findings.Select(f => f.Id))));
     }
 }

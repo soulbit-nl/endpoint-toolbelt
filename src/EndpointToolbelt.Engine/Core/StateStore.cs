@@ -86,6 +86,16 @@ public sealed class StateStore
         return false;
     }
 
+    /// <summary>
+    /// Holds the lock that makes a cooldown check and its stamp one step across processes: several
+    /// engines may run at once, and two runs of one action must not both pass the check before
+    /// either stamps. Dispose it right after the stamp. Goes on without the lock when it cannot be
+    /// had (see <see cref="CrossProcessLock"/>); the service runs at most one action that changes
+    /// the device at a time, so the lock is a second line.
+    /// </summary>
+    public IDisposable CooldownLock()
+        => CrossProcessLock.Acquire("State", TimeSpan.FromSeconds(10), problem => _run.Log(problem, LogSeverity.Warning));
+
     /// <summary>Stamped only when the device was changed, and only after the change ran.</summary>
     public void Stamp(string stateName) => Set(stateName, ToStateTime(_run.Services.Clock.Now));
 

@@ -45,6 +45,9 @@ public enum ResultCode
     /// </summary>
     Interrupted = 34,
     NoResult = 40,
+    NotSupported = 41,
+    NotFound = 42,
+    NoLongerAvailable = 43,
 }
 
 /// <summary>Event IDs in the product's event log.</summary>

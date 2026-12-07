@@ -65,6 +65,15 @@ public static class Mdm
     /// <summary>Windows starts its scheduled retry about a minute after the due time.</summary>
     public const int RetryStartLagSeconds = 120;
 
+    /// <summary>
+    /// Once this run's own session has started (208), how much longer the sync waits for its end
+    /// (209). On a rate-limited device a session can take a few minutes to end with success.
+    /// </summary>
+    public const int SessionEndWaitSeconds = 180;
+
+    /// <summary>The running status while the sync follows a session that has started.</summary>
+    public const string FollowingSessionText = "The sync has started. Waiting for Intune to answer (up to 3 more minutes).";
+
     /// <summary>A user can write a fake 286 with a delay of days; a Windows retry is honoured only up to this long.</summary>
     public const int MaxHonouredRetryMinutes = 240;
 
@@ -489,6 +498,7 @@ public static class Mdm
 
             var deadline = clock.Elapsed + TimeSpan.FromSeconds(waitSeconds);
             MdmOutcome outcome = null;
+            var following = false;
             while (clock.Elapsed < deadline)
             {
                 clock.Sleep(TimeSpan.FromSeconds(2));
@@ -507,6 +517,15 @@ public static class Mdm
                 }
                 outcome = SessionOutcome(fresh, starts[0]);
                 if (outcome.Status != "NotVerified") { break; }
+                if (!following && outcome.SessionSeen)
+                {
+                    // This run's own session has started: follow it to its end, a few minutes longer
+                    // than the first wait. A refusal (HTTP 429) inside that time ends the wait at once.
+                    following = true;
+                    var follow = clock.Elapsed + TimeSpan.FromSeconds(SessionEndWaitSeconds);
+                    if (follow > deadline) { deadline = follow; }
+                    run.LiveStatus(FollowingSessionText);
+                }
             }
 
             if (outcome != null && outcome.SessionSeen)

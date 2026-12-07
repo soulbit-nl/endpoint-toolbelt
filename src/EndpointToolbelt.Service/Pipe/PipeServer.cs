@@ -105,8 +105,15 @@ public sealed class PipeServer : IDisposable
 
     public const int MaxConcurrentConnections = 128;
 
-    /// <summary>Open connections per user (including Watch connections), so one user cannot use up the slots.</summary>
-    public const int MaxConnectionsPerUser = 4;
+    /// <summary>
+    /// Open connections per user (including Watch connections), so one user cannot use up the slots:
+    /// one for each run the user may have at once, the app's Watch connection, and room for its short
+    /// requests (status, a stored result, stopping a run) while all of them go on.
+    /// </summary>
+    public const int MaxConnectionsPerUser = ActionConflicts.RunsPerCaller + 1 + ShortRequestHeadroom;
+
+    /// <summary>The short requests a user can have open beside their runs and the Watch connection.</summary>
+    public const int ShortRequestHeadroom = 3;
 
     public static readonly TimeSpan RequestReadTimeout = TimeSpan.FromSeconds(5);
     public static readonly TimeSpan BroadcastTimeout = TimeSpan.FromSeconds(2);
@@ -444,6 +451,8 @@ public sealed class PipeServer : IDisposable
         string sid = null, name = null;
         var anonymous = true;
         var session = -1;
+        IReadOnlyList<string> groups = Array.Empty<string>();
+        var restricted = true;
         stream.RunAsClient(() =>
         {
             using var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query);
@@ -451,9 +460,51 @@ public sealed class PipeServer : IDisposable
             name = identity.Name;
             anonymous = identity.IsAnonymous;
             if (GetTokenInformation(identity.Token, TokenSessionIdClass, out var value, sizeof(int), out _)) { session = value; }
+            groups = TokenGroups(identity.Token);
+            restricted = IsTokenRestricted(identity.Token);
         });
         if (anonymous || sid == null || session < 0) { return null; }
-        return new CallerContext(sid, session, name);
+        return new CallerContext(sid, session, name) { Groups = groups, RestrictedToken = restricted };
+    }
+
+    private const int TokenGroupsClass = 2;
+
+    [DllImport("advapi32.dll", SetLastError = true, EntryPoint = "GetTokenInformation")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetTokenInformationBuffer(IntPtr token, int infoClass, IntPtr buffer, int length, out int returnLength);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsTokenRestricted(IntPtr token);
+
+    /// <summary>
+    /// The groups of a token as "SID:attributes", read from the token itself (TOKEN_GROUPS), so a
+    /// deny-only group keeps its attribute. Empty when the token cannot be read.
+    /// </summary>
+    internal static IReadOnlyList<string> TokenGroups(IntPtr token)
+    {
+        GetTokenInformationBuffer(token, TokenGroupsClass, IntPtr.Zero, 0, out var length);
+        if (length <= 0 || length > 1024 * 1024) { return Array.Empty<string>(); }
+        var buffer = Marshal.AllocHGlobal(length);
+        try
+        {
+            if (!GetTokenInformationBuffer(token, TokenGroupsClass, buffer, length, out _)) { return Array.Empty<string>(); }
+            var count = Marshal.ReadInt32(buffer);
+            var groups = new List<string>(count);
+            // TOKEN_GROUPS: a count, then SID_AND_ATTRIBUTES { PSID Sid; DWORD Attributes; } aligned to the pointer size.
+            var first = IntPtr.Size;
+            var stride = IntPtr.Size * 2;
+            for (var i = 0; i < count; i++)
+            {
+                var item = IntPtr.Add(buffer, first + i * stride);
+                var sidPointer = Marshal.ReadIntPtr(item);
+                var attributes = unchecked((uint)Marshal.ReadInt32(item, IntPtr.Size));
+                if (sidPointer == IntPtr.Zero) { continue; }
+                groups.Add(new SecurityIdentifier(sidPointer).Value + ":" + attributes.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+            return groups;
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
     }
 
     // --- Native pipe creation -----------------------------------------------------------------------
