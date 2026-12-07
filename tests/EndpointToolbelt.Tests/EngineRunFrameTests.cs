@@ -338,6 +338,40 @@ public class EngineRunFrameTests : IDisposable
         Assert.All(_h.Records("summary"), s => Assert.Equal("1", s.Str("exit")));
     }
 
+    /// <summary>
+    /// One rule for every tool: exit 2 with only OK and information findings ends as 0 and an
+    /// information result; a warning, a problem, no finding at all and every other code stay as the
+    /// handler said.
+    /// </summary>
+    [Theory]
+    [InlineData(2, "INFO,OK", 0, true)]
+    [InlineData(2, "INFO", 0, true)]
+    [InlineData(2, "INFO,WARNING", 2, false)]
+    [InlineData(2, "INFO,ERROR", 2, false)]
+    [InlineData(2, "", 2, false)]
+    [InlineData(0, "INFO", 0, false)]
+    [InlineData(0, "WARNING", 0, false)]
+    [InlineData(1, "INFO", 1, false)]
+    [InlineData(69003, "INFO", 69003, false)]
+    public void An_exit_2_with_only_OK_and_information_findings_ends_as_0_and_an_information_result(int handlerExit, string levels, int exit, bool info)
+    {
+        var file = EngineHarness.WriteRequest(_folder, "req-info.json", "{\"contractVersion\":1,\"runId\":\"ri\",\"action\":\"ClearAppCache\",\"otherSessions\":0,\"config\":{}}");
+        var handlers = Handlers(("ClearAppCache", run =>
+        {
+            foreach (var (level, index) in levels.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Select((l, i) => (l, i)))
+            {
+                var parsed = level switch { "OK" => FindingLevel.Ok, "INFO" => FindingLevel.Info, "WARNING" => FindingLevel.Warning, _ => FindingLevel.Error };
+                run.AddFinding(parsed, "T-" + index.ToString(System.Globalization.CultureInfo.InvariantCulture), "t");
+            }
+            return handlerExit;
+        }));
+        Assert.Equal(exit, RunFrame.Run("ClearAppCache", file, handlers, _h.Services));
+        var summary = _h.Records("summary").Single();
+        Assert.Equal(exit.ToString(System.Globalization.CultureInfo.InvariantCulture), summary.Str("exit"));
+        Assert.Equal(info ? "true" : "false", summary.Get("info").Text);
+        Assert.Equal(info, _h.Records("progress").Any(r => r.Str("text") == "Every finding of this run is OK or information, so it ends with exit 0 instead of 2."));
+    }
+
     [Fact]
     public void Treats_malformed_numbers_in_the_request_as_invalid_or_unknown_never_as_a_crash()
     {
@@ -430,10 +464,10 @@ public class EngineRunFrameTests : IDisposable
         run.State.MarkRestartRequired("Test");
         RunFrame.WriteSummary(run, 2);
         var summary = _h.Records("summary").Single();
-        Assert.EndsWith(",\"exit\":2,\"findings\":3,\"errors\":1,\"warnings\":1,\"changes\":1,\"restart\":true}", _h.Lines.Last(), StringComparison.Ordinal);
+        Assert.EndsWith(",\"exit\":2,\"findings\":3,\"errors\":1,\"warnings\":1,\"changes\":1,\"restart\":true,\"info\":false}", _h.Lines.Last(), StringComparison.Ordinal);
         Assert.Equal("OK", _h.Findings("C-3")[0].Str("severity"));
         Assert.Empty(_h.Records("progress"));
-        Assert.Contains("EndpointToolbelt:SUMMARY exit=2 findings=3 errors=1 warnings=1 changes=1 restart=yes ids=A-1,B-2,C-3", File.ReadAllText(_folder.Combine("EndpointToolbelt.log")), StringComparison.Ordinal);
+        Assert.Contains("EndpointToolbelt:SUMMARY exit=2 findings=3 errors=1 warnings=1 changes=1 restart=yes info=no ids=A-1,B-2,C-3", File.ReadAllText(_folder.Combine("EndpointToolbelt.log")), StringComparison.Ordinal);
         Assert.NotNull(summary);
     }
 }

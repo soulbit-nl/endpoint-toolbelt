@@ -36,6 +36,12 @@ public static class EngineLaunch
     /// and Wbem only, and TEMP in the run's own folder.
     /// </summary>
     public static EngineStartInfo Create(string engineExecutable, ToolbeltAction action, string requestFile, string tempFolder, TimeSpan timeLimit)
+        => Create(engineExecutable, new List<string> { "-Action", action.ToString(), "-RequestFile", requestFile }, tempFolder, timeLimit);
+
+    internal static EngineStartInfo CreateDiagnosis(string engineExecutable, string analysisId, string tempFolder)
+        => Create(engineExecutable, new List<string> { "-ReadDiagnosis", analysisId }, tempFolder, TimeSpan.FromSeconds(30));
+
+    private static EngineStartInfo Create(string engineExecutable, IList<string> arguments, string tempFolder, TimeSpan timeLimit)
     {
         var system32 = Environment.GetFolderPath(Environment.SpecialFolder.System);
         var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -52,7 +58,7 @@ public static class EngineLaunch
         return new EngineStartInfo
         {
             FileName = engineExecutable,
-            Arguments = new List<string> { "-Action", action.ToString(), "-RequestFile", requestFile },
+            Arguments = arguments,
             WorkingDirectory = Path.GetDirectoryName(engineExecutable),
             Environment = env,
             TimeLimit = timeLimit,

@@ -62,7 +62,10 @@ public static class TrustedCaller
 
     /// <summary>The request types the trusted caller may send.</summary>
     public static bool IsAllowed(RequestType type) =>
-        type == RequestType.GetStatus || type == RequestType.RunAction || type == RequestType.GetLastResult;
+        type == RequestType.GetStatus || type == RequestType.RunAction || type == RequestType.GetLastResult ||
+        type == RequestType.StartDiagnosis || type == RequestType.GetDiagnosis || type == RequestType.GetEvidence ||
+        // Its own runs only: a run is looked up by the caller's SID, never a user's.
+        type == RequestType.CancelRun;
 
     /// <summary>
     /// Null when the client process is the named service's own process, runs in session 0 and

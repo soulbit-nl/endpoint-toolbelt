@@ -150,6 +150,20 @@ public class WindowsUpdateCheckTests : IDisposable
     }
 
     [Fact]
+    public void An_aborted_operation_is_named_calmly_and_not_as_an_unknown_code()
+    {
+        Installed(Current, new DateTime(2026, 11, 12, 3, 0, 0, DateTimeKind.Utc));
+        Failure(new DateTime(2026, 11, 20, 3, 0, 0, DateTimeKind.Utc), 0x80004004);
+        var (exit, _) = Check();
+        Assert.Equal(EngineExitCode.Success, exit);
+        var finding = Finding("WUCHECK-CODE-0x80004004");
+        Assert.Equal("Update failure 0x80004004: E_ABORT", finding.Str("title"));
+        Assert.Equal("INFO", finding.Str("severity"));
+        Assert.Contains("Meaning: the operation was aborted", finding.Str("detail"));
+        Assert.DoesNotContain("No documented meaning", finding.Str("detail"));
+    }
+
+    [Fact]
     public void More_than_four_codes_are_counted_not_listed()
     {
         Installed(Old, new DateTime(2026, 9, 10, 3, 0, 0, DateTimeKind.Utc));
@@ -552,6 +566,21 @@ public class WindowsUpdateCheckTests : IDisposable
         Assert.Equal("2026-11-25 11:00 +01:00  Check Windows Update: updates failed (2, reference ab12cd34)",
             RunWords.HistoryLine("2026-11-25 11:00:00 +01:00;CONTOSO\\user;CheckWindowsUpdate;2|ab12cd34|failing"));
         Assert.Equal("Check Windows Update", ActionText.Name(ToolbeltAction.CheckWindowsUpdate));
+    }
+
+    /// <summary>
+    /// An exit 0 no longer means "up to date": a check whose findings are only
+    /// information (a policy, a deferral, WSUS) ends with exit 0 too. Its verdict stays what the
+    /// history and the engine record say, so a script reads the verdict, not the exit code.
+    /// </summary>
+    [Fact]
+    public void A_not_up_to_date_check_with_only_information_keeps_its_verdict_with_exit_0()
+    {
+        var outcome = Outcome("blocked-by-policy", exit: 0, repair: false, policy: "wsus");
+        Assert.Equal("0|ab12cd34|blocked-by-policy", ResultPresenter.HistoryResult(outcome));
+        Assert.Equal("2026-11-26 11:00 +01:00  Check Windows Update: a policy decides about the updates (0, reference ab12cd34)",
+            RunWords.HistoryLine("2026-11-26 11:00:00 +01:00;CONTOSO\\user;CheckWindowsUpdate;0|ab12cd34|blocked-by-policy"));
+        Assert.Equal("blocked-by-policy", WuCheck.Of(outcome).Verdict);
     }
 
     [Fact]

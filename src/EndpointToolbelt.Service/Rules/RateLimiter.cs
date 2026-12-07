@@ -35,33 +35,82 @@ public sealed class RateLimiter
     }
 
     /// <summary>Records a hit and returns true when the key is still within <paramref name="limit"/>.</summary>
-    public bool TryAcquire(string key, int limit)
+    public bool TryAcquire(string key, int limit) => TryAcquire(key, limit, 1);
+
+    /// <summary>
+    /// Records <paramref name="count"/> hits at once and returns true when they all fit within
+    /// <paramref name="limit"/>; when they do not, none is recorded.
+    /// </summary>
+    public bool TryAcquire(string key, int limit, int count) => TryAcquireAll(new[] { (key, limit, count) });
+
+    /// <summary>
+    /// Records the hits of several keys at once, all or nothing: true when every key stays within
+    /// its limit, and only then is anything recorded.
+    /// </summary>
+    public bool TryAcquireAll(IReadOnlyList<(string Key, int Limit, int Count)> hits)
     {
+        if (hits == null || hits.Count == 0) { return true; }
         var now = _utcNow();
         lock (_lock)
         {
-            if (!_hits.TryGetValue(key, out var queue))
+            foreach (var hit in hits)
             {
-                queue = new Queue<DateTime>();
-                _hits[key] = queue;
+                if (Recent(hit.Key, now).Count + Math.Max(1, hit.Count) > hit.Limit) { return false; }
             }
-            while (queue.Count > 0 && now - queue.Peek() >= _window) { queue.Dequeue(); }
-            if (queue.Count >= limit) { return false; }
-            queue.Enqueue(now);
-
-            // Keep the table small: drop keys that have no recent hits.
-            if (_hits.Count > 1000)
-            {
-                var stale = new List<string>();
-                foreach (var pair in _hits)
-                {
-                    if (pair.Value.Count == 0 || now - pair.Value.Peek() >= _window) { stale.Add(pair.Key); }
-                }
-                foreach (var k in stale) { _hits.Remove(k); }
-            }
-            if (_statePath != null) { Save(now); }
+            foreach (var hit in hits) { Add(Recent(hit.Key, now), now, Math.Max(1, hit.Count)); }
+            Tidy(now);
             return true;
         }
+    }
+
+    /// <summary>The hits of a key within the window.</summary>
+    public int Used(string key)
+    {
+        var now = _utcNow();
+        lock (_lock) { return Recent(key, now).Count; }
+    }
+
+    /// <summary>Records <paramref name="count"/> hits without a limit: for what is counted after the fact, such as the time a run took.</summary>
+    public void Record(string key, int count)
+    {
+        if (count < 1) { return; }
+        var now = _utcNow();
+        lock (_lock)
+        {
+            Add(Recent(key, now), now, count);
+            Tidy(now);
+        }
+    }
+
+    private Queue<DateTime> Recent(string key, DateTime now)
+    {
+        if (!_hits.TryGetValue(key, out var queue))
+        {
+            queue = new Queue<DateTime>();
+            _hits[key] = queue;
+        }
+        while (queue.Count > 0 && now - queue.Peek() >= _window) { queue.Dequeue(); }
+        return queue;
+    }
+
+    private static void Add(Queue<DateTime> queue, DateTime now, int count)
+    {
+        for (var i = 0; i < count; i++) { queue.Enqueue(now); }
+    }
+
+    // Under the lock: keeps the table small (keys without recent hits go) and saves the state.
+    private void Tidy(DateTime now)
+    {
+        if (_hits.Count > 1000)
+        {
+            var stale = new List<string>();
+            foreach (var pair in _hits)
+            {
+                if (pair.Value.Count == 0 || now - pair.Value.Peek() >= _window) { stale.Add(pair.Key); }
+            }
+            foreach (var k in stale) { _hits.Remove(k); }
+        }
+        if (_statePath != null) { Save(now); }
     }
 
     // One line per hit: "<key>\t<UTC ticks>".

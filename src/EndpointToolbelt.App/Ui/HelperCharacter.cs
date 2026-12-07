@@ -52,6 +52,20 @@ public sealed class HelperCharacter : Viewbox
     private readonly List<Rectangle> _dots = new();
     private readonly ScaleTransform _pop = new(1, 1, 69, 17);
     private readonly TranslateTransform _fall = new();
+
+    // Scanning: the glass sweeps (turning about its lens), the eyes follow it, two bits fly into the lens.
+    // The values set here are the still pose; the scanning storyboard moves them while it may.
+    private readonly RotateTransform _glassTurn = new(ScanStillAngle, 60, 98);
+    private readonly TranslateTransform _glassMove = new(ScanStillSweep, 0);
+    private TranslateTransform _scanLook;
+    private Ellipse _lens;
+    private Rectangle _scanBitLeft;
+    private Rectangle _scanBitRight;
+    private readonly TranslateTransform _scanBitLeftMove = new();
+    private readonly ScaleTransform _scanBitLeftScale = new(1, 1, 4.5, 4.5);
+    private readonly TranslateTransform _scanBitRightMove = new(18, -14);
+    private readonly ScaleTransform _scanBitRightScale = new(1, 1, 4.5, 4.5);
+    private bool _lightScan;
     private readonly MascotBrain _brain;
     private readonly List<Storyboard> _running = new();
     private Storyboard _action;
@@ -99,7 +113,11 @@ public sealed class HelperCharacter : Viewbox
         var attentionEyes = Eyes(38, 46, 66);
         var brow = Shape(new Rectangle { Width = 14, Height = 4, RadiusX = 2, RadiusY = 2, RenderTransform = new RotateTransform(-14, 7, 2) }, 37, 38, "HelperEye");
         var errorEyes = Eyes(38, 70, 66, blink: false);
-        foreach (var part in new UIElement[] { idleEyes, idleMouth, smileEyes, workingEyes, doneEyes, attentionEyes, brow, errorEyes }) { body.Children.Add(part); }
+        // Scanning: the eyes a little lower, following the glass; no mouth (as while working).
+        var scanningEyes = Eyes(38, 58, 66);
+        _scanLook = _looks[_looks.Count - 1];
+        _scanLook.X = ScanStillLook;
+        foreach (var part in new UIElement[] { idleEyes, idleMouth, smileEyes, workingEyes, doneEyes, attentionEyes, brow, errorEyes, scanningEyes }) { body.Children.Add(part); }
         box.Children.Add(body);
 
         // Idle: the bit floats above the head; now and then it waves or jumps.
@@ -132,7 +150,9 @@ public sealed class HelperCharacter : Viewbox
         var fallenBit = Shape(new Rectangle { Width = 13, Height = 13, RadiusX = 3, RadiusY = 3 }, 2, 97, "HelperBit");
         fallenBit.RenderTransform = new TransformGroup { Children = { new RotateTransform(25, 6.5, 6.5), _fall } };
 
-        foreach (var part in new UIElement[] { idleBitHolder, dots, doneBit, askBit, fallenBit }) { box.Children.Add(part); }
+        var scanGear = ScanGear();
+
+        foreach (var part in new UIElement[] { idleBitHolder, dots, doneBit, askBit, fallenBit, scanGear }) { box.Children.Add(part); }
         Child = box;
 
         _poses[HelperMood.Idle] = new UIElement[] { idleEyes, idleMouth, idleBitHolder };
@@ -140,6 +160,7 @@ public sealed class HelperCharacter : Viewbox
         _poses[HelperMood.Done] = new UIElement[] { doneEyes, doneBit };
         _poses[HelperMood.Attention] = new UIElement[] { attentionEyes, brow, askBit };
         _poses[HelperMood.Error] = new UIElement[] { errorEyes, fallenBit };
+        _poses[HelperMood.Scanning] = new UIElement[] { scanningEyes, scanGear };
         ShowPose();
     }
 
@@ -147,6 +168,21 @@ public sealed class HelperCharacter : Viewbox
     {
         get => (HelperMood)GetValue(MoodProperty);
         set => SetValue(MoodProperty, value);
+    }
+
+    /// <summary>
+    /// The scan goes easy on the PC (Light scan): while scanning, the glass sweeps slower and less far.
+    /// A change during a scan switches the timing at once; the still pose is the same.
+    /// </summary>
+    public bool LightScan
+    {
+        get => _lightScan;
+        set
+        {
+            if (_lightScan == value) { return; }
+            _lightScan = value;
+            if (Mood == HelperMood.Scanning && _brain.Moving) { StartMoodStoryboards(); }
+        }
     }
 
     /// <summary>Windows shows animations (<see cref="SystemParameters.ClientAreaAnimation"/>); false gives still poses.</summary>
@@ -176,6 +212,11 @@ public sealed class HelperCharacter : Viewbox
     /// <summary>The state machine, for tests.</summary>
     internal MascotBrain Brain => _brain;
 
+    /// <summary>The scanning glass's sweep, its turn and the scanning eyes' look, for tests.</summary>
+    internal TranslateTransform ScanGlassMove => _glassMove;
+    internal RotateTransform ScanGlassTurn => _glassTurn;
+    internal TranslateTransform ScanEyesLook => _scanLook;
+
     /// <summary>The storyboards running now (breathing, the mood's own, a blink, the one action), for tests.</summary>
     internal IReadOnlyList<Storyboard> Running => _running;
 
@@ -203,7 +244,7 @@ public sealed class HelperCharacter : Viewbox
 
     /// <summary>
     /// A click: a hop (a puzzled tilt while something is wrong) when it may move and no other action runs.
-    /// With Windows animations off it shows a still pose for a moment instead (no movement); while it works, nothing.
+    /// With Windows animations off it shows a still pose for a moment instead (no movement); while it works or scans, nothing.
     /// </summary>
     internal void Poke()
     {
@@ -212,7 +253,7 @@ public sealed class HelperCharacter : Viewbox
         if (start == MascotAction.None)
         {
             // Windows animations off (a remote session turns them off by default): a still pose instead.
-            if (!_animationsEnabled && !_highContrast && !_paused && Mood != HelperMood.Working) { ShowStillPose(); }
+            if (!_animationsEnabled && !_highContrast && !_paused && Mood is not (HelperMood.Working or HelperMood.Scanning)) { ShowStillPose(); }
             return;
         }
         StartAction(start);
@@ -289,7 +330,7 @@ public sealed class HelperCharacter : Viewbox
         foreach (var part in _poses[Mood]) { part.Visibility = Visibility.Visible; }
     }
 
-    /// <summary>The mood's own movement: the working dots pulse; the done bit pops in and the error bit falls, once.</summary>
+    /// <summary>The mood's own movement: the working dots pulse, the scanning glass sweeps; the done bit pops in and the error bit falls, once.</summary>
     private void StartMoodStoryboards()
     {
         // The previous mood's movement ends first (the working dots would pulse on, unseen).
@@ -333,11 +374,108 @@ public sealed class HelperCharacter : Viewbox
                 Add(board, _fall, TranslateTransform.YProperty, new DoubleAnimation(-88, 0, TimeSpan.FromSeconds(0.6)) { EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn } });
                 Add(board, _fall, TranslateTransform.XProperty, new DoubleAnimation(70, 0, TimeSpan.FromSeconds(0.6)));
                 break;
+            case HelperMood.Scanning:
+                AddScanning(board, _lightScan);
+                break;
             default:
                 return;
         }
         _moodBoard = board;
         Begin(board);
+    }
+
+    // The scanning still pose (Windows animations off): the glass a little to the right and turned, the eyes after it.
+    internal const double ScanStillSweep = 8;
+    internal const double ScanStillAngle = 3;
+    internal const double ScanStillLook = 3;
+
+    /// <summary>One round of the scanning movement, in seconds: normal and light.</summary>
+    internal const double ScanLoop = 4.8;
+    internal const double ScanLoopLight = 7.2;
+
+    /// <summary>
+    /// The drive at its feet, the two bits that fly into the lens and the magnifying glass. They sit on
+    /// the box, not on the body, so the breathing moves only the body and the eyes.
+    /// </summary>
+    private Canvas ScanGear()
+    {
+        var gear = new Canvas();
+        gear.Children.Add(Shape(new Rectangle { Width = 100, Height = 12, RadiusX = 4, RadiusY = 4 }, 10, 104, "HelperSoft"));
+        gear.Children.Add(Shape(new Rectangle { Width = 6, Height = 4, RadiusX = 1.5, RadiusY = 1.5 }, 96, 108, "HelperBit"));
+        // Each bit sits where it lands; its move takes it out to where its flight starts.
+        _scanBitLeft = (Rectangle)Shape(new Rectangle { Width = 9, Height = 9, RadiusX = 2, RadiusY = 2, Opacity = 0 }, 37.5, 93.5, "HelperBit");
+        _scanBitLeft.RenderTransform = new TransformGroup { Children = { _scanBitLeftScale, _scanBitLeftMove } };
+        _scanBitRight = (Rectangle)Shape(new Rectangle { Width = 9, Height = 9, RadiusX = 2, RadiusY = 2 }, 73.5, 93.5, "HelperBit");
+        _scanBitRight.RenderTransform = new TransformGroup { Children = { _scanBitRightScale, _scanBitRightMove } };
+        gear.Children.Add(_scanBitLeft);
+        gear.Children.Add(_scanBitRight);
+        // The glass turns about its lens's centre (60, 98), then moves.
+        var glass = new Canvas { RenderTransform = new TransformGroup { Children = { _glassTurn, _glassMove } } };
+        glass.Children.Add(Stroke(new Path { Data = Geometry.Parse("M67,91 L76,82") }, "HelperEye", 5));
+        _lens = (Ellipse)Shape(new Ellipse { Width = 20, Height = 20, Opacity = 0.55 }, 50, 88, "HelperGlass");
+        glass.Children.Add(_lens);
+        var ring = new Ellipse { Width = 20, Height = 20, StrokeThickness = 4 };
+        ring.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "HelperEye");
+        Canvas.SetLeft(ring, 50);
+        Canvas.SetTop(ring, 88);
+        glass.Children.Add(ring);
+        var glint = Stroke(new Path { Data = Geometry.Parse("M54.5,97 A6,6 0 0 1 59,92.5") }, "HelperGlass", 2);
+        glint.Opacity = 0.9;
+        glass.Children.Add(glint);
+        gear.Children.Add(glass);
+        return gear;
+    }
+
+    /// <summary>
+    /// The scanning movement, one seamless round repeated: the glass sweeps from left to right and back
+    /// (turning a little), the eyes follow it, and a bit flies into the lens as the glass reaches each
+    /// end (in from the side, curving down, shrinking and fading as it lands), the lens lighting up
+    /// after each landing. A light scan takes longer per round and moves less far.
+    /// </summary>
+    internal void AddScanning(Storyboard board, bool light)
+    {
+        var loop = light ? ScanLoopLight : ScanLoop;
+        var half = loop / 2;
+        var sweep = light ? 14.0 : 18.0;
+        var angle = light ? 3.0 : 4.0;
+        var look = light ? 5.0 : 6.0;
+        var flight = light ? 1.6 : 1.2;
+        // The landing places move with the sweep: the left bit lands 4 units further right on a light scan,
+        // the right one 4 further left; both start from the same place.
+        var shift = light ? 4.0 : 0.0;
+        var startLeft = (light ? -44.0 : -40.0) + shift;
+        var startRight = (light ? 44.0 : 40.0) - shift;
+        IEasingFunction Sine() => new SineEase { EasingMode = EasingMode.EaseInOut };
+        IEasingFunction In() => new QuadraticEase { EasingMode = EasingMode.EaseIn };
+        IEasingFunction Out() => new QuadraticEase { EasingMode = EasingMode.EaseOut };
+        DoubleAnimationUsingKeyFrames Keys(params (double Seconds, double Value, IEasingFunction Ease)[] frames)
+        {
+            var keys = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromSeconds(loop), RepeatBehavior = RepeatBehavior.Forever };
+            foreach (var (seconds, value, ease) in frames)
+            {
+                keys.KeyFrames.Add(new EasingDoubleKeyFrame(value, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(seconds)), ease));
+            }
+            return keys;
+        }
+        Add(board, _glassMove, TranslateTransform.XProperty, Keys((0, -sweep, null), (half, sweep, Sine()), (loop, -sweep, Sine())));
+        Add(board, _glassTurn, RotateTransform.AngleProperty, Keys((0, -angle, null), (half, angle, Sine()), (loop, -angle, Sine())));
+        Add(board, _scanLook, TranslateTransform.XProperty, Keys((0, -look, null), (half, look, Sine()), (loop, -look, Sine())));
+        Add(board, _lens, OpacityProperty, Keys((0, 0.55, null), (0.1, 0.85, Sine()), (0.5, 0.55, Sine()), (half, 0.55, null), (half + 0.1, 0.85, Sine()), (half + 0.5, 0.55, Sine()), (loop, 0.55, null)));
+        // The left bit lands at the end of the round (the glass at the left), the right one halfway.
+        var leftOff = loop - flight;
+        var rightOff = half - flight;
+        var seen = 0.15 * flight;
+        var shrink = 0.3 * flight;
+        Add(board, _scanBitLeftMove, TranslateTransform.XProperty, Keys((0, startLeft, null), (leftOff, startLeft, null), (loop, shift, Out())));
+        Add(board, _scanBitLeftMove, TranslateTransform.YProperty, Keys((0, -16, null), (leftOff, -16, null), (loop, 0, In())));
+        Add(board, _scanBitLeft, OpacityProperty, Keys((0, 0, null), (leftOff, 0, null), (leftOff + seen, 1, null), (loop - shrink, 1, null), (loop, 0, In())));
+        Add(board, _scanBitLeftScale, ScaleTransform.ScaleXProperty, Keys((0, 1, null), (loop - shrink, 1, null), (loop, 0.3, In())));
+        Add(board, _scanBitLeftScale, ScaleTransform.ScaleYProperty, Keys((0, 1, null), (loop - shrink, 1, null), (loop, 0.3, In())));
+        Add(board, _scanBitRightMove, TranslateTransform.XProperty, Keys((0, startRight, null), (rightOff, startRight, null), (half, -shift, Out()), (loop, -shift, null)));
+        Add(board, _scanBitRightMove, TranslateTransform.YProperty, Keys((0, -22, null), (rightOff, -22, null), (half, 0, In()), (loop, 0, null)));
+        Add(board, _scanBitRight, OpacityProperty, Keys((0, 0, null), (rightOff, 0, null), (rightOff + seen, 1, null), (half - shrink, 1, null), (half, 0, In()), (loop, 0, null)));
+        Add(board, _scanBitRightScale, ScaleTransform.ScaleXProperty, Keys((0, 1, null), (half - shrink, 1, null), (half, 0.3, In()), (loop, 0.3, null)));
+        Add(board, _scanBitRightScale, ScaleTransform.ScaleYProperty, Keys((0, 1, null), (half - shrink, 1, null), (half, 0.3, In()), (loop, 0.3, null)));
     }
 
     /// <summary>Breathing: a slow scale of 1.5 %, about 3.2 seconds per breath, for as long as it moves.</summary>

@@ -296,7 +296,7 @@ public class SafeModeAndIpWindowTests
             Assert.Equal("Back to For IT support", AutomationProperties.GetName(MainWindowPagesTests.Get<Button>(window, "BackButton")));
             Assert.Equal("Selected", MainWindowPagesTests.Get<Button>(window, "ItNav").Tag);
             MainWindowPagesTests.Call(window, "OnPathBack", window, new RoutedEventArgs());
-            Assert.Equal(Visibility.Visible, MainWindowPagesTests.Get<StackPanel>(window, "ItPage").Visibility);
+            Assert.Equal(Visibility.Visible, MainWindowPagesTests.Get<FrameworkElement>(window, "ItPage").Visibility);
         });
     }
 

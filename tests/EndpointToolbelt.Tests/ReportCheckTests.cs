@@ -19,7 +19,7 @@ public class ReportCheckTests
     {
         Assert.Null(ReportCheck.WhyNot(new RunOutcome { Result = ResultCode.Completed }));
         Assert.Equal("the hourly limit of read-only checks was reached", ReportCheck.WhyNot(new RunOutcome { Result = ResultCode.RateLimited }));
-        Assert.Equal("another action was running", ReportCheck.WhyNot(new RunOutcome { Result = ResultCode.Busy }));
+        Assert.Equal("a conflicting action was running", ReportCheck.WhyNot(new RunOutcome { Result = ResultCode.Busy }));
         Assert.Equal("the Endpoint Toolbelt service could not be reached", ReportCheck.WhyNot(null));
         Assert.StartsWith("the service did not run it (", ReportCheck.WhyNot(new RunOutcome { Result = ResultCode.InvalidRequest }));
     }

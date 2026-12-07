@@ -57,6 +57,9 @@ public static class ToolRuns
 
     private const string OutcomeLine = "Outcome   : ";
 
+    /// <summary>The outcome a run log names when its status was the calm line: no word, as the status had none.</summary>
+    public const string CalmOutcome = "Nothing for you to do";
+
     /// <summary>
     /// The result in words (never colour alone). A requested start or reset has no word (no
     /// badge); fix 37: nor has a run that only ended, which shows its outcome in words instead.
@@ -102,7 +105,7 @@ public static class ToolRuns
     /// </summary>
     public static RunVerdict Parse(IEnumerable<string> lines)
     {
-        bool running = false, ended = false, inResult = false, ok = false, check = false, problem = false, requested = false;
+        bool running = false, ended = false, inResult = false, ok = false, check = false, problem = false, requested = false, calm = false;
         foreach (var line in lines ?? Enumerable.Empty<string>())
         {
             if (line == null) { continue; }
@@ -112,6 +115,7 @@ public static class ToolRuns
             {
                 if (line.StartsWith("Result    : still running", StringComparison.Ordinal)) { running = true; }
                 if (line.StartsWith("Ended     : ", StringComparison.Ordinal)) { ended = true; }
+                if (line == OutcomeLine + CalmOutcome) { calm = true; }
                 continue;
             }
             if (!line.StartsWith("[", StringComparison.Ordinal)) { continue; }
@@ -127,6 +131,8 @@ public static class ToolRuns
             }
         }
         if (running) { return RunVerdict.Running; }
+        // The status was calm: the cards keep each app's own severity for IT, the word follows the status.
+        if (calm && ended) { return RunVerdict.Ended; }
         if (problem) { return RunVerdict.Problem; }
         if (check) { return RunVerdict.Check; }
         if (!ended) { return RunVerdict.NotFinished; }
@@ -291,6 +297,29 @@ public static class ToolRuns
             WhenDay.Date => date + " " + time,
             _ => date,
         };
+    }
+
+    /// <summary>
+    /// A moment of the last days as a sentence part, in local time: "today at 19:12", "yesterday at
+    /// 19:12", "on Friday at 19:12" within the last week, else "on" with the date as
+    /// <see cref="ShortWhen"/> writes it and "at" the time. Without a usable zone: the time in UTC.
+    /// </summary>
+    public static string AtWhen(DateTime utc, TimeZoneInfo zone, DateTime nowUtc)
+    {
+        zone ??= TimeZoneInfo.Local;
+        var (day, date, time) = WhenParts(utc, zone, nowUtc);
+        switch (day)
+        {
+            case WhenDay.Today: return "today at " + time;
+            case WhenDay.Yesterday: return "yesterday at " + time;
+            case WhenDay.NoZone: return "on " + date;
+        }
+        if (TimeText.TryLocal(utc, zone, out var local) && TimeText.TryLocal(nowUtc, zone, out var now)
+            && local.Date < now.Date && local.Date > now.Date.AddDays(-7))
+        {
+            return "on " + local.ToString("dddd", CultureInfo.InvariantCulture) + " at " + time;
+        }
+        return "on " + date + " at " + time;
     }
 
     /// <summary>The time as Recent runs starts a line: "10:42" today, else as <see cref="ShortWhen"/> ("yesterday 10:42", "10 Nov 10:42").</summary>

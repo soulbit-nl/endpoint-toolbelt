@@ -15,7 +15,8 @@ public static class MessageFraming
 
     public static byte[] Serialize<T>(T message)
     {
-        var serializer = new DataContractJsonSerializer(typeof(T));
+        var serializer = new DataContractJsonSerializer(typeof(T),
+            new DataContractJsonSerializerSettings { UseSimpleDictionaryFormat = typeof(T) == typeof(Response) });
         using var ms = new MemoryStream();
         serializer.WriteObject(ms, message);
         return ms.ToArray();
@@ -25,7 +26,8 @@ public static class MessageFraming
     {
         // Validate UTF-8 strictly before parsing.
         _ = Utf8.GetString(json);
-        var serializer = new DataContractJsonSerializer(typeof(T));
+        var serializer = new DataContractJsonSerializer(typeof(T),
+            new DataContractJsonSerializerSettings { UseSimpleDictionaryFormat = typeof(T) == typeof(Response) });
         using var ms = new MemoryStream(json);
         return (T)serializer.ReadObject(ms);
     }

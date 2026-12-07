@@ -79,6 +79,9 @@ public sealed class DefenderGroup
 
     public int Count { get; set; }
     public DateTime NewestUtc { get; set; }
+
+    /// <summary>The group's events are of the last <see cref="DefenderBlocksCheck.RecentHours"/> hours; the others are earlier ones of the period.</summary>
+    public bool Recent { get; set; }
 }
 
 /// <summary>The profile folders a path is compared with: the caller's own, the folder they are in, and every other profile of the device.</summary>
@@ -110,6 +113,8 @@ public sealed class ProfilePaths
 /// an active Defender (the last quick and full scan, protection switched off, a change tamper
 /// protection blocked, a failed feature or update; see DefenderHealth.cs). It changes nothing and
 /// writes no cooldown; its result closes with one <c>defender-check</c> record of counts.
+/// Support is about now: only a block or detection of the last <see cref="RecentHours"/> hours
+/// makes the result a warning; earlier ones of the period are shown as earlier ones.
 /// </summary>
 public sealed partial class DefenderBlocksCheck
 {
@@ -138,6 +143,13 @@ public sealed partial class DefenderBlocksCheck
     /// <summary>How far back the check reads.</summary>
     public const int Days = 14;
 
+    /// <summary>
+    /// What "now" is for support: a block or detection of the last 72 hours is a warning, so one on
+    /// a Friday still is when the user calls on Monday. Older ones of the period are shown as earlier
+    /// ones and leave the result OK.
+    /// </summary>
+    public const int RecentHours = 72;
+
     /// <summary>The most events it reads; a log with more says so.</summary>
     public const int MaxEvents = 2000;
 
@@ -148,6 +160,9 @@ public sealed partial class DefenderBlocksCheck
     public const int MaxTextLength = 260;
 
     public const string OtherProfile = "(a file in another user's profile)";
+
+    /// <summary>The start of the finding ID of a group before the last <see cref="RecentHours"/> hours ("DEFCHECK-EARLIER-BLOCK-3").</summary>
+    public const string EarlierPrefix = "DEFCHECK-EARLIER-";
 
     /// <summary>What every "nothing found" says about what this check does not read.</summary>
     public const string NotRead = "SmartScreen in Microsoft Edge and the firewall are not part of this check.";
@@ -231,6 +246,7 @@ public sealed partial class DefenderBlocksCheck
         Run.StepHeader(1, 1, "Check Defender blocks (read-only)");
         var now = Services.Clock.UtcNow;
         var since = now.AddDays(-Days);
+        var recentSince = now.AddHours(-RecentHours);
         var info = ReadDefenderInfo();
         var defender = StateOf(info);
         IReadOnlyList<DefenderEvent> events;
@@ -275,8 +291,11 @@ public sealed partial class DefenderBlocksCheck
             }
             var group = GroupOf(e, profiles);
             group.Scope = scope;
+            // The events of the last hours and the earlier ones are grouped apart, so each card says
+            // the count and newest time of its own part of the period.
+            group.Recent = e.TimeCreatedUtc >= recentSince;
             var subject = SubjectOf(group);
-            var key = string.Join("|", group.Family.ToString(), group.Kind, group.RuleId, group.Name.ToUpperInvariant(), subject.Key.ToUpperInvariant(), scope.ToString());
+            var key = string.Join("|", group.Family.ToString(), group.Kind, group.RuleId, group.Name.ToUpperInvariant(), subject.Key.ToUpperInvariant(), scope.ToString(), group.Recent ? "recent" : "earlier");
             var eventDetectionId = e.Id == Detection ? (Value(e, "Detection ID") ?? "").Trim() : "";
             if (groups.TryGetValue(key, out var known))
             {
@@ -298,8 +317,14 @@ public sealed partial class DefenderBlocksCheck
         {
             if (actions.TryGetValue(group.DetectionIds[0], out var action)) { (group.Action, group.ActionFailed) = action; }
         }
-        var ordered = groups.Values.OrderBy(g => g.Kind == "detection" ? 0 : g.Kind == "block" ? 1 : 2).ThenByDescending(g => g.NewestUtc).ToList();
+        // Which groups are named: those of the last hours first (so earlier ones never push out what
+        // makes the result a warning), then detections, blocks and audits, the newest first; the
+        // rest are counted. The named ones are shown the last hours first, then the earlier ones,
+        // each part newest first.
+        var ordered = groups.Values.OrderByDescending(g => g.Recent).ThenBy(g => g.Kind == "detection" ? 0 : g.Kind == "block" ? 1 : 2).ThenByDescending(g => g.NewestUtc).ToList();
+        var named = ordered.Take(MaxGroups).OrderByDescending(g => g.Recent).ThenByDescending(g => g.NewestUtc).ToList();
         int Sum(Func<DefenderGroup, bool> which) => ordered.Where(which).Sum(g => g.Count);
+        var stopped = ordered.Where(g => g.Kind is "detection" or "block").ToList();
         var counts = new Counts
         {
             Detections = Sum(g => g.Kind == "detection"),
@@ -307,6 +332,9 @@ public sealed partial class DefenderBlocksCheck
             FolderBlocks = Sum(g => g.Kind == "block" && g.Family == DefenderFamily.Folder),
             NetworkBlocks = Sum(g => g.Kind == "block" && g.Family == DefenderFamily.Network),
             Audits = Sum(g => g.Kind == "audit"),
+            RecentDetections = Sum(g => g.Recent && g.Kind == "detection"),
+            RecentBlocks = Sum(g => g.Recent && g.Kind == "block"),
+            NewestUtc = stopped.Count == 0 ? null : stopped.Max(g => g.NewestUtc),
         };
         Run.Log(string.Format(Invariant, "Microsoft Defender log, last {0} days: {1}, {2}, {3}, {4}, {5}; {6} not shown. Microsoft Defender Antivirus: {7}.", Days,
             TextFormat.Count(counts.Detections, "detection"), TextFormat.Count(counts.RuleBlocks, "rule block"), TextFormat.Count(counts.FolderBlocks, "controlled folder access block"),
@@ -322,8 +350,17 @@ public sealed partial class DefenderBlocksCheck
                 "Microsoft Defender Antivirus mode: " + defender + ". Read the active security product's own log or portal for its blocks.");
         }
 
+        var earlier = counts.Detections + counts.RuleBlocks + counts.FolderBlocks + counts.NetworkBlocks - counts.RecentDetections - counts.RecentBlocks;
+        if (counts.RecentDetections + counts.RecentBlocks == 0 && earlier > 0)
+        {
+            // The answer for now comes first: nothing of the last hours, and the earlier ones below it.
+            Run.AddFinding(FindingLevel.Ok, "DEFCHECK-RECENT-NONE", "No threat detection and no Defender block in the last " + RecentDays,
+                "The Microsoft Defender log has no threat detection and no block by attack surface reduction rules, controlled folder access or network protection in the last "
+                    + RecentDays + ". " + TextFormat.Count(earlier, "earlier one") + " of the last " + Days.ToString(Invariant) + " days " + (earlier == 1 ? "is" : "are") + " listed under Earlier.",
+                "Nothing to do for these. If something stopped working at the time of an earlier one, copy details for IT.");
+        }
         var number = 0;
-        foreach (var group in ordered.Take(MaxGroups))
+        foreach (var group in named)
         {
             number++;
             AddGroupFinding(group, number);
@@ -331,7 +368,7 @@ public sealed partial class DefenderBlocksCheck
         if (ordered.Count > MaxGroups)
         {
             Run.AddFinding(FindingLevel.Info, "DEFCHECK-MORE", TextFormat.Count(ordered.Count - MaxGroups, "more block or detection") + " in the log",
-                "Only the " + MaxGroups.ToString(Invariant) + " newest are named here.", "", "The Microsoft Defender portal and the operational log have every event.");
+                "Only " + MaxGroups.ToString(Invariant) + " are named here, the last 3 days first.", "", "The Microsoft Defender portal and the operational log have every event.");
         }
         if (others > 0)
         {
@@ -379,10 +416,12 @@ public sealed partial class DefenderBlocksCheck
         // switched-off Defender's scans and switches are not this device's protection.
         var health = notActive || empty ? null : Health(info, since, oldest);
 
-        var blocks = counts.RuleBlocks + counts.FolderBlocks + counts.NetworkBlocks;
-        var verdict = counts.Detections > 0 ? "detections" : blocks > 0 ? "blocks" : counts.Audits > 0 ? "audits" : notActive ? "not-active" : empty ? "empty" : defender == "unknown" ? "state-unknown" : "none";
+        // Only a block or detection of the last hours makes the result a warning; earlier ones are
+        // shown and leave it OK ("earlier").
+        var verdict = counts.RecentDetections > 0 ? "detections" : counts.RecentBlocks > 0 ? "blocks" : earlier > 0 ? "earlier"
+            : counts.Audits > 0 ? "audits" : notActive ? "not-active" : empty ? "empty" : defender == "unknown" ? "state-unknown" : "none";
         Close(verdict, defender, counts, others, ordered.Count, truncated, health);
-        return counts.Detections > 0 || blocks > 0 || verdict == "empty" || health?.Warning == true ? EngineExitCode.Warnings : EngineExitCode.Success;
+        return counts.RecentDetections > 0 || counts.RecentBlocks > 0 || verdict == "empty" || health?.Warning == true ? EngineExitCode.Warnings : EngineExitCode.Success;
     }
 
     /// <summary>The counts of the shown events by protection.</summary>
@@ -393,7 +432,17 @@ public sealed partial class DefenderBlocksCheck
         public int FolderBlocks;
         public int NetworkBlocks;
         public int Audits;
+
+        /// <summary>Detections and blocks of the last <see cref="RecentHours"/> hours.</summary>
+        public int RecentDetections;
+        public int RecentBlocks;
+
+        /// <summary>The newest detection or block of the period; null when there is none.</summary>
+        public DateTime? NewestUtc;
     }
+
+    /// <summary>"3 days" for 72 hours, else the hours.</summary>
+    private static string RecentDays => RecentHours % 24 == 0 ? TextFormat.Count(RecentHours / 24, "day") : TextFormat.Count(RecentHours, "hour");
 
     /// <summary>Microsoft Defender's status, read once per run; null when it cannot be read.</summary>
     private DefenderInfo ReadDefenderInfo()
@@ -430,6 +479,10 @@ public sealed partial class DefenderBlocksCheck
             RunContext.Field("others", others),
             RunContext.Field("groups", groups),
             RunContext.Field("truncated", truncated),
+            RunContext.Field("recentHours", RecentHours),
+            RunContext.Field("recentDetections", counts.RecentDetections),
+            RunContext.Field("recentBlocks", counts.RecentBlocks),
+            RunContext.Field("newest", Iso(counts.NewestUtc)),
         };
         if (health != null)
         {
@@ -446,8 +499,8 @@ public sealed partial class DefenderBlocksCheck
             fields.Add(RunContext.Field("healthRead", health.Read));
         }
         Run.WriteRecord("defender-check", fields.ToArray());
-        Run.PersistentLog(string.Format(Invariant, "EndpointToolbelt:DEFENDER-CHECK verdict={0} defender={1} detections={2} blocks={3} folder-blocks={4} network-blocks={5} audits={6} others={7}",
-            verdict, defender, counts.Detections, counts.RuleBlocks, counts.FolderBlocks, counts.NetworkBlocks, counts.Audits, others)
+        Run.PersistentLog(string.Format(Invariant, "EndpointToolbelt:DEFENDER-CHECK verdict={0} defender={1} detections={2} blocks={3} folder-blocks={4} network-blocks={5} audits={6} others={7} recent-hours={8} recent-detections={9} recent-blocks={10}",
+            verdict, defender, counts.Detections, counts.RuleBlocks, counts.FolderBlocks, counts.NetworkBlocks, counts.Audits, others, RecentHours, counts.RecentDetections, counts.RecentBlocks)
             + (health == null ? "" : string.Format(Invariant, " quick-scan={0} rtp={1} off-now={2} protection-off={3} feature-failures={4} tamper-blocked={5} update-failures={6} health-read={7}",
                 health.QuickScanUtc.HasValue ? Iso(health.QuickScanUtc) : "none", health.RealTimeProtection, health.OffNow ? "yes" : "no", health.ProtectionOff, health.FeatureFailures,
                 health.TamperBlocked, health.UpdateFailures, health.Read)));
@@ -487,8 +540,9 @@ public sealed partial class DefenderBlocksCheck
         var when = (group.Count == 1 ? "on " : "last on ") + RunContext.UserTime(group.NewestUtc, "yyyy-MM-dd HH:mm");
         var who = group.Scope == DefenderEventScope.Caller ? "in your session" : "for a Windows or service process";
         var block = group.Kind == "block";
-        var id = (group.Kind == "detection" ? "DEFCHECK-DETECTION-" : block ? "DEFCHECK-BLOCK-" : "DEFCHECK-AUDIT-") + number.ToString(Invariant);
-        var level = group.Kind == "audit" ? FindingLevel.Info : FindingLevel.Warning;
+        // An earlier group (before the last hours) is information: it is shown, and leaves the result OK.
+        var id = (group.Recent ? "DEFCHECK-" : EarlierPrefix) + (group.Kind == "detection" ? "DETECTION-" : block ? "BLOCK-" : "AUDIT-") + number.ToString(Invariant);
+        var level = group.Kind == "audit" || !group.Recent ? FindingLevel.Info : FindingLevel.Warning;
         var process = FileName(group.Process);
         switch (group.Family)
         {
@@ -496,7 +550,7 @@ public sealed partial class DefenderBlocksCheck
             {
                 var did = group.Action.Length == 0 ? " This check found no action for it."
                     : group.ActionFailed ? " What Defender did: " + group.Action + " failed." : " What Defender did: " + group.Action + ".";
-                Run.AddFinding(group.ActionFailed ? FindingLevel.Error : level, id, "Microsoft Defender detected " + group.Name,
+                Run.AddFinding(group.ActionFailed && group.Recent ? FindingLevel.Error : level, id, "Microsoft Defender detected " + group.Name,
                     string.Format(Invariant, "Detected {0}, {1}, {2}.{3}{4}{5}{6}", times, when, who,
                         group.Severity.Length > 0 ? " Severity: " + group.Severity + "." : "", Several(group, "File", group.Path),
                         group.Resource.Length > 0 ? " Found in " + group.Resource + " (not shown)." : "", did),

@@ -457,22 +457,30 @@ public class SupportPackageSizeTests : IDisposable
         Assert.Equal(HealthFix.None, installer.Fix);
         Assert.True(installer.ImeNotInstalled);
         Assert.Equal("The Intune Management Extension is not installed: this device has not received a Win32 app, script or remediation from Intune yet, and Intune installs it with the first one.", installer.HintBelow);
+        // Nothing on this PC helps while the app installer is missing: it is never Home's main finding or its step.
         var home = HomeSummary.Build(rows, null, serviceMissing: false);
-        Assert.Equal(HomeStep.None, home.Step);
-        Assert.Equal("", home.StepText);
-        // (Other rows keep their own steps: the configuration profiles, still being read here, may offer a sync.)
+        Assert.False(HomeSummary.RowMustAct(installer));
+        Assert.NotEqual(HealthView.AppInstaller, home.Row);
+        // On its own it leaves Home calm: no step, no severity word, and Review affected apps beside Check again.
+        var alone = HomeSummary.Build(new List<HealthResult> { installer }, null, serviceMissing: false);
+        Assert.Equal(HomeSummary.CalmTitle, HomeSummary.PlainTitle(alone));
+        Assert.Equal(HomeStep.None, alone.Step);
+        Assert.Equal("", alone.StepText);
+        Assert.Equal("", HomeSummary.SeverityWord(alone));
+        Assert.Equal(HomeLink.ReviewApps, alone.Link);
+        Assert.DoesNotContain("Retry", alone.Title + " " + alone.Text);
+        // (Other rows keep their own steps.)
         var imeRows = rows.Where(r => r.ImeNotInstalled).ToList();
-        var all = string.Join(" ", new[] { HealthChecks.Summary(rows).Text, home.Title, home.Text }
+        var all = string.Join(" ", new[] { HealthChecks.Summary(rows).Text }
             .Concat(HealthChecks.Cards(imeRows).SelectMany(c => new[] { c.Title, c.Detail, c.NextStep, c.Support }))
             .Concat(imeRows.Select(r => r.HintBelow)));
         Assert.DoesNotContain("Retry", all);
         Assert.StartsWith("1 problem found. App installer (IME): nothing to do on this device", HealthChecks.Summary(rows).Text);
-        // Home's title and line in plain words never ask for a new try either, and name no technical word.
-        Assert.Equal(HealthView.AppInstaller, home.Row);
-        Assert.True(home.RowImeNotInstalled);
-        Assert.Equal("Work apps can't be installed yet", HomeSummary.PlainTitle(home));
-        Assert.Equal("Your organization sets this up with the first work app it sends, so there is nothing to do on this PC.", HomeSummary.PlainText(home));
-        Assert.False(HomeSummary.HasTechnicalWords(HomeSummary.PlainTitle(home) + " " + HomeSummary.PlainText(home)));
+        // The row's plain words never ask for a new try either, and name no technical word.
+        var plain = HomeSummary.PlainRow(HealthView.AppInstaller, installer.Status, imeNotInstalled: true);
+        Assert.Equal("Work apps can't be installed yet", plain.Title);
+        Assert.Equal("Your organization sets this up with the first work app it sends, so there is nothing to do on this PC.", plain.Line);
+        Assert.False(HomeSummary.HasTechnicalWords(plain.Title + " " + plain.Line));
     }
 
     [Fact]

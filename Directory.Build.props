@@ -5,11 +5,11 @@
     device needs a new three-part version.
   -->
   <PropertyGroup>
-    <Version>1.1.2</Version>
+    <Version>1.2.0</Version>
     <Product>Endpoint Toolbelt</Product>
     <Company>SoulBit</Company>
     <Authors>SoulBit</Authors>
-    <Copyright>Copyright (c) 2026 SoulBit</Copyright>
+    <Copyright>Copyright (c) 2026 SoulBit Software B.V.</Copyright>
     <NeutralLanguage>en</NeutralLanguage>
     <!-- Pinned so the language version does not change with the installed SDK. -->
     <LangVersion>14.0</LangVersion>

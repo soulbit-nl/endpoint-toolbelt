@@ -148,6 +148,7 @@ public static class HealthView
         HomeLine = source.HomeLine,
         OwnSentence = source.OwnSentence,
         ImeNotInstalled = source.ImeNotInstalled,
+        UserStep = source.UserStep,
         FixOverride = source.Fix,
     };
 

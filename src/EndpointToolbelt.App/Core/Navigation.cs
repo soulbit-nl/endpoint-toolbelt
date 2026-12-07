@@ -147,15 +147,15 @@ public static class ToolCatalog
     public const string ItIntro = "Every tool in one place. Some are for IT support only; those say so.";
 
     /// <summary>
-    /// A tool no problem page offers: not among the paths' tools, not the tool of the window or the network
-    /// adapter page, not Retry work apps and settings (Home, the app path and the health rows offer it), and
+    /// A tool no problem page offers: not among the paths' tools, not the tool of the window page, the network
+    /// adapter page or the disk analysis (Home offers it), not Retry work apps and settings (Home, the app path and the health rows offer it), and
     /// not a health row's fix (Home and Device health offer those). Its line says to use it
     /// when IT support asks. Every heavy tool (a long repair) says so too: a problem page shows it in its group "With IT support".
     /// </summary>
     public static bool ForItOnly(ToolInfo tool) => tool != null && (tool.Heavy || !SelfService.Value.Contains(tool.Button));
 
     private static readonly Lazy<HashSet<string>> SelfService = new(() => new HashSet<string>(
-        ProblemPaths.All.SelectMany(p => p.Tools).Concat(new[] { "WindowBackButton", "RenewIpButton", RetryTool.Button })
+        ProblemPaths.All.SelectMany(p => p.Tools).Concat(new[] { "WindowBackButton", "RenewIpButton", "AnalyzeDiskTool", RetryTool.Button })
             .Concat(Enum.GetValues(typeof(HealthFix)).Cast<HealthFix>().Select(ForFix).Where(t => t != null).Select(t => t.Button)), StringComparer.Ordinal));
 
     // The words every safe-mode tool is found by; before All, which uses it while it is set up.
@@ -200,7 +200,7 @@ public static class ToolCatalog
         // Read-only; it says which threats Microsoft Defender detected and what its attack surface
         // reduction rules, controlled folder access and network protection blocked, and changes no
         // rule, allowed app or exclusion.
-        new ToolInfo("CheckDefenderButton", ToolGroup.Defender, DefenderCheck.Name, "Reads what Microsoft Defender detected or blocked in the last 14 days: threats, attack surface reduction rules, protected folders and network connections. Changes nothing.",
+        new ToolInfo("CheckDefenderButton", ToolGroup.Defender, DefenderCheck.Name, "Reads what Microsoft Defender detected or blocked in the last 14 days and warns only about the last 3 days: threats, attack surface reduction rules, protected folders and network connections. Changes nothing.",
             "Defender", "blocked", "block", "ASR", "attack surface reduction", "controlled folder access", "protected folder", "cannot save", "network protection", "website", "antivirus", "virus", "threat", "detection", "quarantine", "security")
             { Action = ToolbeltAction.CheckDefenderBlocks, ButtonText = "Check blocks" },
         new ToolInfo("BackupKeyButton", ToolGroup.Defender, "Back up recovery key", "Saves the BitLocker recovery key to your organization's Microsoft Entra ID.",
@@ -226,6 +226,10 @@ public static class ToolCatalog
         new ToolInfo("ComplianceButton", ToolGroup.Defender, CompliancePath.CheckName, "Reads the settings compliance policies usually check on this device and gives each one that is off its next step. It cannot see the compliance verdict.",
             "compliance", "compliant", "not compliant", "blocked", "Conditional Access", "requirements", "BitLocker", "firewall", "Secure Boot", "TPM", "Company Portal")
             { CheckName = CompliancePath.CheckName, PolicyName = ToolPolicy.CheckCompliance, ButtonText = "Check settings" },
+        // Read-only; the user chooses a drive on its own page and sees which folders and files take the space.
+        new ToolInfo("AnalyzeDiskTool", ToolGroup.NetworkStorage, "Analyze disk space", "Shows which folders and files take the most space. Changes nothing.",
+            "disk", "space", "storage", "full", "folder", "size")
+            { Action = ToolbeltAction.MeasureDiskSpace, OpensPage = true, ButtonText = "Open the analysis" },
         new ToolInfo("FreeSpaceButton", ToolGroup.NetworkStorage, "Free up disk space", "Removes old temporary files and Windows components that newer updates replaced.",
             "disk", "storage", "space", "temp", "full", "update")
             { Action = ToolbeltAction.FreeDiskSpace, Time = "10 to 30 minutes.", Changes = "Removes old temporary files, the Delivery Optimization cache and Windows components that newer updates replaced.", HealthRow = HealthChecks.FreeSpace },
@@ -625,14 +629,29 @@ public sealed class HomeFinding
 
     /// <summary>The service cannot be reached.</summary>
     public bool ServiceMissing { get; set; }
+
+    /// <summary>
+    /// The apps that need attention but no step from the user now (they wait, or only IT support can
+    /// help), without the app of this finding: Home counts them on a calm line of their own.
+    /// </summary>
+    public int CalmApps { get; set; }
+
+    /// <summary>
+    /// Home's calm line in the health card, with Review to the app path: the app check's own problem when
+    /// it did not run through ("The app check did not finish"), else the count of <see cref="CalmApps"/>
+    /// ("2 work apps need attention", "1 other work app" beside an app finding); empty for none.
+    /// </summary>
+    public string CalmLine { get; set; } = "";
 }
 
 public static class HomeSummary
 {
     /// <summary>
-    /// The main finding: the app diagnosis's own finding when one ran and something needs attention
-    /// (the user asked about apps), otherwise the worst health row, otherwise that nothing was found.
-    /// The service being offline comes first: then nothing else is known.
+    /// The main finding, only for something the user must act on now: the service being offline
+    /// first (then nothing else is known), else the first app that needs a step from the user, else the
+    /// worst health row with a step of its own. An app that only waits, or that only IT support can
+    /// help, never becomes the headline: Home then says calmly that there is nothing to do, and counts
+    /// those apps on a line of their own (<see cref="HomeFinding.CalmApps"/>).
     /// </summary>
     /// <param name="switchedOff">The tools the organization switched off; Home never offers one as its step.</param>
     public static HomeFinding Build(IReadOnlyList<HealthResult> rows, AppDiagnosis diagnosis, bool serviceMissing, IEnumerable<string> switchedOff = null)
@@ -651,13 +670,18 @@ public static class HomeSummary
                 ServiceMissing = true,
             };
         }
-        var app = diagnosis?.Main;
+        var attention = diagnosis?.Attention.ToList() ?? new List<AppFinding>();
+        var app = attention.FirstOrDefault(a => UserMustAct(a, switchedOff));
+        // The apps that need attention but not from the user now: counted on Home's calm line.
+        var calmApps = attention.Count(a => !ReferenceEquals(a, app));
+        // A diagnosis that did not run through (not available, did not finish, service not reached) is no step
+        // for the user either, but it is said: the apps were not checked.
+        var problem = diagnosis?.Problem;
+        var calmLine = problem != null ? ProblemLine(problem) : CalmAppsLine(calmApps, other: app != null);
         if (app != null)
         {
             var choose = app.SameNameAsAnother;
             var step = choose ? AppNextStep.ChooseApp : app.Next;
-            // No step that points to a tool the organization switched off.
-            if (step == AppNextStep.ConnectivityTest && ToolCatalog.FixOff(HealthFix.ConnectivityTest, switchedOff)) { step = AppNextStep.None; }
             return new HomeFinding
             {
                 Title = choose ? "More than one app is called " + app.App.Label : app.Title,
@@ -668,13 +692,15 @@ public static class HomeSummary
                 // Home names Retry work apps and settings in plain words; the app page keeps its name.
                 StepText = step == AppNextStep.RetryAppsAndPolicies ? Words.RetryStep : StepText(step),
                 App = app,
+                CalmApps = calmApps,
+                CalmLine = calmLine,
             };
         }
         var list = rows ?? Array.Empty<HealthResult>();
-        var worst = list.FirstOrDefault(r => r.Status == HealthStatus.Fail) ?? list.FirstOrDefault(r => r.Status == HealthStatus.Warn);
+        var worst = list.FirstOrDefault(r => r.Status == HealthStatus.Fail && RowMustAct(r, switchedOff))
+            ?? list.FirstOrDefault(r => r.Status == HealthStatus.Warn && RowMustAct(r, switchedOff));
         if (worst != null)
         {
-            // No fix that presses a tool the organization switched off.
             var fix = ToolCatalog.FixOff(worst.Fix, switchedOff) ? HealthFix.None : worst.Fix;
             return new HomeFinding
             {
@@ -691,6 +717,27 @@ public static class HomeSummary
                 RowLine = worst.HomeLine ?? "",
                 RowImeNotInstalled = worst.ImeNotInstalled,
                 StepIsPrimary = fix != HealthFix.RetryAppsAndPolicies || RetryHelps(worst.Name),
+                CalmApps = calmApps,
+                CalmLine = calmLine,
+            };
+        }
+        var calmRow = list.FirstOrDefault(r => r.Status == HealthStatus.Fail) ?? list.FirstOrDefault(r => r.Status == HealthStatus.Warn);
+        if (list.Count > 0 && (calmRow != null || calmApps > 0 || problem != null))
+        {
+            // Something needs attention, but not from the user now: no severity word, no step. The
+            // health card and the calm line say what; the link fits the row (View failed settings) or,
+            // without one, the calm line's own Review is the way to the apps.
+            var link = calmRow != null ? LinkFor(calmRow.Name) : HomeLink.None;
+            if (link == HomeLink.ReviewApps && calmLine.Length > 0) { link = HomeLink.None; }
+            return new HomeFinding
+            {
+                Title = CalmTitle,
+                // The line fits what is calm: rows for IT support, apps that wait or are for IT, or an app check that did not run through.
+                Text = calmRow != null ? CalmText : problem != null ? CalmAppCheckText : CalmAppsOnlyText,
+                Tone = Tone.Neutral,
+                Link = link,
+                CalmApps = calmApps,
+                CalmLine = calmLine,
             };
         }
         var appsChecked = diagnosis != null && diagnosis.Run == DiagnosisRunState.Finished;
@@ -703,8 +750,79 @@ public static class HomeSummary
             Text = list.Count == 0 ? "" : appsChecked ? CleanAppsChecked : CleanAppsNotChecked,
             Tone = list.Count == 0 ? Tone.Neutral : Tone.Success,
             Link = HomeLink.CheckApps,
+            CalmApps = calmApps,
+            CalmLine = calmLine,
         };
     }
+
+    /// <summary>
+    /// The app needs a step from the user now: a restart, a retry, a connection test (unless it is
+    /// switched off), Company Portal for an available app that failed, choosing between two apps of
+    /// one name, or checking again after a step the user took. Not an app that only waits for its own
+    /// attempt, one only IT support can help (Copy details for IT, also when an old record made that
+    /// its step), or one without a step.
+    /// </summary>
+    public static bool UserMustAct(AppFinding app, IEnumerable<string> switchedOff = null)
+    {
+        if (app == null) { return false; }
+        if (app.SameNameAsAnother) { return true; }
+        return app.Next switch
+        {
+            AppNextStep.Restart or AppNextStep.RetryAppsAndPolicies or AppNextStep.ChooseApp => true,
+            AppNextStep.ConnectivityTest => !ToolCatalog.FixOff(HealthFix.ConnectivityTest, switchedOff),
+            AppNextStep.OpenCompanyPortal => app.Case == AppCase.AvailableFailed,
+            AppNextStep.CheckAgain => app.Remedy?.Kind is RemedyKind k && k != RemedyKind.CopyForIt,
+            _ => false,
+        };
+    }
+
+    /// <summary>
+    /// One of the apps that need attention asks the user for a step now (<see cref="UserMustAct"/>): Home's
+    /// headline and the app diagnosis's status line then name it; otherwise both stay calm.
+    /// </summary>
+    public static bool AnyUserMustAct(AppDiagnosis diagnosis, IEnumerable<string> switchedOff = null)
+        => diagnosis?.Attention.Any(a => UserMustAct(a, switchedOff)) == true;
+
+    /// <summary>
+    /// A health row that is not OK asks the user for a step now: it has a fix that is not switched off,
+    /// it is the waiting restart, or its step is the user's own in Windows (set up a PIN). Not configuration profiles or Windows Hello (for IT support), not the
+    /// missing app installer (nothing to do on this PC), and not a row that could not be read.
+    /// </summary>
+    public static bool RowMustAct(HealthResult row, IEnumerable<string> switchedOff = null)
+    {
+        if (row == null || row.Status == HealthStatus.Pass || row.ServiceUnavailable || row.NotRead || row.ImeNotInstalled) { return false; }
+        if (row.UserStep) { return true; }
+        if (row.Name is HealthChecks.Profiles or HealthChecks.WindowsHello) { return false; }
+        if (row.Name == HealthChecks.PendingRestart) { return true; }
+        return row.Fix != HealthFix.None && !ToolCatalog.FixOff(row.Fix, switchedOff);
+    }
+
+    /// <summary>Home's title when something needs attention, but not from the user now.</summary>
+    public const string CalmTitle = "Nothing for you to do right now";
+
+    /// <summary>The line under it when a health check needs IT support (or could not be read).</summary>
+    public const string CalmText = "What still needs attention is for your IT support, or sorts itself out. Still a problem? Choose it below.";
+
+    /// <summary>The line under it when the checks are fine and only work apps wait or need IT support.</summary>
+    public const string CalmAppsOnlyText = "The checks of this PC are fine; the work apps below wait for their next try or need your IT support.";
+
+    /// <summary>The line under it when the checks are fine but the app check did not run through; it claims nothing about the apps.</summary>
+    public const string CalmAppCheckText = "The checks of this PC are fine, but your apps could not be checked this time.";
+
+    /// <summary>
+    /// Home's calm line for the apps that need attention but no step from the user ("2 work apps
+    /// need attention"; "1 other work app needs attention" beside an app finding); empty for none.
+    /// </summary>
+    public static string CalmAppsLine(int apps, bool other = false) => apps <= 0 ? "" : Words.Count(apps, other ? "other work app" : "work app") + (apps == 1 ? " needs attention" : " need attention");
+
+    /// <summary>Home's calm line for an app check that did not run through, by its kind; it never claims the apps were checked.</summary>
+    public static string ProblemLine(AppFinding problem) => problem?.Case switch
+    {
+        null => "",
+        AppCase.ServiceTooOld => "The app check is not available on this device yet",
+        AppCase.ServiceOffline => "Your apps could not be checked",
+        _ => "The app check did not finish",
+    };
 
     /// <summary>Home's title when the checks found nothing: it claims only these checks.</summary>
     public const string CleanTitle = "No problems found in these checks";

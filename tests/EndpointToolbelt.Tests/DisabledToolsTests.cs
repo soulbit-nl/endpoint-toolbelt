@@ -234,9 +234,10 @@ public class DisabledToolsTests : IDisposable
     {
         // Retry work apps and settings is the one tool no policy name switches off.
         var names = ToolCatalog.All.Where(t => t.Button != RetryTool.Button).Select(t => t.PolicyName).ToList();
-        Assert.Equal(23, names.Count);
+        Assert.Equal(24, names.Count);
         Assert.DoesNotContain(ToolCatalog.ByButton(RetryTool.Button).PolicyName, ToolPolicy.AllTools);
         Assert.Equal(names.Count, names.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        // Analyze disk space is a tool of its own too (its measurement is the service action).
         Assert.Equal(ToolPolicy.AllTools.OrderBy(n => n, StringComparer.Ordinal), names.OrderBy(n => n, StringComparer.Ordinal));
         // The service tools by their contract action names, the app tools by names of their own.
         Assert.All(ToolCatalog.All.Where(t => t.InService && t.Button != RetryTool.Button), t => Assert.Contains(t.Action.Value, ToolPolicy.ServiceTools));
@@ -254,7 +255,7 @@ public class DisabledToolsTests : IDisposable
         Assert.StartsWith("5 tools", ToolRuns.GroupSummary(ToolGroup.Apps, null), StringComparison.Ordinal);
         Assert.Contains(ToolCatalog.Search("reset"), t => t.Button == "FullResetButton");
         Assert.DoesNotContain(ToolCatalog.Search("reset", off), t => t.Button == "FullResetButton");
-        Assert.Equal(22, ToolCatalog.Search("", off).Count);
+        Assert.Equal(23, ToolCatalog.Search("", off).Count);
     }
 
     [Fact]

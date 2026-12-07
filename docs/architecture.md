@@ -12,7 +12,7 @@ This document describes the design of Endpoint Toolbelt 1.0.
 |  - actions, results, history   |<----->|  - action whitelist (13 actions)   |
 |  - support package > Downloads |       |  - confirmations, rate limits,     |
 +--------------------------------+       |    multi-session gate              |
-                                         |  - one worker, explicit Busy       |
+                                         |  - one change + 3 reads, Busy      |
   pipe = \\.\pipe\EndpointToolbelt       |  - engine runner (Job Object)      |
                                          +-----------------+------------------+
                                                            | stdout: JSON lines
@@ -57,7 +57,9 @@ cmdlets, through the in-box cmdlet runner.
 | `CheckWindowsUpdate` | Check Windows Update (Windows won't update and For IT) | none (read-only) | shares the read-only limit of `DiagnoseApps`: 30 per caller per hour together, apart from `UserRateLimitPerHour` | 5 min | no sync: it changes nothing |
 | `CheckDefenderBlocks` | Check Defender blocks (For IT) | none (read-only) | shares the read-only limit of `DiagnoseApps`: 30 per caller per hour together, apart from `UserRateLimitPerHour` | 5 min | no sync: it changes nothing |
 
-All thirteen are available to every interactive user. The service enforces the same
+| `MeasureDiskSpace` | Analyze disk space (Home, and For IT support's Network & storage): the size of each folder the app names (at most 200 per request, the closed folders of its own scan) that the caller may not open, by path and size only | none (read-only) | its own limits per caller per hour of 100 requests, 4,000 named folders and 15 minutes of engine time; refused to the trusted service caller and to a caller whose token groups the service cannot read | 10 min | no sync: it changes nothing |
+
+All fourteen are available to every interactive user (`MeasureDiskSpace` to the signed-in user's own app only). The service enforces the same
 confirmations the app asks for, so a request without them is refused; the flags are
 asserted by the client, though (see [security.md](security.md)). The time limit is the
 service's hard limit; the engine plans its steps to end 10 minutes before it.
@@ -96,7 +98,8 @@ Service-level result codes:
    and `confirmedOtherSessions` (the session count the service reported).
 3. After reading the request, the service identifies the caller (`RunAsClient`, SID;
    `GetNamedPipeClientSessionId`), applies the confirmation and multi-session rules,
-   the single-worker rule and the per-user rate limit (kept in `Limits\` in the working folder,
+   the rules of what may run at once (one change at a time, up to three reads, no conflicting
+   pair, up to three runs per user and never the same action twice for one user) and the per-user rate limit (kept in `Limits\` in the working folder,
    so a service restart does not reset it), and replies `Accepted` or a
    result code. Cooldowns are not checked here: the engine owns the single cooldown
    mechanism, because some cooldowns are decided only after a read-only diagnosis.
@@ -129,9 +132,12 @@ Service-level result codes:
 6. A produced package is checked (plain `.zip` name, no link, one hard link), moved to
    the user's SYSTEM-only result folder and streamed over the pipe in 32 KB chunks with
    its SHA-256. The app writes it to the user's Downloads folder as the user.
-7. The last result (and package) per SID is kept in the service's SYSTEM-only working
+7. Each run's result is kept per SID and run ID (`Results\<SID>.runs\<run ID>.json`, the
+   newest 10 per user; the last package per SID) in the service's SYSTEM-only working
    folder, so the app can show it again after it was closed during a long run or
-   after a restart. Other users only see that a run is in progress, never its content.
+   after a restart, also when the user ran several things at once. Without a run ID the
+   last result is the run that started last. Other users only see that a run is in
+   progress, never its content.
    A run is stored as "in progress" when it is accepted, and saved again (at most every
    5 seconds, written through to disk) after a `finding`, `change`, `restart-required`,
    `mdm-queued`, `summary` or `file` record arrives; a pending save goes out with a later
@@ -161,12 +167,45 @@ Other request types:
   IME's last check-in (see [IME log evidence](#ime-log-evidence)), and the device settings the
   health checks read (compliance settings, Defender, the clock, the MDM policy errors, the Intune
   scheduled tasks and the machine kind).
-- `GetLastResult`: the caller's own run in progress or stored result. The `LastResult`
-  message carries the summary and `RecordCount`; the records follow as separate
-  `Record` messages, then the stored package (if any).
+- `GetLastResult`: the caller's own run in progress or stored result: the run named by
+  `Request.RunId` (one of the caller's own; another caller's run ID finds nothing), or without one
+  the run that started last. The `LastResult` message carries the summary and `RecordCount`; the
+  records follow as separate `Record` messages, then the stored package (if any). The status
+  lists the caller's own runs in progress in `OwnRuns`.
 - `ReportClientEvent`: app-side events 1003-1005, written as client-reported.
 - `Watch`: an open connection on which the service sends `ShuttingDown` before it
   stops (for example during an upgrade), so the app can close itself.
+
+### Several tools at once in the app
+
+The window shows one tool's progress in its status area at a time, with its result in the
+details drawer. A run in the service that the status area shows moves to the running list (a
+flyout above a button in the footer line that counts the runs and waiting results, "● 2 running ·
+1 result"; one line per run: the tool, its state, and Show or Show result; it is drawn over the
+page, so the bottom of the window keeps its height) as soon as the user starts another tool; its connection goes on and brings its result into the list.
+A run whose connection ended is followed through one status request every 5 seconds (`OwnRuns`
+says which of the user's runs still go on); only a run that is no longer listed is asked for by its
+run ID. A run that ends in the list is recorded at once: the run history and its run log, the
+remedies of a retry, the support package saved to Downloads, the restart banner, and the health
+checks read again when nothing else holds the window. At start-up the user's runs that ended while
+no window saw them (`EndedRuns`, the last day, at most five) are offered in the list too, with their
+result only. A run counts as seen once its end reached a window: a result shown or recorded from the
+list, and also the checks the window runs in the background and reads itself (the app check before
+and after Retry work apps and settings, the checks of the device report); a run still going on stays
+unseen. Show follows a run that
+goes on in the status area again (what the area showed moves to the list when it is a run);
+Show result shows a finished run's result and drawer as if it had ended there, and the line goes
+away. Work of the window that cannot move aside (a tool that works in the app itself, the health
+checks, a confirmation) holds the status area until it has finished; meanwhile the service tools
+that need nothing else of the window (Check Windows Update, Check Defender blocks, Sync clock,
+Update Defender definitions, Back up recovery key, Clear downloaded app content, Free up disk
+space, Repair Windows Update) start straight into the running list. A button is unavailable only
+while its own tool runs, while it would clash with a running action (the user's own, from the
+window, or anyone's, from the status, by the service's conflict table), while the user has three
+runs in the service, or without the service; the reason is its tooltip and help text. Analyze
+disk space's folder scan runs in the app outside this; its measurement counts as one of the
+user's runs while it goes on. At start-up the user's runs that an earlier window left running are
+put in the list (Repair Windows Update is followed in the status area as before).
 
 ## Trusted service caller
 
@@ -279,7 +318,7 @@ IME versions, so:
 | Per-user data | `%LOCALAPPDATA%\EndpointToolbelt\` (`settings.json`, `history.log`, `HealthReport.txt`, and `last-run.log`: a copy of the run log opened last with "Open full log") | the user |
 | Run history | `%LOCALAPPDATA%\EndpointToolbelt\runs\<start in UTC>_<Action>_<run ID>.log` (for example `20261015-120000Z_RetryAppsAndPolicies_ab12cd34.log`; a check in the app uses its `local-` ID): one log per run, written by the app after every run the engine was asked to do and every check in the app, and when the user chooses "Open full log" (a run that still goes on is written as it is then, and its file is replaced when it ends). Each write goes through a temporary file that is swapped in. Kept: the newest 50 logs, at most 20 MB together; older ones are deleted after each write. A log whose name has no run ID is kept as history with its unknown fields left empty | the user |
 | Support package | `<Downloads>\Toolbelt_yyyyMMdd[-n].zip` | the user |
-| Device report as a web page | `<Downloads>\EndpointToolbelt-Report-yyyyMMdd-HHmmss[_n].html`, built and written by the app as the user; one file, no script, nothing loaded from elsewhere, every value HTML-encoded | the user |
+| Device report and disk space report as web pages | `<Downloads>\EndpointToolbelt-Report-yyyyMMdd-HHmmss[_n].html` and `<Downloads>\EndpointToolbelt-DiskSpace-yyyyMMdd-HHmmss[_n].html`, built and written by the app as the user in one shared frame (side bar ending with an About link and the version; title block; a panel about the page, opened from that link, that starts with the publisher's mark and holds the licence and trademarks); one file each, no script, nothing loaded from elsewhere (the logos are inline SVG and move through CSS only), every link inside the page, every value HTML-encoded | the user |
 | Run log | `<Downloads>\EndpointToolbelt_<Action>_<run ID>.log` (`EndpointToolbelt_<Action>_<start in UTC>[_n].log` for a run without an ID), written by the app (off its window thread, through a temporary file) after a run that failed, ended with warnings (exit 1 or 2; not when the only point is a sync Windows queued), left a problem, or was stopped: a header (app version, device, user, time zone and offset, action, run ID, service result, exit code, start, and the end only when the run's summary confirms it, else "Captured at", in local time and UTC), the result cards and the timeline in the user's time zone; every run has a file of its own | the user |
 
 The IME Logs folder belongs to the Intune Management Extension, not to this product.

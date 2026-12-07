@@ -374,6 +374,29 @@ public static class DeviceFacts
         catch (Exception) { return null; }
     }
 
+    /// <summary>
+    /// When the newest Intune MDM device certificate in the computer's personal store expires (UTC),
+    /// or null when there is none. Read-only: the store is opened for reading and only the issuer and
+    /// the end date are looked at.
+    /// </summary>
+    public static DateTime? MdmCertificateExpiryUtc()
+    {
+        using var store = new System.Security.Cryptography.X509Certificates.X509Store(
+            System.Security.Cryptography.X509Certificates.StoreName.My, System.Security.Cryptography.X509Certificates.StoreLocation.LocalMachine);
+        store.Open(System.Security.Cryptography.X509Certificates.OpenFlags.ReadOnly | System.Security.Cryptography.X509Certificates.OpenFlags.OpenExistingOnly);
+        DateTime? newest = null;
+        foreach (var certificate in store.Certificates)
+        {
+            using (certificate)
+            {
+                if (certificate.Issuer.IndexOf("Microsoft Intune MDM Device CA", StringComparison.OrdinalIgnoreCase) < 0) { continue; }
+                var end = certificate.NotAfter.ToUniversalTime();
+                if (newest == null || end > newest) { newest = end; }
+            }
+        }
+        return newest;
+    }
+
     /// <summary>True when a process with this name (without ".exe") runs.</summary>
     public static bool IsProcessRunning(string name)
     {

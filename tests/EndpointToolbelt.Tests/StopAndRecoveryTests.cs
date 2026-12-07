@@ -546,7 +546,7 @@ public class ReviewRoundTwoCoordinatorTests : IDisposable
         _runner.Behaviour = (_, _, _) =>
         {
             // The final save cannot replace the in-progress copy while this handle is open.
-            blocker = new FileStream(Path.Combine(_paths.ResultsFolder, _caller.Sid + ".json"), FileMode.Open, FileAccess.Read, FileShare.None);
+            blocker = new FileStream(Directory.GetFiles(Path.Combine(_paths.ResultsFolder, _caller.Sid + ".runs"), "*.json").Single(), FileMode.Open, FileAccess.Read, FileShare.None);
             return new EngineRunResult { Outcome = EngineOutcome.Exited, ExitCode = 0 };
         };
         var t = new Thread(() => coordinator.RunAction(Run(ToolbeltAction.RetryAppsAndPolicies), _caller, 0, new CollectingSink()));

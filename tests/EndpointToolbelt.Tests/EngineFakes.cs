@@ -355,6 +355,9 @@ internal sealed class EngineHarness
             FreeBytes = _ => FreeBytes.Count > 0 ? FreeBytes.Dequeue() : null,
             IsProcessRunning = name => RunningProcesses.Contains(name),
             BootUtc = () => BootUtc,
+            // Never this machine's certificate store or time zone.
+            MdmCertificateExpiryUtc = () => CertificateExpiryUtc,
+            TimeZoneId = () => "W. Europe Standard Time",
             GetEnvironmentVariable = name => name == "SystemDrive" ? "C:" : Environment.GetEnvironmentVariable(name),
             MdmEvents = MdmEvents,
             ProcessControl = ProcessControl,
@@ -395,6 +398,10 @@ internal sealed class EngineHarness
 
     public List<string> Lines { get; } = new();
     public List<string> Errors { get; } = new();
+
+    /// <summary>The Intune MDM device certificate's end (UTC); null: none in the store.</summary>
+    public DateTime? CertificateExpiryUtc { get; set; }
+
     public FakeClock Clock { get; } = new();
     public FakeRegistry Registry { get; } = new();
     public FakeProcessRunner Processes { get; } = new();

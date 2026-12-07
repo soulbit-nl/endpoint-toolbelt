@@ -1,7 +1,7 @@
 # Endpoint Toolbelt user guide
 
 This guide is for you if you use a work PC and something does not work as it should. You do
-not need any technical knowledge. It describes version 1.1.2.
+not need any technical knowledge. It describes version 1.2.0.
 
 ## What Endpoint Toolbelt is
 
@@ -42,6 +42,29 @@ with a link to its **Release notes**, or says you have the newest one. The check
 switches the look at start-up off and on; off, the app does not look by itself. The installer's
 first screen has the same check box for the whole PC.
 
+### On a large screen
+
+The window opens small and stays exactly as it is at that size. When you make it wide, for example
+maximized on a large monitor, the pages with a list use the extra room: the list stays on the left
+and what you chose in it shows on the right, each side scrolling on its own.
+
+- **Home**: the status and every health check on the left. Click a check (or press Enter or Space
+  on it) to see what it means and its fix on the right, above **Something not working?** and
+  **Need a person?**.
+- **Check my apps**: the app list on the left, the chosen app's state, next step and technical
+  details on the right.
+- **For IT support**: the search, the groups and a group's tools on the left; the chosen tool's page
+  on the right, or the report, the support package and the recent runs while no tool is chosen.
+- **Analyze disk space**: Folders on the left and the treemap on the right, both showing the
+  folder you chose; **Largest files** and **File types** stay tabs on the left. This also applies in
+  its own window when that window is wide.
+
+Choosing in a list keeps the keyboard focus in the list; press Tab to go on to the details. The
+change happens at about 1300 units of width (the app counts in units that already include your
+display scale), so a laptop at 150 % stays one column. Opening **View details** makes the page area
+narrower and can bring back the one column. **Choose a problem** and the other pages keep their one
+column at every size. **Analyze disk space** always fills the height of the window.
+
 ## Check how your PC is doing
 
 ![Home when no problem was found](images/home-ok.png)
@@ -50,8 +73,20 @@ first screen has the same check box for the whole PC.
 
 - "No problems found in these checks"
 - "Your PC needs a restart"
+- "Nothing for you to do right now"
 
-When something is wrong, a word above the title says how serious it is:
+The title names a problem only when you can do something about it now: restart, try again, test
+the connection, install an app again from Company Portal, or check an app again after your own
+step. A work app that only waits for its next attempt, or that only your IT support can fix, does
+not become the title. Then Home says "Nothing for you to do right now", and the **Device health**
+card shows a calm line such as "2 work apps need attention · **Review**" ("1 other work app" when
+an app is the title). **Review** opens the list of your apps with each one's next step. When the
+app check itself could not run through, the same line says so, for example "The app check did not
+finish · **Review**". The same holds for a health check that only your IT
+support can fix, such as configuration profiles or Windows Hello on a PC that cannot use it: it
+stays in the health count, not in the title.
+
+When something is wrong and you can act, a word above the title says how serious it is:
 
 - **WARNING**: something is not right yet, but you can usually keep working.
 - **PROBLEM**: something does not work and needs a step.
@@ -69,6 +104,75 @@ Under the status you see:
   you fixed something yourself, for example after a restart.
 - **Check my apps**. It checks your work apps and shows each one's next step. It changes
   nothing. When an app needs attention, the same link reads **Review affected apps**.
+
+### Analyze disk space
+
+On Home, select **Analyze disk space**; in **For IT support** it is a tool of **Network &
+storage** too (**Open the analysis**), and **Back** returns to where you opened it. If your
+organization switched it off, neither place offers it. The page opens in the window; **Open in its own
+window** moves it into a larger window of its own, and closing that window brings it back with
+its results. Choose a local drive and select **Scan** (or press Enter). Sizes are the space each
+file takes on the drive, as File Explorer's "Size on disk".
+
+To scan one folder instead of the whole drive, choose one of your own folders in the same list
+(your profile, OneDrive, Documents, Desktop, Downloads and the folders you scanned before), or
+type its path: as you type, the list offers the folders in the folder you typed, as File
+Explorer's address bar does. After a scan, select a folder in **Folders** or **Treemap** and choose
+**Scan this folder only** to read it again on its own, for instance after cleaning it up. A
+folder scan is quicker, and its shares are of the folder's own size. A folder that belongs to
+another person, and anything in it, cannot be scanned this way, also not through a link; such
+a folder inside a folder scan shows its name and the size the service measures. A path
+that passes a junction or symbolic link is not scanned: type the folder's own path.
+
+- **Folders** shows the drive as a tree, the largest folder first, with each folder's size.
+  The files directly in a folder are one row of their own. The tree fills in while the scan
+  runs: the folders appear as they are found and their sizes grow, about once a second, the
+  largest first as they are at that moment. A folder whose size still grows is marked
+  *counting…*. You can open folders and select one while it scans; they stay open and selected
+  when the scan ends and the tree shows the final sizes. **Largest files**, **File types** and
+  **Treemap** fill in while the scan runs too: the view you look at shows what is counted so far
+  (the lists about once a second, the treemap about every 1.5 seconds), and at the end the same
+  rows show the final result. Until a view has something to show, the card says the scan is
+  counting. While the pointer is on the treemap it is not redrawn, so a block does not move from
+  under the pointer; the size line above the map then says it waits, and the map is redrawn as
+  soon as the pointer leaves it.
+- **Largest files** lists the 1,000 largest files with their folders. A long folder path is
+  shortened in the middle (the drive, "…" and the last folders); point at a row for the full
+  path. In a narrow window the folder is the line below the file's name.
+- **File types** groups the files by extension, with their count and share of the used space.
+- **Treemap** shows each folder as a block in proportion to its size; select a block (or press
+  Tab to reach it and Enter) to go into that folder and **Up** to go back. Each folder directly
+  below the drive or the scanned folder has a colour of its own, which its folders keep when
+  you go into it; the files of a folder are grey. Folders you cannot open and the space the
+  scan could not put in a folder (Windows' own space, and folders not measured yet) are grey
+  stripes; while the scan runs, the drive's used space not counted yet is one striped tile,
+  **Not counted yet**, that shrinks as the folders' blocks grow. Sizes the service measures
+  appear in the tree and the map as they come in.
+
+The scan reads as fast as the drive allows, which can make the PC slow while it runs. Turn on
+**Light scan: slower, keeps the PC responsive** before or during a scan: the scan then reads at
+a low priority with fewer readers and takes longer, and the PC stays usable. The service also
+measures the folders you cannot open at a lower priority, from the next few folders on. The choice holds
+until you close the app.
+
+The scan reads the drive with your own Windows permissions and changes nothing. A folder you
+cannot open, such as another person's profile on a shared device, the profile storage of
+FSLogix or a system folder, shows a lock and its name only. The Toolbelt service then measures
+those folders and returns their size, never what is in them, so you see where the space goes
+without seeing anyone else's files. The sizes come in a few folders at a time while the results
+are already on screen; **Stop** ends the measurement too, and the folders not measured yet
+show without a size. Links (junctions and symbolic links) are not followed, so
+nothing is counted twice; OneDrive files count at the space they take on this device.
+
+Select a folder or file and choose **Open in File Explorer** to look at it there; any cleanup
+is yours to do in File Explorer. **Export HTML** saves a page to your Downloads folder. It opens
+with an overview on one screen: free, used and total space, one bar of the largest folders at the
+top of the drive, the ten folders that hold the most space and the ten largest files. Below it,
+tabs show the folder tree (three levels, smaller folders counted in one "other" line), the
+largest files grouped by folder, the file types and a map; a line says what the scan could not
+read. Printed, the tabs follow each other. The page holds the names of your own folders and
+files: share it only with your IT support. Use
+**Scan again** to read the drive or folder again.
 
 ### See every check
 
@@ -135,19 +239,29 @@ the list on **Choose a problem**.
    12:07".
 4. Select an app. It opens on its own: what happened, the next step and its buttons.
    **Show technical details** shows the recorded state, the IDs and the last detection run.
-   Select **Back** to return to the list.
+   Select **Back** to return to the list you chose it from: the apps that need attention, all
+   apps, or your search with what you typed, at the same place in the list.
 5. **Show all** opens a list of every app: the ones that need attention first, then the
    installed ones and the rest. Select **Back** to return.
 
 The next step depends on what happened. For example:
 
-- **Open in Company Portal**: the app is offered to you. Install it from Company Portal.
+- **Open in Company Portal**: the app is available to you and not installed ("Not installed
+  (available)"). Install it from Company Portal.
 - **Retry work apps and settings**: your PC asks again for its work apps and settings, and tries
   every failed app again. Select **Why?** first if you want to know more. This affects more than
   one app.
 - **Copy details for IT**: the problem needs your IT support, for example because the app
   installs but is not found afterwards.
 - A restart, free disk space or another app that must come first: the app says so.
+
+Office is in this list too, as **Microsoft 365 Apps**. When its installation could not finish
+because Word, Excel or another Office app was open, the app asks you to close them; Intune then
+tries again by itself. Office shows as one row, also when Intune sent it more than once. When Office
+is installed and works, but another installation of it from Intune that adds nothing new failed, the row says "installed"
+and offers Copy details for IT in case your IT support asks: you need not do anything. When Office is
+installed but Intune sent its installation again and your PC answered with an error, the app says
+so and asks you to copy the details for IT: nothing on your PC fixes that.
 
 After you took a step, the app shows the app as "awaiting evidence". Wait a few minutes, then
 select **Check this app again**. The app only says "App detected" when there is new proof that
@@ -222,7 +336,22 @@ moment.
 
 The status below the page shows that the repair is running, with a progress bar. Some repairs
 take seconds, others longer. The tool's own page tells you the typical time when it is a minute
-or more. You can keep the window open while you wait. Only one repair runs at a time.
+or more. You can keep the window open while you wait.
+
+You do not have to wait to use another tool. Start it, and the repair that was running goes on
+in the background. The bottom line of the window, next to **About**, then shows how many of your
+runs go on and how many results wait, for example "● 2 running · 1 result". Select it (or press
+Enter or Space on it) to open the list of your runs above it. Each line there names the tool and
+how it stands ("running, 3 min", then OK, WARNING or PROBLEM when it ended). Select **Show** to
+follow it in the status again, or **Show result** to read its result and details; the line then
+goes away. **Esc** or a click elsewhere closes the list. You can have up to three of these runs at once. A tool that is running
+already cannot start a second time, and a tool that would clash with a running action (yours,
+or one that someone else signed in to the device or your IT support runs) is unavailable for a
+while; pointing at it says why. While a tool that works in the window itself (such as the
+connection check or the compliance check) is busy, the checks and repairs that need nothing else
+of the window can still start; they go straight into that list. Analyze disk space's scan
+never stops you from using another tool. If a run ends while the window is closed, the next time
+you open it (within a day) the list offers its result.
 
 ### 3. Read the result
 
@@ -239,9 +368,21 @@ again by itself, so nothing is needed. The app then checks your PC again and say
 - A check that only reads (Check Defender blocks, Check Windows Update, Check Microsoft
   connections, Check compliance settings) says its answer in a sentence below the result, for
   example what Microsoft Defender blocked. **View details** shows it in full.
+- **Check Defender blocks** reads the last 14 days but is about now: it warns only when Microsoft
+  Defender blocked or detected something in the last 3 days, and says when ("Microsoft Defender
+  blocked something today at 19:12."). Older ones leave the result OK and are counted ("Nothing
+  blocked or detected in the last 3 days · 2 earlier blocks or detections in the last 14 days in the details."). The
+  details show **Last 3 days** first, then **Earlier (up to 14 days)**, each with its time.
 - On a problem page the app may ask **Does it work now?** Answer **Yes**, **Not yet** or **Not
   tried**. Your answer goes into Copy details for IT.
 - When the result tells you to contact IT support, it also says how.
+- After the app check (and after **Retry work apps and settings**), **Show my apps** next to
+  **View details** opens the list of apps that need attention, also when you are on another page.
+  When the apps that need attention need nothing from you now (IT support has to help, the app is
+  only offered in Company Portal, or they wait for their next try), the line is calm and has no
+  result word, for example "1 work app needs attention. Nothing for you to do now."; it shows
+  WARNING only when an app needs a step from you, such as a retry or a restart. **Recent runs** on
+  For IT support then says "Nothing for you to do" for that run too.
 
 Some repairs can only run once in a while, and there is a limit on how many repairs you can run
 in an hour. When you reach a limit, the app says so and nothing is changed. Try again later;
@@ -307,8 +448,8 @@ to go back without moving anything.
 
 ## When your problem is not listed
 
-When none of the problems fits, select the link **My problem is not listed: tell IT support in
-your own words** under the list on **Choose a problem**.
+When none of the problems fits, select the link **My problem is not listed** under the list on
+**Choose a problem** ("Contact IT support with this device's details and a support package").
 
 The page says: "Contact your IT support and tell them in your own words what goes wrong." It
 shows **Contact IT** when your organization set a support link, or how to reach them otherwise.
@@ -333,8 +474,8 @@ report), **Export HTML**, **Support package** and your three most recent runs (*
 the folder with every run). **Export HTML** first runs the checks that only read (your apps,
 Windows Update, Microsoft Defender, the Microsoft connections and the compliance settings), then
 saves the device report with their results and all your work apps as one web page in your
-Downloads folder, to send to your IT support when they ask for it. The page starts with a summary
-and links to each part.
+Downloads folder, to send to your IT support when they ask for it. The page looks like the disk
+space page: an overview of what needs attention on top, and a tab for each part.
 
 **Retry work apps and settings** is the first tool of **Apps**, so you can start it at once. Its
 page says in one sentence how your work apps stood at the last read since you opened the app, for
@@ -382,6 +523,7 @@ You can use the whole app with the keyboard. Press **Tab** to move between butto
 | Alt+R | Retry work apps and settings, on the app page |
 | Alt+B, Alt+Left or Backspace | Back |
 | Alt+D | View details |
+| Alt+Y | Show my apps, next to View details after the app check |
 | Alt+T | Copy details for IT, in View details |
 | Alt+K | Support package, in For IT support |
 | Alt+H, Ctrl+F or Ctrl+K | Search tools, in For IT support |
@@ -405,7 +547,10 @@ The app follows your Windows settings:
 ![Home in dark mode](images/home-dark.png)
 
 The small figure in the top right of every page only decorates. It shows the mood of the page,
-but all information is always in the text.
+but all information is always in the text. While **Analyze disk space** scans a drive or folder on
+its page, the figure sweeps a magnifying glass over a drive and small bits fly into it (more slowly
+with **Light scan**); when the scan ends with its results it hops once. A tool that runs in the
+window at the same time comes first.
 
 ## Frequently asked questions
 

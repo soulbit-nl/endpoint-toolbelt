@@ -432,12 +432,13 @@ public class WorkAccountAndHelloTests
     };
 
     [Theory]
-    [InlineData("not joined", "This PC isn't connected to a work account", "If your organization manages this PC, your IT support can connect it.")]
-    [InlineData("hybrid join incomplete", "This PC isn't fully connected to your work account", "Your IT support needs to finish setting it up.")]
+    // Only IT support can connect the PC or make Windows Hello usable: Home stays calm, the row keeps its words.
+    [InlineData("not joined", HomeSummary.CalmTitle, "What still needs attention is for your IT support, or sorts itself out.")]
+    [InlineData("hybrid join incomplete", HomeSummary.CalmTitle, "What still needs attention is for your IT support, or sorts itself out.")]
     [InlineData("join unread", "Your work account needs a check", null)]
     [InlineData("sign-in token missing", "Your work account needs a check", "Teams, Outlook and other work apps may keep asking you to sign in.")]
     [InlineData("Hello required, not set up", "Set up a PIN for Windows Hello", "Your organization requires it: Settings > Accounts > Sign-in options > PIN.")]
-    [InlineData("Hello required, cannot use it", "Windows Hello can't be used on this PC", "Your organization requires it, so your IT support needs to look at this PC.")]
+    [InlineData("Hello required, cannot use it", HomeSummary.CalmTitle, "What still needs attention is for your IT support, or sorts itself out.")]
     public void Homes_status_says_the_join_type_and_Windows_Hello_in_plain_words(string state, string title, string line)
     {
         var home = HomeSummary.Build(HealthView.Rows(HealthWith(State(state), Physical)), null, serviceMissing: false);

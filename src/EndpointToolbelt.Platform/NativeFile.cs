@@ -58,6 +58,12 @@ namespace EndpointToolbelt.Platform
 
         public static FileStream OpenReadNoFollow(string path)
         {
+            DateTime ignored;
+            return OpenReadNoFollow(path, out ignored);
+        }
+
+        public static FileStream OpenReadNoFollow(string path, out DateTime creationUtc)
+        {
             SafeFileHandle handle = CreateFileW(ToExtendedPath(path), GenericRead, ShareAll, IntPtr.Zero, OpenExisting,
                 FlagOpenReparsePoint | FlagBackupSemantics | FlagSequentialScan, IntPtr.Zero);
             if (handle.IsInvalid)
@@ -77,6 +83,8 @@ namespace EndpointToolbelt.Platform
                 if ((information.FileAttributes & AttributeReparsePoint) != 0) { throw new IOException("The file is a link or another reparse point."); }
                 if ((information.FileAttributes & AttributeDirectory) != 0) { throw new IOException("The path is a folder."); }
                 if (information.NumberOfLinks != 1) { throw new IOException("The file has more than one hard link."); }
+                long time = ((long)information.CreationTime.dwHighDateTime << 32) | (uint)information.CreationTime.dwLowDateTime;
+                creationUtc = DateTime.FromFileTimeUtc(time);
                 return new FileStream(handle, FileAccess.Read, 81920);
             }
             catch

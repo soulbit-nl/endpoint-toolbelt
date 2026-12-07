@@ -135,6 +135,44 @@ public class InstallSupportTests
         Assert.Equal("NOT ETBUPDATECHECK", choice["0"]);
         Assert.Equal("ETBUPDATECHECK", choice["1"]);
         Assert.Contains("Endpoint Toolbelt [ProductVersion] is already installed.", Texts("EtbAlreadyInstalledDlg"));
+        // Already installed: Repair (Windows Installer's default repair), Remove after a confirmation
+        // whose default is Cancel, and Close (the default) without a change.
+        System.Xml.Linq.XElement Button(string dialog, string id) => dialogs[dialog].Elements(wix + "Control").Single(c => (string)c.Attribute("Id") == id);
+        System.Collections.Generic.Dictionary<string, string> Sets(System.Xml.Linq.XElement button) => button.Elements(wix + "Publish").Where(p => p.Attribute("Property") != null).ToDictionary(p => (string)p.Attribute("Property"), p => (string)p.Attribute("Value"));
+        var repair = Button("EtbAlreadyInstalledDlg", "Repair");
+        Assert.Equal("&Repair", (string)repair.Attribute("Text"));
+        Assert.Equal(new System.Collections.Generic.Dictionary<string, string> { ["REINSTALL"] = "ALL", ["REINSTALLMODE"] = "omus" }, Sets(repair));
+        Assert.Contains(repair.Elements(wix + "Publish"), p => (string)p.Attribute("Event") == "EndDialog" && (string)p.Attribute("Value") == "Return");
+        // Remove replaces the screen with the question (NewDialog: events after a SpawnDialog did not
+        // run once the child closed, in the Sandbox); its Remove goes on, its Cancel goes back.
+        var remove = Button("EtbAlreadyInstalledDlg", "Remove");
+        Assert.Empty(Sets(remove));
+        var removeEvent = Assert.Single(remove.Elements(wix + "Publish"));
+        Assert.Equal("NewDialog", (string)removeEvent.Attribute("Event"));
+        Assert.Equal("EtbRemoveConfirmDlg", (string)removeEvent.Attribute("Value"));
+        Assert.DoesNotContain(ui.Descendants(wix + "Publish"), p => (string)p.Attribute("Event") == "SpawnDialog" && (string)p.Attribute("Value") == "EtbRemoveConfirmDlg");
+        Assert.Equal("yes", (string)Button("EtbAlreadyInstalledDlg", "Close").Attribute("Default"));
+        Assert.Contains("Remove Endpoint Toolbelt from this device?", Texts("EtbRemoveConfirmDlg"));
+        Assert.Contains("Repair puts back missing or damaged files. Remove takes it off this device.", Texts("EtbAlreadyInstalledDlg"));
+        Assert.Contains("The app and its service are removed. Logs and each user's own data stay.", Texts("EtbRemoveConfirmDlg"));
+        var confirm = Button("EtbRemoveConfirmDlg", "Remove");
+        Assert.Equal(new System.Collections.Generic.Dictionary<string, string> { ["REMOVE"] = "ALL" }, Sets(confirm));
+        Assert.Contains(confirm.Elements(wix + "Publish"), p => (string)p.Attribute("Event") == "EndDialog" && (string)p.Attribute("Value") == "Return");
+        var cancel = Button("EtbRemoveConfirmDlg", "Cancel");
+        Assert.Equal("yes", (string)cancel.Attribute("Default"));
+        Assert.Equal("yes", (string)cancel.Attribute("Cancel"));
+        Assert.Empty(Sets(cancel));
+        var back = Assert.Single(cancel.Elements(wix + "Publish"));
+        Assert.Equal("NewDialog", (string)back.Attribute("Event"));
+        Assert.Equal("EtbAlreadyInstalledDlg", (string)back.Attribute("Value"));
+        Assert.Contains("Repairing Endpoint Toolbelt...", Texts("EtbProgressDlg"));
+        Assert.Contains("Endpoint Toolbelt is repaired.", Texts("EtbExitDlg"));
+        Assert.Contains("Endpoint Toolbelt was not repaired.", Texts("EtbFatalErrorDlg"));
+        // A repair hides the install's titles, so exactly one title shows.
+        foreach (var (dialog, id) in new[] { ("EtbProgressDlg", "TitleInstall"), ("EtbExitDlg", "TitleInstalled"), ("EtbFatalErrorDlg", "TitleInstall") })
+        {
+            Assert.EndsWith(" OR REINSTALL", (string)Button(dialog, id).Attribute("HideCondition"));
+        }
         Assert.Contains("Endpoint Toolbelt was not installed.", Texts("EtbFatalErrorDlg"));
         Assert.Contains("Your IT support can find the reason in an install log (see the admin guide).", Texts("EtbFatalErrorDlg"));
         Assert.Contains("FilesInUse", dialogs.Keys);
@@ -152,6 +190,7 @@ public class InstallSupportTests
         Assert.Equal("bit-idle.bmp", Bit("EtbAlreadyInstalledDlg"));
         Assert.Equal("bit-error.bmp", Bit("EtbFatalErrorDlg"));
         Assert.Equal("bit-attention.bmp", Bit("EtbUserExitDlg"));
+        Assert.Equal("bit-attention.bmp", Bit("EtbRemoveConfirmDlg"));
 
         // The setup never starts the app (from an elevated prompt it would run elevated): no custom
         // action on the screens, and no DoAction on any of them.

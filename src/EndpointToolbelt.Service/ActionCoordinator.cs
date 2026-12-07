@@ -25,11 +25,14 @@ public interface IResponseSink
 }
 
 /// <summary>
-/// Runs one action at a time for any user. Every request passes <see cref="RequestPolicy"/>;
-/// records go only to the requesting connection and to that user's stored result.
+/// Runs actions for every caller under the rules of <see cref="ActionConflicts"/>: at most one
+/// action that changes the device at a time, reads beside it and beside each other up to
+/// <see cref="ActionConflicts.ReadPoolSize"/>, never two runs that conflict, and up to
+/// <see cref="ActionConflicts.RunsPerCaller"/> runs per caller (never the same action twice). Every request passes <see cref="RequestPolicy"/>; records go only to the requesting
+/// connection and to that caller's stored result.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001", Justification = "One instance lives as long as the service process; _idle is an in-process event that the process exit releases.")]
-public sealed class ActionCoordinator
+public sealed partial class ActionCoordinator
 {
     /// <summary>
     /// Total size of records stored per run. All records are still streamed live. When the cap
@@ -65,6 +68,7 @@ public sealed class ActionCoordinator
     private static int Rank(EngineRecordHeader header) => header.Type switch
     {
         "progress" => string.IsNullOrEmpty(header.Severity) || header.Severity.Equals("info", StringComparison.OrdinalIgnoreCase) ? RankInfoProgress : RankOtherProgress,
+        "live" => RankInfoProgress,
         "warning" => RankWarning,
         "summary" or "restart-required" => RankClosing,
         _ => RankResult,
@@ -96,20 +100,30 @@ public sealed class ActionCoordinator
     private readonly RateLimiter _readOnlyLimiter;
     private readonly Action<ToolbeltAction> _runEnded;
 
+    /// <summary>The device readouts the service cached and when they were read, for the support package's analysis; null: none.</summary>
+    private readonly Func<(DeviceReadouts Readouts, DateTime? ReadUtc)> _deviceReadouts;
+
     /// <summary>The nonces that bind a confirmation to a shown status; the status handler issues them.</summary>
     public ConfirmationNonces Nonces { get; }
 
     private readonly object _lock = new();
     private readonly ManualResetEventSlim _idle = new(initialState: true);
-    private RunState _current;
+
+    /// <summary>The runs in progress, oldest first; at most <see cref="ActionConflicts.RunsPerCaller"/> per caller SID.</summary>
+    private readonly List<RunState> _runs = new();
     private bool _stopping;
 
-    /// <summary>State of the one run in progress. Records from a finished run are never accepted.</summary>
+    /// <summary>State of one run in progress. Records from a finished run are never accepted.</summary>
     private sealed class RunState
     {
-        public RunState(ToolbeltAction action, string runId, string sid, DateTime startedUtc, CancellationTokenSource cancellation, int interfaceIndex = 0)
+        public RunState(ToolbeltAction action, string runId, string sid, DateTime startedUtc, CancellationTokenSource cancellation, int interfaceIndex = 0,
+            string drive = null, IReadOnlyList<string> callerGroups = null, IReadOnlyList<string> closedPaths = null, bool light = false)
         {
+            ClosedPaths = closedPaths;
+            Light = light;
             InterfaceIndex = interfaceIndex;
+            Drive = drive;
+            CallerGroups = callerGroups;
             Action = action;
             RunId = runId;
             Sid = sid;
@@ -122,6 +136,16 @@ public sealed class ActionCoordinator
 
         /// <summary>The adapter the user chose for Get a new IP address; 0 for every other action.</summary>
         public int InterfaceIndex { get; }
+
+        /// <summary>Analyze disk space only: the drive letter the policy checked; null for every other action.</summary>
+        public string Drive { get; }
+
+        /// <summary>Analyze disk space only: the groups of the caller's own token; null for every other action.</summary>
+        public IReadOnlyList<string> CallerGroups { get; }
+
+        /// <summary>Analyze disk space only: the folders to measure, as the policy checked them, and the background flag.</summary>
+        public IReadOnlyList<string> ClosedPaths { get; }
+        public bool Light { get; }
         public string RunId { get; }
         public string Sid { get; }
         public DateTime StartedUtc { get; }
@@ -142,6 +166,16 @@ public sealed class ActionCoordinator
         public bool Closed { get; set; }
         public bool Finished { get; set; }
         public string ProducedFile { get; set; }
+
+        /// <summary>The caller stopped its own run (<see cref="RequestType.CancelRun"/>). Set under <see cref="Sync"/>.</summary>
+        public bool CancelledByOwner { get; set; }
+
+        /// <summary>
+        /// The result is stored; the package is still being sent or the readouts are being read
+        /// again. The run still counts for its caller and for conflicts, but no longer holds a place
+        /// in the read pool. Set under the coordinator's lock.
+        /// </summary>
+        public bool Finishing { get; set; }
     }
 
     public ActionCoordinator(
@@ -161,9 +195,11 @@ public sealed class ActionCoordinator
         ConfirmationNonces nonces = null,
         RateLimiter readOnlyLimiter = null,
         Action<ToolbeltAction> runEnded = null,
-        TimeSpan? engineRecheckDelay = null)
+        TimeSpan? engineRecheckDelay = null,
+        Func<(DeviceReadouts Readouts, DateTime? ReadUtc)> deviceReadouts = null)
     {
         _runEnded = runEnded;
+        _deviceReadouts = deviceReadouts;
         Nonces = nonces ?? new ConfirmationNonces();
         _isMultiSessionHost = isMultiSessionHost ?? (() => false);
         _packageLimiter = packageLimiter ?? new RateLimiter(TimeSpan.FromHours(1));
@@ -182,17 +218,151 @@ public sealed class ActionCoordinator
         _newRunId = newRunId ?? (() => Guid.NewGuid().ToString("N").Substring(0, 8));
     }
 
+    /// <summary>
+    /// For older callers: the run that changes the device while there is one, else the oldest
+    /// run; (null, null) when nothing runs.
+    /// </summary>
     public (ToolbeltAction? Action, DateTime? SinceUtc) GetRunning()
     {
-        lock (_lock) { return _current != null ? (_current.Action, _current.StartedUtc) : (null, (DateTime?)null); }
+        lock (_lock)
+        {
+            RunState shown = null;
+            foreach (var run in _runs)
+            {
+                if (ActionConflicts.ChangesTheDevice(run.Action)) { shown = run; break; }
+                shown ??= run;
+            }
+            return shown != null ? (shown.Action, shown.StartedUtc) : (null, (DateTime?)null);
+        }
     }
 
-    /// <summary>The caller's own result: the run in progress if it is theirs, else the stored one.</summary>
-    public LastResultInfo GetLastResult(string sid)
+    /// <summary>Every action running now, oldest first (also one that is finishing). Never says whose.</summary>
+    public List<ToolbeltAction> GetRunningActions() => GetRunningSnapshot().Actions;
+
+    /// <summary>What runs now, read under one lock: <see cref="GetRunning"/>, <see cref="GetRunningActions"/> and whether a device diagnosis runs.</summary>
+    public (ToolbeltAction? Action, DateTime? SinceUtc, List<ToolbeltAction> Actions, bool DeviceDiagnosis) GetRunningSnapshot()
     {
+        lock (_lock)
+        {
+            var (action, since) = GetRunning();
+            var actions = new List<ToolbeltAction>(_runs.Count);
+            foreach (var run in _runs) { actions.Add(run.Action); }
+            return (action, since, actions, _diagnosisRuns.Count > 0);
+        }
+    }
+
+    /// <summary>The runs in progress of this caller, oldest first. Caller holds _lock.</summary>
+    private List<RunState> RunsOf(string sid)
+    {
+        var own = new List<RunState>();
+        foreach (var run in _runs)
+        {
+            if (string.Equals(run.Sid, sid, StringComparison.OrdinalIgnoreCase)) { own.Add(run); }
+        }
+        return own;
+    }
+
+    /// <summary>
+    /// The caller's run in progress with this run ID, or without one the caller's run that started
+    /// last; null when there is none. Only the caller's own runs are looked at. Caller holds _lock.
+    /// </summary>
+    private RunState OwnRun(string sid, string runId)
+    {
+        RunState found = null;
+        foreach (var run in RunsOf(sid))
+        {
+            if (runId == null) { found = run; } // oldest first: the last one is the newest
+            else if (string.Equals(run.RunId, runId, StringComparison.Ordinal)) { return run; }
+        }
+        return found;
+    }
+
+    /// <summary>The caller's own runs in progress, oldest first, for the status (never another caller's).</summary>
+    public List<OwnRunInfo> GetOwnRuns(string sid)
+    {
+        lock (_lock)
+        {
+            var own = new List<OwnRunInfo>();
+            foreach (var run in RunsOf(sid)) { own.Add(new OwnRunInfo { Action = run.Action, RunId = run.RunId, StartedUtc = Iso(run.StartedUtc) }); }
+            return own;
+        }
+    }
+
+    /// <summary>The caller's own runs that ended within the last day and are still kept, newest first.</summary>
+    public List<OwnRunInfo> GetEndedRuns(string sid) => _results.Ended(sid, DateTime.UtcNow.AddDays(-1));
+
+    /// <summary>
+    /// Why a new run cannot start now, or null when it can; <paramref name="with"/> names the
+    /// running action it waits for, when there is one. <paramref name="requested"/> null is the
+    /// device diagnosis. Checked before the policy takes any rate-limit token. Caller holds _lock.
+    /// </summary>
+    private string BusyReason(ToolbeltAction? requested, string sid, out ToolbeltAction? with)
+    {
+        with = null;
+        // A caller runs the same action once at a time, and only so many things at once: each
+        // run is one engine process, and each has a stored result of its own.
+        var own = RunsOf(sid);
+        foreach (var run in own)
+        {
+            if (requested.HasValue && run.Action == requested.Value)
+            {
+                with = run.Action;
+                return $"Your earlier run of this action ({run.Action}) is still running. Try again when it has finished.";
+            }
+        }
+        var ownDiagnosis = DiagnosisOf(sid) != null;
+        if (ownDiagnosis && !requested.HasValue) { return "Your device diagnosis is still running. Try again when it has finished."; }
+        if (own.Count + (ownDiagnosis ? 1 : 0) >= ActionConflicts.RunsPerCaller)
+        {
+            return $"You have {ActionConflicts.RunsPerCaller} actions running. Try again when one of them has finished.";
+        }
+        var reads = _diagnosisRuns.Count;
+        foreach (var run in _runs)
+        {
+            var conflict = requested.HasValue ? ActionConflicts.Conflict(requested.Value, run.Action) : ActionConflicts.ConflictsWithDeviceDiagnosis(run.Action);
+            if (conflict)
+            {
+                with = run.Action;
+                return $"A conflicting action is still running ({run.Action}). Try again when it has finished.";
+            }
+            // A finishing run still conflicts, but its engine has ended: it holds no pool place.
+            if (!ActionConflicts.ChangesTheDevice(run.Action) && !run.Finishing) { reads++; }
+        }
+        if (requested.HasValue && _diagnosisRuns.Count > 0 && ActionConflicts.ConflictsWithDeviceDiagnosis(requested.Value))
+        {
+            return "A device diagnosis is running. Try again when it has finished.";
+        }
+        // Reads run beside each other, but only so many engines at once on the device.
+        if ((!requested.HasValue || !ActionConflicts.ChangesTheDevice(requested.Value)) && reads >= ActionConflicts.ReadPoolSize)
+        {
+            return "Several checks are running on this device now. Try again in a minute.";
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// The caller's own result: of the run with <paramref name="runId"/>, or without one of the run
+    /// that started last. A run in progress comes from memory, else the stored one. Null when the
+    /// caller has none (also for a run ID that is not one of the caller's).
+    /// </summary>
+    public LastResultInfo GetLastResult(string sid, string runId = null)
+    {
+        if (runId != null && !ResultStore.IsValidRunId(runId)) { return null; }
         RunState current;
-        lock (_lock) { current = _current; }
-        if (current != null && string.Equals(current.Sid, sid, StringComparison.OrdinalIgnoreCase))
+        lock (_lock) { current = OwnRun(sid, runId); }
+        if (current != null && runId == null)
+        {
+            // A stored run that started later (and has already ended) is the newer one; the disk is
+            // read only then, never for the run that goes on.
+            var newest = _results.Newest(sid);
+            if (newest.HasValue && !string.Equals(newest.Value.RunId, current.RunId, StringComparison.Ordinal)
+                && string.CompareOrdinal(newest.Value.StartedUtc ?? "", Iso(current.StartedUtc)) > 0)
+            {
+                var newer = _results.Load(sid, newest.Value.RunId);
+                if (newer != null && !newer.InProgress) { return newer; }
+            }
+        }
+        if (current != null)
         {
             lock (current.Sync)
             {
@@ -215,7 +385,7 @@ public sealed class ActionCoordinator
                 };
             }
         }
-        var stored = _results.Load(sid);
+        var stored = _results.Load(sid, runId);
         if (stored != null && stored.InProgress)
         {
             // Not this process's run (for example its final result could not be stored).
@@ -248,19 +418,21 @@ public sealed class ActionCoordinator
         }
     }
 
-    public bool HasLastResult(string sid)
+    public bool HasLastResult(string sid, string runId = null)
     {
+        if (runId != null) { return GetLastResult(sid, runId) != null; }
         lock (_lock)
         {
-            if (_current != null && string.Equals(_current.Sid, sid, StringComparison.OrdinalIgnoreCase)) { return true; }
+            if (RunsOf(sid).Count > 0) { return true; }
         }
         return _results.Exists(sid);
     }
 
-    public string GetStoredFile(string sid, string fileName) => _results.GetFile(sid, fileName);
+    /// <summary>The caller's stored file; with <paramref name="runId"/> only when that run produced it.</summary>
+    public string GetStoredFile(string sid, string fileName, string runId = null) => _results.GetFile(sid, fileName, runId);
 
     /// <summary>
-    /// Rejects new runs, stops a running engine and waits (bounded) until its result is stored.
+    /// Rejects new runs, stops every running engine and waits (bounded) until their results are stored.
     /// </summary>
     public void Shutdown(TimeSpan wait)
     {
@@ -268,15 +440,78 @@ public sealed class ActionCoordinator
         WaitIdle(wait);
     }
 
-    /// <summary>Rejects new runs and cancels a running engine. Does not wait.</summary>
+    /// <summary>Rejects new runs and cancels every running engine. Does not wait.</summary>
     public void BeginShutdown()
     {
+        var cancel = new List<CancellationTokenSource>();
         lock (_lock)
         {
             _stopping = true;
-            try { _current?.Cancellation.Cancel(); }
-            catch (ObjectDisposedException) { }
+            foreach (var diagnosis in _diagnosisRuns) { cancel.Add(diagnosis.Cancellation); }
+            foreach (var run in _runs) { cancel.Add(run.Cancellation); }
         }
+        // Cancelled outside the lock, so no callback on a token can hold up other requests.
+        foreach (var source in cancel)
+        {
+            try { source.Cancel(); }
+            catch (ObjectDisposedException) { } // the run ended meanwhile
+        }
+    }
+
+    /// <summary>
+    /// Stops the caller's own run (<see cref="RequestType.CancelRun"/>): the one with
+    /// <see cref="Request.RunId"/>, or without one the caller's run of <see cref="Request.Action"/>.
+    /// Only a read can be stopped: a change stopped halfway could leave the device halfway. The
+    /// run is looked up among the caller's own runs (by its SID), so nobody can stop another
+    /// caller's run, also not by its run ID, and the trusted service caller cannot stop a user's.
+    /// </summary>
+    public void CancelRun(Request request, CallerContext caller, IResponseSink sink)
+    {
+        var byId = request.RunId != null;
+        if (byId ? !ResultStore.IsValidRunId(request.RunId) : !ActionCatalog.IsDefined(request.Action))
+        {
+            sink.Send(new Response { Type = ResponseType.Rejected, Result = ResultCode.InvalidRequest, Message = byId ? "Invalid run ID." : "Unknown action." });
+            return;
+        }
+        RunState run = null;
+        lock (_lock)
+        {
+            foreach (var own in RunsOf(caller.Sid))
+            {
+                if (byId ? string.Equals(own.RunId, request.RunId, StringComparison.Ordinal) : own.Action == request.Action) { run = own; }
+            }
+        }
+        // By action the request names it; by run ID the run found does (a run ID of another caller finds nothing).
+        var action = run?.Action ?? request.Action;
+        if (ActionConflicts.ChangesTheDevice(action) && (run != null || !byId))
+        {
+            sink.Send(new Response { Type = ResponseType.Rejected, Result = ResultCode.InvalidRequest, Action = action, Message = "An action that changes the device cannot be stopped halfway." });
+            return;
+        }
+        var stopping = false;
+        if (run != null)
+        {
+            // Read with the result's own lock: a run whose result is in is not stopped any more.
+            lock (run.Sync)
+            {
+                if (!run.Finished)
+                {
+                    run.CancelledByOwner = true;
+                    stopping = true;
+                }
+            }
+        }
+        if (!stopping)
+        {
+            sink.Send(new Response { Type = ResponseType.Rejected, Result = ResultCode.NotFound, Action = byId ? null : request.Action, Message = "No such run is going on for you, or it has just finished." });
+            return;
+        }
+        try { run.Cancellation.Cancel(); }
+        catch (ObjectDisposedException) { } // it ended meanwhile; its own end says how
+        _log.Info($"Run {run.RunId}: {run.Action} stop asked by {caller.Sid}.");
+        // The stop was asked; the run's own end says how it ended (Interrupted, or its result
+        // when the engine finished before it could be stopped).
+        sink.Send(new Response { Type = ResponseType.Ack, Result = ResultCode.Accepted, Action = run.Action, RunId = run.RunId });
     }
 
     /// <summary>Waits (bounded) until no run is in progress. True when idle.</summary>
@@ -285,31 +520,33 @@ public sealed class ActionCoordinator
     public void RunAction(Request request, CallerContext caller, int otherSessions, IResponseSink sink)
     {
         var config = _config();
-        RunState run;
+        RunState run = null;
+        Response refusal = null;
+        PolicyDecision refused = null;
         lock (_lock)
         {
             if (_stopping)
             {
-                sink.Send(new Response { Type = ResponseType.Rejected, Result = ResultCode.ServiceUnavailable, Action = request.Action, Message = "The service is stopping." });
-                return;
+                refusal = new Response { Type = ResponseType.Rejected, Result = ResultCode.ServiceUnavailable, Action = request.Action, Message = "The service is stopping." };
             }
-            var decision = RequestPolicy.EvaluateRunAction(request, caller, otherSessions, config, _current?.Action, _rateLimiter,
-                _isMultiSessionHost(), _packageLimiter, Nonces, _readOnlyLimiter);
-            if (!decision.IsAccepted)
+            else
             {
-                LogRejection(request, caller, decision);
-                sink.Send(new Response { Type = ResponseType.Rejected, Result = decision.Result, Action = request.Action, Message = decision.Message });
-                return;
+                run = Admit(request, caller, otherSessions, config, out refused, out refusal);
             }
-            // The shown warning is spent by this run; a second run needs a new status.
-            if (RequestPolicy.NeedsShownWarning(ActionCatalog.Get(request.Action), otherSessions)) { Nonces.Consume(caller.Sid, request.ConfirmationNonce); }
-            run = new RunState(request.Action, _newRunId(), caller.Sid, DateTime.UtcNow, new CancellationTokenSource(), request.InterfaceIndex);
-            _current = run;
-            _idle.Reset();
+        }
+        // Logged and answered outside the lock: a log write may wait for the shared log file, and
+        // a send for a slow client.
+        if (refusal != null)
+        {
+            if (refused != null) { LogRejection(request, caller, refused); }
+            sink.Send(refusal);
+            return;
         }
 
         try
         {
+            if (request.Action == ToolbeltAction.RetryAppsAndPolicies)
+                RetryStarted?.Invoke(caller, request, run.RunId, run.StartedUtc);
             // Stored as "in progress" first, so a run cut off by a restart or an upgrade is found
             // (and reported as interrupted) when the service starts again.
             try { _results.Save(caller.Sid, run.Info); }
@@ -324,20 +561,86 @@ public sealed class ActionCoordinator
         }
         finally
         {
+            // A measurement's engine time counts toward the caller's hourly measuring time.
+            if (run.Action == ToolbeltAction.MeasureDiskSpace)
+            {
+                _readOnlyLimiter.Record(RequestPolicy.MeasureDiskTimeKey(caller.Sid), RequestPolicy.MeasureDiskTimeSteps(DateTime.UtcNow - run.StartedUtc));
+            }
             Release(run);
             run.Cancellation.Dispose();
         }
+    }
+
+    /// <summary>
+    /// Checks what runs now and the policy, and adds the run when both accept it; otherwise null
+    /// with the refusal to send. What runs is checked before the policy, which takes the rate-limit
+    /// tokens last. Caller holds _lock.
+    /// </summary>
+    private RunState Admit(Request request, CallerContext caller, int otherSessions, ServiceConfig config, out PolicyDecision refused, out Response refusal)
+    {
+        var busy = BusyReason(request.Action, caller.Sid, out var busyWith);
+        var decision = RequestPolicy.EvaluateRunAction(request, caller, otherSessions, config, busy == null ? null : busyWith, _rateLimiter,
+            _isMultiSessionHost(), _packageLimiter, Nonces, _readOnlyLimiter, busy);
+        if (!decision.IsAccepted)
+        {
+            refused = decision;
+            refusal = new Response
+            {
+                Type = ResponseType.Rejected, Result = decision.Result, Action = request.Action, Message = decision.Message,
+                BusyWith = decision.Result == ResultCode.Busy ? busyWith : null,
+            };
+            return null;
+        }
+        refused = null;
+        refusal = null;
+        // The shown warning is spent by this run; a second run needs a new status.
+        if (RequestPolicy.NeedsShownWarning(ActionCatalog.Get(request.Action), otherSessions)) { Nonces.Consume(caller.Sid, request.ConfirmationNonce); }
+        var measure = request.Action == ToolbeltAction.MeasureDiskSpace;
+        var run = new RunState(request.Action, NewUniqueRunId(), caller.Sid, DateTime.UtcNow, new CancellationTokenSource(), request.InterfaceIndex,
+            measure ? request.Drive.ToUpperInvariant() : null, measure ? caller.Groups : null,
+            measure ? new List<string>(request.ClosedPaths) : null, measure && request.Light);
+        _runs.Add(run);
+        _idle.Reset();
+        return run;
+    }
+
+    /// <summary>
+    /// The result is stored: the run gives up its place in the read pool, but still counts for its
+    /// caller (whose stored package it is still sending) and for conflicts (a change whose
+    /// readouts are being read again) until <see cref="Release"/>.
+    /// </summary>
+    private void MarkFinishing(RunState run)
+    {
+        lock (_lock) { run.Finishing = true; }
     }
 
     private void Release(RunState run)
     {
         lock (_lock)
         {
-            if (ReferenceEquals(_current, run))
-            {
-                _current = null;
-                _idle.Set();
-            }
+            if (_runs.Remove(run)) { SetIdleIfNothingRuns(); }
+        }
+    }
+
+    /// <summary>Caller holds _lock.</summary>
+    private void SetIdleIfNothingRuns()
+    {
+        if (_runs.Count == 0 && _diagnosisRuns.Count == 0) { _idle.Set(); }
+    }
+
+    /// <summary>
+    /// A run ID no run in progress has: each run's work folder and records are keyed by it, and
+    /// several runs go on at once. Caller holds _lock.
+    /// </summary>
+    private string NewUniqueRunId()
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            var id = _newRunId();
+            var taken = false;
+            foreach (var run in _runs) { taken |= string.Equals(run.RunId, id, StringComparison.OrdinalIgnoreCase); }
+            foreach (var diagnosis in _diagnosisRuns) { taken |= string.Equals(diagnosis.RunId, id, StringComparison.OrdinalIgnoreCase); }
+            if (!taken || attempt >= 16) { return id; }
         }
     }
 
@@ -405,9 +708,26 @@ public sealed class ActionCoordinator
                 // caller the console user or nobody.
                 CallerSid = caller.ScopeSid,
                 InterfaceIndex = run.InterfaceIndex,
+                Drive = run.Drive,
+                CallerGroups = run.CallerGroups == null ? null : new List<string>(run.CallerGroups),
+                ClosedPaths = run.ClosedPaths == null ? null : new List<string>(run.ClosedPaths),
+                Light = run.Light,
                 // The engine fills the name cache from the IME's policy lines it reads.
                 AppNameCache = _paths.AppNameCacheFile,
             };
+            if (run.Action == ToolbeltAction.CollectDiag && _deviceReadouts != null)
+            {
+                // The package's analysis explains the device with them; a read that fails leaves them out.
+                try
+                {
+                    var (readouts, readUtc) = _deviceReadouts();
+                    // Only the parts the analysis uses: the device settings and the clock.
+                    if (readouts != null) { readouts = new DeviceReadouts { Compliance = readouts.Compliance, Clock = readouts.Clock }; }
+                    engineRequest.DeviceReadouts = readouts;
+                    engineRequest.DeviceReadoutsUtc = readouts == null ? null : readUtc?.ToString("o", CultureInfo.InvariantCulture);
+                }
+                catch (Exception ex) { _log.Warn($"Run {run.RunId}: the device readouts were not added: {ex.Message}"); }
+            }
             File.WriteAllBytes(requestFile, MessageFraming.Serialize(engineRequest));
 
             var startInfo = EngineLaunch.Create(_paths.EngineExecutable, run.Action, requestFile, tempFolder, info.TimeLimit);
@@ -432,8 +752,12 @@ public sealed class ActionCoordinator
                     Finish(run, caller, sink, ResultCode.EngineTimeout, null, null,
                         "The action reached its time limit and was stopped. Windows servicing may still be running in the background.");
                     return;
+                case EngineOutcome.Cancelled when run.CancelledByOwner && !_stopping:
+                    // The caller stopped its own read.
+                    Finish(run, caller, sink, ResultCode.Interrupted, null, null, "Stopped at your request. Nothing was changed.");
+                    return;
                 case EngineOutcome.Cancelled:
-                    // Only Shutdown cancels a run: the device restarts or the product is updated.
+                    // Shutdown cancels a run: the device restarts or the product is updated.
                     Finish(run, caller, sink, ResultCode.Interrupted, null, null, "The service stopped while the action was running.");
                     return;
             }
@@ -447,7 +771,9 @@ public sealed class ActionCoordinator
 
             if (storedName != null)
             {
-                try { SendFile(sink, _results.GetFile(caller.Sid, storedName), storedName, run.RunId, storedHash); }
+                // Released before the last message, so the client's next request (often at once) is
+                // not refused as its own run.
+                try { SendFile(sink, _results.GetFile(caller.Sid, storedName, run.RunId), storedName, run.RunId, storedHash, () => Release(run)); }
                 catch (Exception ex) { _log.Warn($"Run {run.RunId}: sending the package failed: {ex.Message}"); }
             }
         }
@@ -540,7 +866,7 @@ public sealed class ActionCoordinator
             {
                 hash = ToHex(sha.ComputeHash(stream));
             }
-            _results.StoreFile(sid, source, name);
+            _results.StoreFile(sid, source, name, runId);
             return name;
         }
         catch (Exception ex)
@@ -552,7 +878,8 @@ public sealed class ActionCoordinator
     }
 
     /// <summary>Streams a stored file to the client: FileStart, chunks, FileEnd.</summary>
-    public static void SendFile(IResponseSink sink, string path, string name, string runId, string knownHash = null)
+    /// <param name="beforeEnd">Called once every chunk is sent, before FileEnd.</param>
+    public static void SendFile(IResponseSink sink, string path, string name, string runId, string knownHash = null, Action beforeEnd = null)
     {
         if (path == null) { return; }
         using var stream = FileSystemSafety.OpenReadNoFollow(path);
@@ -570,11 +897,12 @@ public sealed class ActionCoordinator
         {
             if (!sink.Send(new Response { Type = ResponseType.FileChunk, RunId = runId, Data = Convert.ToBase64String(buffer, 0, read) })) { return; }
         }
+        beforeEnd?.Invoke();
         sink.Send(new Response { Type = ResponseType.FileEnd, RunId = runId, FileName = name });
     }
 
     /// <summary>
-    /// Stores the result and frees the worker, then tells the client. Runs at most once per run,
+    /// Stores the result and frees the run's place, then tells the client. Runs at most once per run,
     /// so a later failure (for example while sending the package) cannot overwrite the result.
     /// </summary>
     private void Finish(RunState run, CallerContext caller, IResponseSink sink, ResultCode result, int? exitCode, string fileName, string message, string fileHash = null)
@@ -614,8 +942,9 @@ public sealed class ActionCoordinator
             }
         }
 
-        // Other users must not see "busy" while this user's package downloads.
-        Release(run);
+        // Others may use its place in the read pool now; it still counts for its caller and for
+        // conflicts until the readouts are read again and its package is sent.
+        MarkFinishing(run);
 
         // The device's readouts are read again before the end is reported, so the app's checks
         // after the run show the device as the run left it (not a cached answer from before it).
@@ -636,15 +965,14 @@ public sealed class ActionCoordinator
             ok ? EventLogEntryType.Information : EventLogEntryType.Warning,
             text);
 
+        // Without a package nothing of the run is left to do: released before the client hears the
+        // end, so its next request (often at once) is not refused as its own run.
+        if (fileName == null) { Release(run); }
         sink.Send(new Response { Type = ResponseType.Completed, Result = result, ExitCode = exitCode, RunId = final.RunId, Action = final.Action, FileName = fileName, Message = message });
     }
 
     /// <summary>An action that may change what the readouts show (not a read-only diagnosis or a support package).</summary>
-    internal static bool ChangesTheDevice(ToolbeltAction action)
-    {
-        var info = ActionCatalog.Get(action);
-        return !info.ReadOnly && !info.ProducesFile;
-    }
+    internal static bool ChangesTheDevice(ToolbeltAction action) => ActionConflicts.ChangesTheDevice(action);
 
     private void LogRejection(Request request, CallerContext caller, PolicyDecision decision)
     {

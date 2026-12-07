@@ -30,6 +30,17 @@ public enum RequestType
     /// during an upgrade), so the app can close itself.
     /// </summary>
     Watch = 5,
+    StartDiagnosis = 6,
+    GetDiagnosis = 7,
+    GetEvidence = 8,
+
+    /// <summary>
+    /// Stops the caller's own run of <see cref="Request.Action"/> while it goes on: a read (a check,
+    /// the disk measurement or the support package) only, never a change. Another caller's run,
+    /// also a user's run for the trusted service caller, is never found. An addition: an older
+    /// service refuses the unknown request.
+    /// </summary>
+    CancelRun = 9,
 }
 
 public enum ResponseType
@@ -45,6 +56,8 @@ public enum ResponseType
     LastResult = 9,
     Ack = 10,
     ShuttingDown = 11,
+    Diagnosis = 12,
+    EvidencePage = 13,
 }
 
 [DataContract]
@@ -81,6 +94,44 @@ public sealed class Request
     /// action it does not know); 0 for every other action.
     /// </summary>
     [DataMember(Order = 9)] public int InterfaceIndex { get; set; }
+    [DataMember(Order = 10, EmitDefaultValue = false)] public string Depth { get; set; }
+    [DataMember(Order = 11, EmitDefaultValue = false)] public string AnalysisId { get; set; }
+    [DataMember(Order = 12, EmitDefaultValue = false)] public bool Reuse { get; set; }
+    [DataMember(Order = 13, EmitDefaultValue = false)] public string SubjectKey { get; set; }
+    [DataMember(Order = 14, EmitDefaultValue = false)] public List<string> EventIds { get; set; }
+    [DataMember(Order = 15, EmitDefaultValue = false)] public string Cursor { get; set; }
+
+    /// <summary>
+    /// <see cref="ToolbeltAction.MeasureDiskSpace"/> only: the letter of the drive to measure
+    /// ("C"), a single letter and nothing else. The engine measures only a fixed local drive it
+    /// finds itself under this letter. An addition: an older service ignores it (and refuses the
+    /// action it does not know); empty for every other action.
+    /// </summary>
+    [DataMember(Order = 16, EmitDefaultValue = false)] public string Drive { get; set; }
+
+    /// <summary>
+    /// <see cref="ToolbeltAction.MeasureDiskSpace"/> only: the folders on <see cref="Drive"/> the
+    /// app's own scan could not open, as full paths, at most <see cref="MeasurePaths.MaxPerRequest"/>
+    /// (see <see cref="MeasurePaths"/>). The engine measures only these, and only one it reaches from
+    /// the drive's root through folders the caller may list, without passing a link, and that the
+    /// caller may not list itself. Null for every other action.
+    /// </summary>
+    [DataMember(Order = 34, EmitDefaultValue = false)] public List<string> ClosedPaths { get; set; }
+
+    /// <summary>
+    /// <see cref="ToolbeltAction.MeasureDiskSpace"/> only: measure in the background, at the lowest
+    /// priority Windows gives a process for its processor, disk and memory use. False for every other action.
+    /// </summary>
+    [DataMember(Order = 35, EmitDefaultValue = false)] public bool Light { get; set; }
+
+    /// <summary>
+    /// <see cref="RequestType.GetLastResult"/> and <see cref="RequestType.CancelRun"/>: the run of
+    /// the caller's own that is meant (the run ID the service gave it when it accepted it). Only the
+    /// caller's own runs are looked up; a run ID of anyone else finds nothing. Null: the run that
+    /// started last (GetLastResult) or the caller's run of <see cref="Action"/> (CancelRun), as an
+    /// older app asks. An addition: an older service ignores it.
+    /// </summary>
+    [DataMember(Order = 42, EmitDefaultValue = false)] public string RunId { get; set; }
 }
 
 [DataContract]
@@ -107,6 +158,16 @@ public sealed class Response
 
     /// <summary>Plain-language detail for rejections and errors. Never contains other users' data.</summary>
     [DataMember(Order = 13)] public string Message { get; set; }
+    [DataMember(Order = 14, EmitDefaultValue = false)] public string AnalysisId { get; set; }
+    [DataMember(Order = 15, EmitDefaultValue = false)] public DiagnosisAnalysis Diagnosis { get; set; }
+    [DataMember(Order = 16, EmitDefaultValue = false)] public DiagnosisEvidencePage EvidencePage { get; set; }
+
+    /// <summary>
+    /// With <see cref="ResultCode.Busy"/>: the running action the request may not run beside (see
+    /// <see cref="ActionConflicts"/>); null when the caller's own run or the number of reads
+    /// running was the reason. Never says whose run it is. An addition: an older service leaves it null.
+    /// </summary>
+    [DataMember(Order = 40, EmitDefaultValue = false)] public ToolbeltAction? BusyWith { get; set; }
 }
 
 [DataContract]
@@ -115,7 +176,10 @@ public sealed class StatusInfo
     [DataMember(Order = 1)] public int ProtocolVersion { get; set; }
     [DataMember(Order = 2)] public string ServiceVersion { get; set; }
 
-    /// <summary>Action currently running for any user, or null. Never says which user.</summary>
+    /// <summary>
+    /// For older callers: the action that changes the device while one runs, else the oldest run,
+    /// or null. Never says which user. <see cref="RunningActions"/> has every run.
+    /// </summary>
     [DataMember(Order = 3)] public ToolbeltAction? RunningAction { get; set; }
     [DataMember(Order = 4)] public string RunningSinceUtc { get; set; }
 
@@ -211,6 +275,42 @@ public sealed class StatusInfo
     /// request unless the user switched the check on.
     /// </summary>
     [DataMember(Order = 32)] public bool? UpdateCheck { get; set; }
+    [DataMember(Order = 33, EmitDefaultValue = false)] public string DiagnosisSchemaVersion { get; set; }
+
+    /// <summary>
+    /// Every action running on the device now, oldest first, for any caller; never says whose.
+    /// Several reads may run at once, beside at most one action that changes the device (see
+    /// <see cref="ActionConflicts"/>). An addition: an older service leaves it null, and then only
+    /// <see cref="RunningAction"/> says what runs.
+    /// </summary>
+    [DataMember(Order = 40, EmitDefaultValue = false)] public List<ToolbeltAction> RunningActions { get; set; }
+
+    /// <summary>A device diagnosis is running (it is not an action, so it is not in <see cref="RunningActions"/>).</summary>
+    [DataMember(Order = 41, EmitDefaultValue = false)] public bool DeviceDiagnosisRunning { get; set; }
+
+    /// <summary>
+    /// The caller's own runs in progress, oldest first (a caller may have up to
+    /// <see cref="ActionConflicts.RunsPerCaller"/>). Only the caller's own: another user's run is
+    /// never named here. An addition: an older service leaves it null, and runs one thing per caller
+    /// (<see cref="LastResultAction"/> while <see cref="LastResultInProgress"/>).
+    /// </summary>
+    [DataMember(Order = 42, EmitDefaultValue = false)] public List<OwnRunInfo> OwnRuns { get; set; }
+
+    /// <summary>
+    /// The caller's own runs that ended recently (started within the last day) and whose results
+    /// are still kept, newest first, so a reopened app can offer the results it did not show. Only
+    /// the caller's own. An addition: an older service leaves it null.
+    /// </summary>
+    [DataMember(Order = 43, EmitDefaultValue = false)] public List<OwnRunInfo> EndedRuns { get; set; }
+}
+
+/// <summary>One run of the caller's own that goes on now.</summary>
+[DataContract]
+public sealed class OwnRunInfo
+{
+    [DataMember(Order = 1)] public ToolbeltAction Action { get; set; }
+    [DataMember(Order = 2)] public string RunId { get; set; }
+    [DataMember(Order = 3)] public string StartedUtc { get; set; }
 }
 
 /// <summary>
@@ -350,11 +450,11 @@ public sealed class ProfileErrorsReadout
     [DataMember(Order = 9)] public List<System.DateTime> SettingTimes { get; set; } = new();
 
     /// <summary>
-    /// Failed commands on an Office installation (the Office CSP) whose own status on the device says
-    /// it succeeded: the MDM client sends the installation again and logs an error, while Microsoft 365
-    /// Apps is installed. Not counted in <see cref="Errors"/>; 0 from an older service.
+    /// Errors and warnings on a Microsoft 365 Apps installation (the Office CSP's Installation node). Office is
+    /// an app, so the app diagnosis judges these with the installation's own status; they are not counted in
+    /// <see cref="Errors"/> or <see cref="Warnings"/> and name no setting. 0 from an older service.
     /// </summary>
-    [DataMember(Order = 10)] public int AlreadySucceeded { get; set; }
+    [DataMember(Order = 11)] public int OfficeInstallation { get; set; }
 }
 
 /// <summary>The Intune enrollment's scheduled tasks.</summary>

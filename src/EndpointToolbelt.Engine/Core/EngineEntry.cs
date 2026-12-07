@@ -36,6 +36,8 @@ public static class ActionHandlers
         [nameof(ToolbeltAction.CheckWindowsUpdate)] = new Actions.CheckWindowsUpdateHandler(),
         // The read-only check of what Microsoft Defender detected or blocked.
         [nameof(ToolbeltAction.CheckDefenderBlocks)] = new Actions.CheckDefenderBlocksHandler(),
+        // The read-only sizes of the folders the caller may not open, for Analyze disk space.
+        [nameof(ToolbeltAction.MeasureDiskSpace)] = new Actions.MeasureDiskSpaceHandler(),
     };
 }
 
@@ -62,6 +64,11 @@ public static class EngineEntry
         var error = Console.Error;
         try
         {
+            if (args?.Length == 2 && args[0] == Diagnosis.DiagnosisWorker.Switch)
+            {
+                using var diagnosisOut = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false));
+                return Diagnosis.DiagnosisWorker.Run(args[1], diagnosisOut);
+            }
             // The Windows Update worker (started only by this engine for one API call).
             if (args != null && args.Length > 0 && args[0] == WindowsUpdate.WuWorker.Switch)
             {

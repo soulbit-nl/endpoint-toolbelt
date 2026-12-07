@@ -11,7 +11,9 @@
              word in an outlined badge. The detail and what the check means show only when the row is
              opened (click, Enter or Space; the row is an expandable list item). Home and the problem paths use it. -->
         <DataTemplate x:Key="HealthRowTemplate">
-            <ui:AccessibleRow Focusable="True" FocusVisualStyle="{StaticResource FocusOutline}" Padding="0,4" Background="Transparent" Cursor="Hand"
+            <!-- On a wide window Home's open row is marked by an accent bar on its left; its detail shows on the right. -->
+            <ui:AccessibleRow Focusable="True" FocusVisualStyle="{StaticResource FocusOutline}" Padding="{Binding RowPadding}" Background="Transparent" Cursor="Hand"
+                    BorderBrush="{DynamicResource AccentBackground}" BorderThickness="{Binding MarkThickness}"
                     AutomationProperties.Name="{Binding AccessibleName}" AutomationProperties.HelpText="{Binding Hint}">
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -84,8 +86,10 @@
         </Grid.ColumnDefinitions>
 
         <!-- Main column (one frame for every page, at every size): the tabs at the top, the page in a
-             centered column of at most ContentMaxWidth, and the footer, one below the other. A larger or
-             maximized window only adds margin beside the column; no page switches to a second layout.
+             centered column of at most ContentMaxWidth, and the footer, one below the other. A larger window
+             only adds margin beside the column, until the page area reaches WideLayout's breakpoint: from there
+             Home, the app path, For IT support and Analyze disk space use a wider column with the list and its
+             detail side by side; every other page keeps its one readable column.
              The window keeps one size whatever the page; a page taller than the window scrolls
              inside it, and the footer stays at the bottom. -->
         <Grid x:Name="MainGrid" Grid.Column="0">
@@ -123,12 +127,31 @@
                      focusable, no name; its automation element is in the raw view only, for tests. -->
                 <ui:HelperCharacter x:Name="Mascot" Width="{StaticResource MascotSize}" Height="{StaticResource MascotSize}" Margin="0,12,24,0"
                                     HorizontalAlignment="Right" VerticalAlignment="Top" Panel.ZIndex="1" />
-                <StackPanel x:Name="PageStack" Margin="{StaticResource PageMargin}">
+                <!-- The pages, one at a time, below a problem path's header (its own row). The page's row takes the
+                     height the window shows, so a page with a list and its detail side by side (a wide window) fills it. -->
+                <Grid x:Name="PageStack" Margin="{StaticResource PageMargin}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
 
                 <!-- Home (calmer, in this order): one clear status in plain words as the page's title
                      with at most one primary step, the device health as a count with Show all, the problems as
                      rows, and a line for when a person is needed. No technical words on this first screen. -->
-                <StackPanel x:Name="HomePage">
+                <!-- One column on the default window. On a wide window (WideLayout) the status and the health checks
+                     are on the left and the rest on the right: the chosen check's detail at the top (a health row opens
+                     there instead of below its line), then the problems and the line for a person, as in one column. -->
+                <Grid x:Name="HomePage" Grid.Row="1">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="0" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <ui:ScrollPane x:Name="HomeMainPane">
+                    <StackPanel x:Name="HomeMain">
                     <!-- Show all opens Device health as a view of its own under Home's tab: Back (Alt+Left,
                          Backspace) and its title beside the mascot; the rest of Home is hidden until Back. -->
                     <StackPanel x:Name="HealthViewHeader" Margin="{StaticResource BesideMascot}" MinHeight="{StaticResource MascotSize}" Visibility="Collapsed">
@@ -161,6 +184,9 @@
                         <Button x:Name="RefreshButton" Style="{StaticResource SecondaryButton}" Content="Ch_eck this PC again" Click="OnRefresh"
                                 AutomationProperties.Name="Check this PC again: device health"
                                 AutomationProperties.HelpText="Runs the device health checks again. Nothing on this device is changed." />
+                        <Button x:Name="AnalyzeDiskButton" Style="{StaticResource SecondaryButton}" Content="Analyze disk _space" Click="OnAnalyzeDisk"
+                                AutomationProperties.AutomationId="AnalyzeDiskButton"
+                                AutomationProperties.HelpText="Shows which folders and files take the most space. Nothing on this device is changed." />
                         <Button x:Name="ReviewAppsLink" Style="{StaticResource LinkButton}" Content="Check my _apps" VerticalAlignment="Center" Margin="4,0,0,8"
                                 Click="OnReviewApps" AutomationProperties.Name="Check my apps"
                                 AutomationProperties.HelpText="Checks the apps on this device without changing anything, and shows each one's next step." />
@@ -176,6 +202,16 @@
                                            VerticalAlignment="Center" AutomationProperties.AutomationId="HealthVerdict" />
                                 <TextBlock x:Name="HealthCardTitle" Text="Device health" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
                             </DockPanel>
+                            <!-- The work apps that need attention but no step from the user now (they wait, or only IT
+                                 support can help): a calm line with no severity, and Review to see them. Collapsed when there are none. -->
+                            <WrapPanel x:Name="CalmAppsLine" Margin="0,2,0,0" Visibility="Collapsed">
+                                <TextBlock x:Name="CalmAppsText" FontSize="12" Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center"
+                                           AutomationProperties.AutomationId="CalmAppsText" />
+                                <TextBlock Text="&#x00A0;·&#x00A0;" FontSize="12" Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center" />
+                                <Button x:Name="CalmAppsLink" Style="{StaticResource LinkButton}" Content="Review" FontSize="12" VerticalAlignment="Center" Margin="0" Click="OnReviewCalmApps"
+                                        AutomationProperties.AutomationId="CalmAppsLink" AutomationProperties.Name="Review the work apps that need attention"
+                                        AutomationProperties.HelpText="Checks the apps on this device without changing anything, and shows each one's next step." />
+                            </WrapPanel>
                             <!-- Collapsed until Show all, and until the first check is in: an empty list has no size, which assistive technology reports as an error. -->
                             <ui:AccessibleList x:Name="HealthList" Background="Transparent" ItemTemplate="{StaticResource HealthRowTemplate}" Visibility="Collapsed" Margin="0,6,0,0"
                                                AutomationProperties.Name="Device health checks" Focusable="False" />
@@ -191,6 +227,33 @@
                         </StackPanel>
                     </Border>
 
+                    </StackPanel>
+                    </ui:ScrollPane>
+
+                    <ui:ScrollPane x:Name="HomeSidePane" Grid.Row="1">
+                    <StackPanel x:Name="HomeSide">
+                    <!-- Wide only: the health check opened on the left, its detail and what it means, and its fix.
+                         Collapsed while no check is open, and always in one column (the row opens below its line there). -->
+                    <Border x:Name="HealthDetailCard" Style="{StaticResource Card}" Margin="0,0,0,8" Visibility="Collapsed"
+                            AutomationProperties.AutomationId="HealthDetailCard">
+                        <StackPanel>
+                            <DockPanel>
+                                <Border x:Name="HealthDetailBadge" DockPanel.Dock="Right" BorderThickness="1" CornerRadius="{StaticResource ControlRadius}" Padding="6,1" Margin="10,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock x:Name="HealthDetailWord" FontSize="11" FontWeight="Bold" AutomationProperties.AutomationId="HealthDetailWord" />
+                                </Border>
+                                <TextBlock x:Name="HealthDetailTitle" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"
+                                           AutomationProperties.AutomationId="HealthDetailTitle" />
+                            </DockPanel>
+                            <TextBlock x:Name="HealthDetailText" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextMuted}" Margin="0,6,0,0"
+                                       AutomationProperties.AutomationId="HealthDetailText" />
+                            <TextBlock x:Name="HealthDetailHint" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextMuted}" Margin="0,4,0,0"
+                                       AutomationProperties.AutomationId="HealthDetailHint" />
+                            <!-- The same fix as the row's link: its tool's own button, with its rules and confirmations. -->
+                            <Button x:Name="HealthDetailFix" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left" Margin="0,10,0,0" Click="OnHealthFix"
+                                    AutomationProperties.AutomationId="HealthDetailFix" />
+                        </StackPanel>
+                    </Border>
+
                     <!-- The four most common problems as the same rows as Choose a problem (icon and title);
                          they open the same paths. -->
                     <!-- More problems on the heading's line (no extra height) opens Choose a problem. -->
@@ -203,28 +266,28 @@
                         <Button x:Name="HomeAppTile" Style="{StaticResource HomeTileButton}" Click="OnProblemApp"
                                 AutomationProperties.Name="An app from Company Portal won't install" AutomationProperties.HelpText="Checks what was recorded for each app on this device, without changing anything.">
                             <DockPanel>
-                                <Path Style="{StaticResource StrokeIcon}" Data="{StaticResource IconAppInstall}" Margin="0,0,10,0" />
+                                <Path Style="{StaticResource StrokeIcon}" Stroke="{DynamicResource TileIconApps}" Data="{StaticResource IconAppInstall}" Margin="0,0,10,0" />
                                 <TextBlock Text="App won't install" Style="{StaticResource HomeTileLabel}" FontWeight="SemiBold" ToolTip="An app from Company Portal won't install" />
                             </DockPanel>
                         </Button>
                         <Button x:Name="HomeSignInTile" Style="{StaticResource HomeTileButton}" Click="OnProblemSignIn"
                                 AutomationProperties.Name="Teams or Office keeps asking me to sign in" AutomationProperties.HelpText="Your work account, the clock and the connection to the sign-in service.">
                             <DockPanel>
-                                <Path Style="{StaticResource StrokeIcon}" Data="{StaticResource IconPerson}" Margin="0,0,10,0" />
+                                <Path Style="{StaticResource StrokeIcon}" Stroke="{DynamicResource TileIconSignIn}" Data="{StaticResource IconPerson}" Margin="0,0,10,0" />
                                 <TextBlock Text="Keeps asking to sign in" Style="{StaticResource HomeTileLabel}" FontWeight="SemiBold" ToolTip="Teams or Office keeps asking me to sign in" />
                             </DockPanel>
                         </Button>
                         <Button x:Name="HomeConnectTile" Style="{StaticResource HomeTileButton}" Click="OnProblemConnect"
                                 AutomationProperties.Name="No internet, or work apps can't connect" AutomationProperties.HelpText="Whether this device reaches the work services it needs, directly and through a proxy.">
                             <DockPanel>
-                                <Path Style="{StaticResource StrokeIcon}" Data="{StaticResource IconConnect}" Margin="0,0,10,0" />
+                                <Path Style="{StaticResource StrokeIcon}" Stroke="{DynamicResource TileIconNetwork}" Data="{StaticResource IconConnect}" Margin="0,0,10,0" />
                                 <TextBlock Text="Can't connect" Style="{StaticResource HomeTileLabel}" FontWeight="SemiBold" ToolTip="No internet, or work apps can't connect" />
                             </DockPanel>
                         </Button>
                         <Button x:Name="HomeUpdateTile" Style="{StaticResource HomeTileButton}" Click="OnProblemUpdate"
                                 AutomationProperties.Name="Windows Update keeps failing" AutomationProperties.HelpText="Free disk space, a pending restart and Repair Windows Update.">
                             <DockPanel>
-                                <Path Style="{StaticResource StrokeIcon}" Data="{StaticResource IconUpdate}" Margin="0,0,10,0" />
+                                <Path Style="{StaticResource StrokeIcon}" Stroke="{DynamicResource TileIconWindows}" Data="{StaticResource IconUpdate}" Margin="0,0,10,0" />
                                 <TextBlock Text="Windows Update fails" Style="{StaticResource HomeTileLabel}" FontWeight="SemiBold" ToolTip="Windows Update keeps failing" />
                             </DockPanel>
                         </Button>
@@ -256,13 +319,15 @@
                         </WrapPanel>
                         </StackPanel>
                     </Border>
-                </StackPanel>
+                    </StackPanel>
+                    </ui:ScrollPane>
+                </Grid>
 
                 <!-- Choose a problem (one consistent page): every problem is a row of the same kind,
                      with an icon, a title and a one-line subtitle, from most to least common; one column at
                      every size. Each row's automation name is "<title>. <subtitle>".
                      No orange links: orange reads as a warning elsewhere. -->
-                <StackPanel x:Name="ProblemsPage" Visibility="Collapsed">
+                <StackPanel x:Name="ProblemsPage" Grid.Row="1" Visibility="Collapsed">
                     <!-- The page's title and its one line, beside the mascot. -->
                     <StackPanel x:Name="ProblemsHeader" Margin="{StaticResource BesideMascot}" MinHeight="{StaticResource MascotSize}">
                         <TextBlock Text="Choose a problem" Style="{StaticResource PageTitle}" />
@@ -273,7 +338,7 @@
                                 AutomationProperties.Name="An app from Company Portal won't install. Stuck, failed, or not in the list"
                                 AutomationProperties.HelpText="Checks what was recorded for each app on this device, without changing anything, and gives each one its next step.">
                             <DockPanel>
-                                <Path Style="{StaticResource StrokeIcon}" Data="{StaticResource IconAppInstall}" Margin="0,0,10,0" />
+                                <Path Style="{StaticResource StrokeIcon}" Stroke="{DynamicResource TileIconApps}" Data="{StaticResource IconAppInstall}" Margin="0,0,10,0" />
                                 <StackPanel VerticalAlignment="Center">
                                     <AccessText Text="An app from Company Portal _won't install" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                     <TextBlock Text="Stuck, failed, or not in the list" Style="{StaticResource ProblemSubtitle}" />
@@ -284,7 +349,7 @@
                                 AutomationProperties.Name="Teams or Office keeps asking me to sign in. Or says your work account has a problem"
                                 AutomationProperties.HelpText="Your work account, the clock and the connection to the sign-in service.">
                             <DockPanel>
-                                <Path Style="{StaticResource StrokeIcon}" Data="{StaticResource IconPerson}" Margin="0,0,10,0" />
+                                <Path Style="{StaticResource StrokeIcon}" Stroke="{DynamicResource TileIconSignIn}" Data="{StaticResource IconPerson}" Margin="0,0,10,0" />
                                 <StackPanel VerticalAlignment="Center">
                                     <AccessText Text="Teams or Office keeps asking me to _sign in" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                     <TextBlock Text="Or says your work account has a problem" Style="{StaticResource ProblemSubtitle}" />
@@ -295,7 +360,7 @@
                                 AutomationProperties.Name="No internet, or work apps can't connect. Wi-Fi, network cable, or Teams and Outlook stay offline"
                                 AutomationProperties.HelpText="Check Microsoft connections: device management, work account sign-in, device registration, download optimization and Outlook on the web.">
                             <DockPanel>
-                                <Path Style="{StaticResource StrokeIcon}" Data="{StaticResource IconConnect}" Margin="0,0,10,0" />
+                                <Path Style="{StaticResource StrokeIcon}" Stroke="{DynamicResource TileIconNetwork}" Data="{StaticResource IconConnect}" Margin="0,0,10,0" />
                                 <StackPanel VerticalAlignment="Center">
                                     <AccessText Text="No internet, or work apps can't co_nnect" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                     <TextBlock Text="Wi-Fi, network cable, or Teams and Outlook stay offline" Style="{StaticResource ProblemSubtitle}" />
@@ -307,7 +372,7 @@
                                 AutomationProperties.Name="An Office app closes right after it opens. Word, Excel, Outlook (classic), PowerPoint"
                                 AutomationProperties.HelpText="Start an Office app in safe mode, without add-ins and with default settings, to see whether it works that way.">
                             <DockPanel>
-                                <Path Style="{StaticResource StrokeIcon}" Data="{StaticResource IconDocument}" Margin="0,0,10,0" />
+                                <Path Style="{StaticResource StrokeIcon}" Stroke="{DynamicResource TileIconMicrosoft365}" Data="{StaticResource IconDocument}" Margin="0,0,10,0" />
                                 <StackPanel VerticalAlignment="Center">
                                     <TextBlock Text="An Office app closes right after it opens" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                     <TextBlock Text="Word, Excel, Outlook (classic), PowerPoint" Style="{StaticResource ProblemSubtitle}" />
@@ -319,7 +384,7 @@
                                 AutomationProperties.Name="OneDrive doesn't sync. Files stay on &quot;pending&quot; or show red crosses"
                                 AutomationProperties.HelpText="How to resume a paused OneDrive, and Reset OneDrive, which makes every account sync again from the start.">
                             <DockPanel>
-                                <Path Style="{StaticResource StrokeIcon}" Data="{StaticResource IconCloud}" Margin="0,0,10,0" />
+                                <Path Style="{StaticResource StrokeIcon}" Stroke="{DynamicResource TileIconMicrosoft365}" Data="{StaticResource IconCloud}" Margin="0,0,10,0" />
                                 <StackPanel VerticalAlignment="Center">
                                     <TextBlock Text="OneDrive doesn't sync" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                     <TextBlock Text="Files stay on &quot;pending&quot; or show red crosses" Style="{StaticResource ProblemSubtitle}" />
@@ -331,7 +396,7 @@
                                 AutomationProperties.Name="My device is blocked or 'not compliant'. Company Portal or a sign-in says it doesn't meet requirements"
                                 AutomationProperties.HelpText="Reads the settings compliance policies usually check on this device and gives each one that is off its next step. It cannot see the compliance verdict.">
                             <DockPanel>
-                                <Path Style="{StaticResource StrokeIcon}" Data="{StaticResource IconShield}" Margin="0,0,10,0" />
+                                <Path Style="{StaticResource StrokeIcon}" Stroke="{DynamicResource TileIconDefender}" Data="{StaticResource IconShield}" Margin="0,0,10,0" />
                                 <StackPanel VerticalAlignment="Center">
                                     <TextBlock Text="My device is blocked or 'not compliant'" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                     <TextBlock Text="Company Portal or a sign-in says it doesn't meet requirements" Style="{StaticResource ProblemSubtitle}" />
@@ -342,7 +407,7 @@
                                 AutomationProperties.Name="Windows Update keeps failing. Or the same update comes back every time"
                                 AutomationProperties.HelpText="Free disk space, a pending restart and Repair Windows Update.">
                             <DockPanel>
-                                <Path Style="{StaticResource StrokeIcon}" Data="{StaticResource IconUpdate}" Margin="0,0,10,0" />
+                                <Path Style="{StaticResource StrokeIcon}" Stroke="{DynamicResource TileIconWindows}" Data="{StaticResource IconUpdate}" Margin="0,0,10,0" />
                                 <StackPanel VerticalAlignment="Center">
                                     <AccessText Text="Windows _Update keeps failing" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                     <TextBlock Text="Or the same update comes back every time" Style="{StaticResource ProblemSubtitle}" />
@@ -354,7 +419,7 @@
                                 AutomationProperties.Name="A window is off the screen. After undocking or using another monitor"
                                 AutomationProperties.HelpText="An app is on the taskbar but its window is off-screen, for example after undocking: choose it and bring it back onto your screen.">
                             <DockPanel>
-                                <Path Style="{StaticResource StrokeIcon}" Data="{StaticResource IconWindow}" Margin="0,0,10,0" />
+                                <Path Style="{StaticResource StrokeIcon}" Stroke="{DynamicResource TileIconWindows}" Data="{StaticResource IconWindow}" Margin="0,0,10,0" />
                                 <StackPanel VerticalAlignment="Center">
                                     <TextBlock Text="A window is off the screen" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                     <TextBlock Text="After undocking or using another monitor" Style="{StaticResource ProblemSubtitle}" />
@@ -364,18 +429,22 @@
                     </UniformGrid>
                     <!-- The way in for a problem that has no row: the handover, not a path. A link under the
                          list, not a row shaped like the problems: it is the way out when none fits. In the
-                         text colour and underlined, never orange: orange reads as a warning, and this page has none. -->
+                         text colour and underlined, never orange: orange reads as a warning, and this page has none.
+                         Its second line says what the page offers, as the rows' subtitles do. -->
                     <Button x:Name="ProblemNotListedButton" Style="{StaticResource LinkButton}" Click="OnProblemNotListed" HorizontalAlignment="Left" Margin="0,6,0,0"
                             FontSize="13" Foreground="{DynamicResource TextPrimary}"
-                            AutomationProperties.Name="My problem is not listed. Tell IT support in your own words"
+                            AutomationProperties.Name="My problem is not listed. Contact IT support with this device's details and a support package"
                             AutomationProperties.HelpText="Copy details for IT with this device's facts, a support package, and how to reach your IT support.">
-                        <TextBlock Text="My problem is not listed: tell IT support in your own words" TextDecorations="Underline" TextWrapping="Wrap" />
+                        <StackPanel>
+                            <TextBlock Text="My problem is not listed" TextDecorations="Underline" TextWrapping="Wrap" />
+                            <TextBlock Text="Contact IT support with this device's details and a support package" FontSize="12" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" />
+                        </StackPanel>
                     </Button>
                 </StackPanel>
 
                 <!-- One problem path (its title beside the mascot): Back (Alt+B, Alt+Left, Backspace) and Copy
                      for IT on the first line, the problem's name below them. -->
-                <StackPanel x:Name="ProblemHeader" Margin="{StaticResource BesideMascot}" MinHeight="{StaticResource MascotSize}" Visibility="Collapsed">
+                <StackPanel x:Name="ProblemHeader" Grid.Row="0" Margin="{StaticResource BesideMascot}" MinHeight="{StaticResource MascotSize}" Visibility="Collapsed">
                     <DockPanel>
                         <!-- Copy details for IT on every problem path (the app path and the others), next to Back. No access key. -->
                         <Button x:Name="PathCopyTicketButton" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="Copy details for IT" Click="OnPathCopyTicket"
@@ -389,15 +458,19 @@
 
                 <!-- "An app won't install": the read-only diagnosis, the apps with their observed state,
                      and the selected app's one next step. The run's state and an app's state are two lines.
-                     One column at every size. -->
-                <Grid x:Name="AppsPage" Visibility="Collapsed">
+                     One column below the wide breakpoint; on a wide window (WideLayout) the list part is on the left
+                     and the chosen app's details on the right. -->
+                <Grid x:Name="AppsPage" Grid.Row="1" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="0" />
+                    </Grid.ColumnDefinitions>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
+                    <ui:ScrollPane x:Name="AppsListPane">
+                    <StackPanel x:Name="AppsMain">
                     <!-- The all-apps view hides this part, the details and the actions; Back brings them back. -->
                     <StackPanel x:Name="AppsTop">
                         <TextBlock x:Name="AppsIntro" TextWrapping="Wrap" Foreground="{DynamicResource TextMuted}" FontSize="12" Margin="0,2,0,6" />
@@ -421,7 +494,7 @@
                          and settings, Reload the app list and Why? (Retry's whole explanation, shown above the buttons,
                          its state in the link's name). Retry (AppsRetry, its button and Why?) waits without the IME;
                          Reload (AppsActions) belongs to the list; the app's view keeps Retry only when its step is to wait. -->
-                    <StackPanel x:Name="AppsFooter" Grid.Row="1" Margin="0,0,0,6">
+                    <StackPanel x:Name="AppsFooter" Margin="0,0,0,6">
                         <StackPanel x:Name="AppsRetry">
                             <TextBlock x:Name="RetryCaveatText" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,6" Visibility="Collapsed"
                                        AutomationProperties.AutomationId="RetryCaveatText" />
@@ -438,7 +511,7 @@
                                     AutomationProperties.HelpText="Shows what Retry work apps and settings does and why it affects more than one app." />
                         </WrapPanel>
                     </StackPanel>
-                    <StackPanel x:Name="AppsListPanel" Grid.Row="2">
+                    <StackPanel x:Name="AppsListPanel">
                         <!-- After a Full IME reset, until the IME checked in again: the list is being read again. -->
                         <TextBlock x:Name="AppResetNote" TextWrapping="Wrap" Margin="0,0,0,8" Visibility="Collapsed"
                                    AutomationProperties.AutomationId="AppResetNote" AutomationProperties.LiveSetting="Polite" />
@@ -496,10 +569,15 @@
                         </Border>
                     </StackPanel>
 
+                    </StackPanel>
+                    </ui:ScrollPane>
+
+                    <ui:ScrollPane x:Name="AppsDetailPane" Grid.Row="1">
+                    <StackPanel>
                     <!-- The chosen app, as a view of its own (the list waits; Back returns to it): what happened and
                          the next step with its buttons first; the record (state, IDs, post-check, detection run) behind
                          Technical details, as Copy details for IT carries it. -->
-                    <Border x:Name="AppDetail" Grid.Row="3" Style="{StaticResource Card}" Padding="14,10" Margin="0,4,0,0" Visibility="Collapsed">
+                    <Border x:Name="AppDetail" Style="{StaticResource Card}" Padding="14,10" Margin="0,4,0,0" Visibility="Collapsed">
                         <StackPanel>
                             <TextBlock x:Name="AppDetailTitle" Style="{StaticResource SectionTitle}"
                                        Focusable="True" KeyboardNavigation.IsTabStop="False" FocusVisualStyle="{StaticResource FocusOutline}"
@@ -535,11 +613,16 @@
                             </StackPanel>
                         </StackPanel>
                     </Border>
+                    <!-- Wide only, while no app is chosen: where its details will show. -->
+                    <TextBlock x:Name="AppDetailEmpty" Text="Choose an app in the list to see what happened and its next step." TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextMuted}" Margin="0,4,0,0" Visibility="Collapsed" AutomationProperties.AutomationId="AppDetailEmpty" />
+                    </StackPanel>
+                    </ui:ScrollPane>
                 </Grid>
 
                 <!-- The other three paths: their health rows, a verdict that also says when all is well,
                      and links to their tools, which live in For IT only. -->
-                <StackPanel x:Name="ProblemPage" Visibility="Collapsed">
+                <StackPanel x:Name="ProblemPage" Grid.Row="1" Visibility="Collapsed">
                     <TextBlock x:Name="ProblemIntro" TextWrapping="Wrap" Foreground="{DynamicResource TextMuted}" FontSize="12" Margin="0,2,0,6" />
                     <TextBlock x:Name="ProblemVerdict" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,0,0,6"
                                AutomationProperties.AutomationId="ProblemVerdict" AutomationProperties.LiveSetting="Polite" />
@@ -568,7 +651,7 @@
                 <!-- "My problem is not listed": contact IT support first (their link, or the way in words),
                      then what they may ask for, each with its own button: Copy details for IT (this page's only one;
                      the link next to Back is hidden here), the support package, and For IT support. -->
-                <StackPanel x:Name="NotListedPage" Visibility="Collapsed">
+                <StackPanel x:Name="NotListedPage" Grid.Row="1" Visibility="Collapsed">
                     <TextBlock x:Name="NotListedIntro" TextWrapping="Wrap" Margin="0,2,0,4" AutomationProperties.AutomationId="NotListedIntro" />
                     <TextBlock x:Name="NotListedContactBlock" Visibility="Collapsed" Margin="0,0,0,4">
                         <Hyperlink x:Name="NotListedContactLink" Style="{StaticResource QuietHyperlink}" RequestNavigate="OnSupportLink" Foreground="{DynamicResource LinkText}">Contact IT</Hyperlink>
@@ -603,7 +686,7 @@
                 <!-- "I can't see an open window" (Bring my window back): the user's open app windows,
                      the one chosen, and Bring it back; Cancel or Back change nothing. The titles show here
                      only, never in a log, the history or Copy details for IT. -->
-                <StackPanel x:Name="WindowsPage" Visibility="Collapsed">
+                <StackPanel x:Name="WindowsPage" Grid.Row="1" Visibility="Collapsed">
                     <TextBlock x:Name="WindowsIntro" TextWrapping="Wrap" Foreground="{DynamicResource TextMuted}" FontSize="12" Margin="0,4,0,6"
                                Text="Choose the window you can't see. Only that window is moved onto your screen; nothing else changes." />
                     <TextBlock x:Name="WindowsEmpty" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,0,0,6" Visibility="Collapsed"
@@ -656,7 +739,10 @@
                 <!-- Get a new IP address: the physical network adapters, the one chosen, and Get a new
                      address (after a short confirmation). Names show here only; logs, the history and Copy for
                      IT carry the adapter's kind and whether it has a usable address, never a name or address. -->
-                <StackPanel x:Name="IpPage" Visibility="Collapsed">
+                <!-- Analyze disk space: the view is made when the page first opens, and can move into a window of its own. -->
+                <ContentControl x:Name="DiskPage" Grid.Row="1" VerticalAlignment="Top" Visibility="Collapsed" Focusable="False" Margin="0,4,0,0" />
+
+                <StackPanel x:Name="IpPage" Grid.Row="1" Visibility="Collapsed">
                     <TextBlock x:Name="IpIntro" TextWrapping="Wrap" Foreground="{DynamicResource TextMuted}" FontSize="12" Margin="0,4,0,6"
                                Text="Choose the network adapter. Getting a new address drops its connection for a moment." />
                     <TextBlock x:Name="IpEmpty" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,0,0,6" Visibility="Collapsed"
@@ -693,11 +779,22 @@
                     </WrapPanel>
                 </StackPanel>
 
-                <!-- For IT support (the last tab, one column at every size): the title and its one
+                <!-- For IT support (the last tab, one column below the wide breakpoint): the title and its one
                      line, the search, the six groups as tiles, the report and support package, and the recent
                      runs; a tile opens its tools, a tool its detail page in place, each with Back (the pattern of a
                      problem path). Each tool has its one Run (or Open) button on its detail page. -->
-                <StackPanel x:Name="ItPage" Visibility="Collapsed">
+                <!-- On a wide window (WideLayout) the search, the tiles and a group's tools are on the left, and on the
+                     right the chosen tool's detail page, or the report, the package and the recent runs while no tool is chosen. -->
+                <Grid x:Name="ItPage" Grid.Row="1" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="0" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <ui:ScrollPane x:Name="ItMainPane">
                     <StackPanel x:Name="ItMain">
                         <!-- The page's title and the one line that says who these tools are for, beside the mascot. -->
                         <StackPanel x:Name="ItHeader" Margin="0,0,60,8" MinHeight="{StaticResource MascotSize}">
@@ -791,7 +888,10 @@
                             <ItemsControl x:Name="ToolList" Focusable="False" ItemTemplate="{StaticResource ToolRowTemplate}" AutomationProperties.Name="Tools" />
                         </StackPanel>
                     </StackPanel>
+                    </ui:ScrollPane>
 
+                    <ui:ScrollPane x:Name="ItSidePane" Grid.Row="1">
+                    <StackPanel x:Name="ItSide">
                     <!-- A tool's detail page: what it does, three facts, its button (the same
                          confirmations as always), its last run, and the status of a run started here. -->
                     <Border x:Name="ToolDetail" Style="{StaticResource Card}" Padding="14,12" Margin="0,4,0,0" Visibility="Collapsed">
@@ -823,7 +923,7 @@
                                     <TextBlock x:Name="FactChanges" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" />
                                 </StackPanel>
                             </UniformGrid>
-                            <!-- The twenty-four tools' buttons (each tool in exactly one place); only the tool shown has
+                            <!-- The twenty-five tools' buttons (each tool in exactly one place); only the tool shown has
                                  its button visible. Each button names its action (its text comes from the tool catalog); its automation name is the tool's
                                  name; the page's dark primary button, with the red outline for the two heavy tools.
                                  A tool's row presses the same button. No access keys: they repeat. -->
@@ -865,7 +965,7 @@
                                         AutomationProperties.HelpText="Asks Microsoft Defender Antivirus to update its security intelligence now." />
                                 <Button x:Name="CheckDefenderButton" Style="{StaticResource PrimaryRunButton}" Click="OnCheckDefender" Visibility="Collapsed"
                                         AutomationProperties.Name="Check Defender blocks"
-                                        AutomationProperties.HelpText="Reads what Microsoft Defender detected or blocked in the last 14 days: threats, attack surface reduction rules, protected folders and network connections. Nothing is changed." />
+                                        AutomationProperties.HelpText="Reads what Microsoft Defender detected or blocked in the last 14 days and warns only about the last 3 days: threats, attack surface reduction rules, protected folders and network connections. Nothing is changed." />
                                 <Button x:Name="BackupKeyButton" Style="{StaticResource PrimaryRunButton}" Click="OnBackupKey" Visibility="Collapsed"
                                         AutomationProperties.Name="Back up recovery key"
                                         AutomationProperties.HelpText="Backs up the BitLocker recovery key of the system drive to Microsoft Entra ID. Nothing on the drive changes." />
@@ -886,6 +986,9 @@
                                 <Button x:Name="ComplianceButton" Style="{StaticResource PrimaryRunButton}" Click="OnComplianceCheck" Visibility="Collapsed"
                                         AutomationProperties.Name="Check compliance settings"
                                         AutomationProperties.HelpText="Reads the enrollment and last sync, BitLocker, Defender, the firewall, Secure Boot, the TPM, the Windows version and a pending restart, and gives each one that is off its next step. Nothing is changed." />
+                                <Button x:Name="AnalyzeDiskTool" Style="{StaticResource PrimaryRunButton}" Click="OnAnalyzeDisk" Visibility="Collapsed"
+                                        AutomationProperties.Name="Analyze disk space"
+                                        AutomationProperties.HelpText="Shows which folders and files take the most space. Nothing on this device is changed." />
                                 <Button x:Name="FreeSpaceButton" Style="{StaticResource PrimaryRunButton}" Click="OnFreeSpace" Visibility="Collapsed"
                                         AutomationProperties.Name="Free up disk space"
                                         AutomationProperties.HelpText="Removes old temporary files, the Delivery Optimization cache and Windows components that newer updates replaced." />
@@ -933,9 +1036,11 @@
                         </ItemsControl>
                         <TextBlock x:Name="NoRecentRuns" Text="No runs in your history yet." FontSize="12" Foreground="{DynamicResource TextMuted}" Visibility="Collapsed" />
                     </StackPanel>
-                </StackPanel>
+                    </StackPanel>
+                    </ui:ScrollPane>
+                </Grid>
 
-                </StackPanel>
+                </Grid>
                 </Grid>
             </ui:ShownOnlyScrollViewer>
 
@@ -951,9 +1056,18 @@
                 <StackPanel x:Name="StatusPanel" Visibility="Collapsed" Margin="0,12,0,0">
                 <DockPanel>
                     <!-- No helper here; the mascot at the top right of the page shows the run's mood. -->
-                    <Button x:Name="DetailsButton" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="View _details" Margin="12,0,0,0"
-                            VerticalAlignment="Center" Click="OnDetails"
-                            AutomationProperties.HelpText="Shows the whole result, the steps, the technical log and Copy details for IT." />
+                    <!-- The way to the page the result belongs to ("Show apps" after the app diagnosis), then View details:
+                         in this order for the eye and for Tab. The link shows only while nothing runs and that page is
+                         not the one shown (ResultLinks). -->
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Center">
+                        <Button x:Name="StatusPageLink" Style="{StaticResource LinkButton}" Content="Show m_y apps" Margin="0,0,12,0" VerticalAlignment="Center"
+                                Click="OnStatusPageLink" Visibility="Collapsed" AutomationProperties.AutomationId="StatusPageLink"
+                                AutomationProperties.Name="Show apps that need attention"
+                                AutomationProperties.HelpText="Opens the list of apps that need attention, where each app shows its state and its next step." />
+                        <Button x:Name="DetailsButton" Style="{StaticResource LinkButton}" Content="View _details"
+                                VerticalAlignment="Center" Click="OnDetails"
+                                AutomationProperties.HelpText="Shows the whole result, the steps, the technical log and Copy details for IT." />
+                    </StackPanel>
                     <!-- The result in a word, outlined like a health row's badge (never colour alone). -->
                     <Border x:Name="StatusWordBadge" DockPanel.Dock="Left" BorderThickness="1" CornerRadius="{StaticResource ControlRadius}" Padding="6,1" Margin="0,0,8,0" VerticalAlignment="Center" Visibility="Collapsed">
                         <TextBlock x:Name="StatusWord" FontSize="11" FontWeight="Bold" AutomationProperties.AutomationId="StatusWord" />
@@ -1028,13 +1142,57 @@
                                 AutomationProperties.AutomationId="UpdateNoticeClose" AutomationProperties.Name="Close this notice" />
                     </Grid>
                 </Border>
-                <!-- Footer: one line with the version, About and Close. The organization's support contact is on
+                <!-- The list of the user's own runs in the service that go on beside what the status shows, and of
+                     those that ended there until their result is shown: a flyout above the footer's running button,
+                     drawn over the page (a canvas of no height, so it takes no room). One line each: the tool, its
+                     state, and a button that brings it (or its result) into the status and the drawer. Esc closes it
+                     and the focus returns to the button; a click elsewhere closes it too. -->
+                <Canvas x:Name="RunsFlyoutHost" Height="0" SizeChanged="OnRunsFlyoutHostSize">
+                    <Border x:Name="RunsFlyout" Canvas.Right="0" Canvas.Bottom="4" Visibility="Collapsed" Padding="10,6" MinWidth="240" MaxWidth="380"
+                            Background="{DynamicResource SurfaceBackground}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                            CornerRadius="{StaticResource ControlRadius}" KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Cycle"
+                            PreviewKeyDown="OnRunsFlyoutKey" IsKeyboardFocusWithinChanged="OnRunsFlyoutFocus"
+                            AutomationProperties.AutomationId="RunsFlyout" AutomationProperties.Name="Running">
+                        <Border.Effect>
+                            <DropShadowEffect BlurRadius="8" ShadowDepth="2" Opacity="0.25" />
+                        </Border.Effect>
+                        <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                            <ItemsControl x:Name="RunningList" Focusable="False" ItemsSource="{Binding Entries}" AutomationProperties.AutomationId="RunningList"
+                                          AutomationProperties.Name="Running">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Margin="0,3" AutomationProperties.Name="{Binding AutomationName}">
+                                            <Button DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="{Binding ButtonText}" Click="OnRunningShow" Margin="12,0,0,0"
+                                                    VerticalAlignment="Center" AutomationProperties.Name="{Binding ButtonName}" />
+                                            <TextBlock TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="13" ToolTip="{Binding AutomationName}">
+                                                <Run Text="{Binding Name, Mode=OneWay}" /><Run Text=" &#x00B7; " Foreground="{DynamicResource TextMuted}" /><Run Text="{Binding State, Mode=OneWay}" Foreground="{DynamicResource TextMuted}" />
+                                            </TextBlock>
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Border>
+                </Canvas>
+                <!-- Footer: one line with the version, the running button (only while the user has runs in the list),
+                     About and Close, in this order for the eye and for Tab. The organization's support contact is on
                      Home ("Need a person?") and on "My problem is not listed", not on every page. -->
-                <DockPanel Margin="0,4,0,0">
-                    <Button x:Name="CloseButton" DockPanel.Dock="Right" Style="{StaticResource CompactButton}" Content="_Close" Margin="16,0,0,0" VerticalAlignment="Center" Click="OnClose" />
-                    <Button x:Name="AboutButton" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="Ab_out" Click="OnAbout" VerticalAlignment="Center" />
-                    <TextBlock x:Name="VersionText" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                </DockPanel>
+                <Grid x:Name="FooterLine" Margin="0,4,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="VersionText" Grid.Column="0" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <!-- "● 2 running · 1 result": opens the list above it (Enter or Space). Its name is a polite live
+                         region, so a screen reader hears when a run ends or the count changes. -->
+                    <Button x:Name="RunsButton" Grid.Column="1" Style="{StaticResource LinkButton}" Click="OnRunsButton" VerticalAlignment="Center" Margin="12,0,16,0"
+                            Visibility="Collapsed" AutomationProperties.AutomationId="RunsButton" AutomationProperties.LiveSetting="Polite"
+                            AutomationProperties.HelpText="Shows your tools that are still running and the results that wait to be shown." />
+                    <Button x:Name="AboutButton" Grid.Column="2" Style="{StaticResource LinkButton}" Content="Ab_out" Click="OnAbout" VerticalAlignment="Center" />
+                    <Button x:Name="CloseButton" Grid.Column="3" Style="{StaticResource CompactButton}" Content="_Close" Margin="16,0,0,0" VerticalAlignment="Center" Click="OnClose" />
+                </Grid>
             </StackPanel>
             </Grid>
         </Grid>
@@ -1074,6 +1232,9 @@
                                         BorderThickness="4,0,0,0" Padding="12,8" Focusable="True" FocusVisualStyle="{StaticResource FocusOutline}"
                                         AutomationProperties.Name="{Binding AccessibleName}" AutomationProperties.HelpText="{Binding AccessibleHelp}">
                                     <StackPanel>
+                                        <!-- The heading of the part of the result this card starts ("Last 3 days"); collapsed on most cards. -->
+                                        <TextBlock Text="{Binding Section}" FontWeight="Bold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,6"
+                                                   Visibility="{Binding SectionVisibility}" />
                                         <TextBlock Text="{Binding Word}" FontSize="11" FontWeight="Bold" Foreground="{Binding AccentBrush}" />
                                         <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,2,0,0" />
                                         <TextBlock Text="{Binding Detail}" TextWrapping="Wrap" Foreground="{DynamicResource TextMuted}" Margin="0,2,0,0"

@@ -4,7 +4,8 @@
 
 .DESCRIPTION
     Steps, each skipped when its part of the repository does not exist yet:
-      1. read the version from Directory.Build.props (single source of truth)
+      1. read the version from Directory.Build.props (single source of truth) and check the
+         format of the unreleased changes in CHANGELOG.md (build\Test-Changelog.ps1)
       2. build and test the .NET projects (dotnet build / dotnet test) and stage the
          installed binaries (three executables, their .config files, the contracts
          and platform assemblies; no .pdb) to artifacts\staging\bin
@@ -38,6 +39,12 @@
 .PARAMETER SkipTests
     Build without running tests.
 
+.PARAMETER IncludeHeavy
+    Also run the tests in the Heavy category (processor-bound measurements that load every
+    processor for a while, such as the disk scan's responsiveness test). A local build leaves
+    them out by default, because several builds may share the machine; CI (GitHub Actions) runs
+    them always.
+
 .PARAMETER Coverage
     Also measure code coverage of the xUnit tests through coverlet (Cobertura), written to
     artifacts\coverage. Used by CI; informational, no threshold.
@@ -49,6 +56,7 @@ param(
     [string]$SignCertificateThumbprint,
     [string]$TimestampUrl,
     [switch]$SkipTests,
+    [switch]$IncludeHeavy,
     [switch]$Coverage,
     [switch]$PackageOnly
 )
@@ -89,6 +97,11 @@ $version = $versionNodes[0].InnerText.Trim()
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Version '$version' in Directory.Build.props is not a three-part version." }
 Write-Host "    $version"
 
+if (-not $PackageOnly) {
+    Write-Step 'Changelog format'
+    & (Join-Path $PSScriptRoot 'Test-Changelog.ps1') -Path (Join-Path $root 'CHANGELOG.md')
+}
+
 if ($PackageOnly) {
     # Keep the staged binaries; only an earlier MSI and its output folder go.
     if ($Configuration -ne 'Release') { throw 'The MSI is built from Release binaries only; run without -Configuration Debug.' }
@@ -113,6 +126,12 @@ if ($PackageOnly) {
         Write-Step '.NET tests'
         $testArgs = @('test', $solutions[0].FullName, '-c', $Configuration, '--no-build', '-nologo')
         if ($Coverage) { $testArgs += @('--collect', 'XPlat Code Coverage', '--results-directory', (Join-Path $artifacts 'coverage\dotnet')) }
+        if ($IncludeHeavy -or $env:GITHUB_ACTIONS -eq 'true') {
+            Write-Host '    with the Heavy tests'
+        } else {
+            $testArgs += @('--filter', 'Category!=Heavy')
+            Write-Host '    without the Heavy tests (-IncludeHeavy runs them)'
+        }
         Invoke-Native dotnet $testArgs
     }
 } else {

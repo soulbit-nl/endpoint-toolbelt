@@ -1,8 +1,60 @@
 # Changelog
 
-All notable changes to this project are documented in this file.
-The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and the project uses [Semantic Versioning](https://semver.org/).
+All notable changes to this project are documented in this file, newest version first. Each change
+is one line of plain language, under at most four headings in this order: **Security** (with the
+CVE or GitHub advisory id in parentheses when there is one), **New**, **Improved** and **Fixed**;
+a heading without changes is left out. The details of a change, such as request types, fields,
+policy values and limits, are in the [documentation](docs/). `build/Test-Changelog.ps1` checks the
+format of the unreleased changes; the sections of versions released before this format stay as
+they were published.
+
+Version numbers follow the impact on end users rather than strict
+[Semantic Versioning](https://semver.org/): changes that users barely notice, such as internal
+groundwork, small improvements and fixes, raise the patch number; larger changes that users
+notice raise the minor number; breaking changes raise the major number.
+
+## [1.2.0] - 2026-12-07
+
+### New
+
+- Analyze disk space, on Home and in For IT support: folder tree, largest files, file types and treemap while it scans, also as a web page.
+- Folders you cannot open show the size the service measured for them, never their contents.
+- Run several tools at once: checks run beside a repair, and each user can have up to three runs.
+- Start another tool while one runs; a button in the bottom line lists the runs and their results.
+- Microsoft 365 Apps is a row of its own in the work apps, with its state and the reason when it failed.
+- The setup offers Repair and Remove when the same version is already installed.
+- A read-only device diagnosis for the app and the trusted service caller, also as JSON in the support package.
+- The exported pages have an About panel with the publisher's logo, the licence and the trademarks.
+- The mascot sweeps a magnifying glass over the drive while Analyze disk space scans.
+
+### Improved
+
+- SoulBit Software B.V. is named as the copyright holder in the licence, About and the file properties.
+- Show my apps (Alt+Y) beside View details opens the work apps that need attention.
+- Home and the status stay calm when only IT support can help with a work app or a health check.
+- Back on an app's page returns to the list or search you chose it from.
+- Check Defender blocks warns only for blocks of the last 3 days and says when the newest one was.
+- The exported device report has a new look, shared with the disk space report: a side bar and a tab per view.
+- The exported device report starts with what needs attention; a printout shows every view.
+- Tiles and rows on Home and Choose a problem have the icon colour of their For IT support group.
+- Work apps assigned as available read "Not installed (available)", the term Intune uses.
+- A tool whose findings are all OK or information ends with exit code 0 and an INFO status.
+- Three results that did not finish (timers, app content folders, an interrupted cleanup) are now warnings.
+- My problem is not listed says what its page offers: contact IT support with the device's details.
+- On a wide window, Home, Check my apps, For IT support and Analyze disk space show the list beside the chosen item.
+- The support package's diagnosis explains an offline device on its own, with the user's sign-in in diagnosis/user.json.
+- The support package holds a readable diagnosis, Diagnosis.html, and its device report lists the same findings, for reading without tools.
+
+### Fixed
+
+- Windows Update code 0x80004004 is explained as an operation that was stopped, not as an unknown code.
+- A failed work app's details no longer take a detection pass for a new install attempt.
+- Every text on the exported pages has a contrast of 4.5:1 or more in light and dark.
+- Retry work apps and settings and Full IME reset follow a started sync to its end instead of "not verified".
+- Free up disk space says that the space freed is not known when Windows did not report it.
+- Analyze disk space keeps custom FSLogix cache, write cache, proxy, difference disk and log folders closed.
+- Failed Win32 apps in the support package's diagnosis carry their names instead of an empty name.
+- The support package's diagnosis gives evidence for a device without a pending restart.
 
 ## [1.1.2] - 2026-11-26
 

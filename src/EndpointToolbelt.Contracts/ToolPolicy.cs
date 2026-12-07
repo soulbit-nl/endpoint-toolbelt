@@ -21,7 +21,7 @@ public static class ToolPolicy
     /// <summary>A longer entry is not a tool name.</summary>
     public const int MaxNameLength = 64;
 
-    /// <summary>The ten tools that run in the service, by their contract action names.</summary>
+    /// <summary>The tools that run in the service, by their contract action names.</summary>
     public static readonly IReadOnlyList<ToolbeltAction> ServiceTools = new[]
     {
         ToolbeltAction.ClearAppCache,
@@ -34,6 +34,7 @@ public static class ToolPolicy
         ToolbeltAction.RepairWU,
         ToolbeltAction.FreeDiskSpace,
         ToolbeltAction.RenewIpAddress,
+        ToolbeltAction.MeasureDiskSpace,
     };
 
     // The thirteen tools that run in the app, as the signed-in user, by names of their own.

@@ -312,7 +312,7 @@ public class CheckInAndAppCardTests
         var f = AppDecisions.Decide(app, new[] { app }, Now, Amsterdam);
         var facts = AppDecisions.DetailFacts(f, Amsterdam);
         Assert.Equal(new[] { "Status", "Assigned to", "Revision", "App ID", "Name" }, facts.Select(x => x.Label));
-        Assert.Equal("Awaiting evidence, recorded 2026-11-11 10:35 (UTC+01:00)", facts[0].Value);
+        Assert.Equal("Not installed (available), recorded 2026-11-11 10:35 (UTC+01:00)", facts[0].Value);
         Assert.Equal("you", facts[1].Value);
         Assert.Equal("2, last checked by the device on 11 Nov", facts[2].Value);
         Assert.Equal(AppA, facts[3].Value);

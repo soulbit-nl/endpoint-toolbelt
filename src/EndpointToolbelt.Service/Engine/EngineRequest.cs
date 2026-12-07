@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Runtime.Serialization;
 using EndpointToolbelt.Service.Configuration;
 
@@ -5,8 +6,9 @@ namespace EndpointToolbelt.Service.Engine;
 
 /// <summary>
 /// The request file the service writes for one engine run, in the SYSTEM-only working folder.
-/// Nothing in it comes from the user except the action, the session numbers and the chosen
-/// network adapter's interface index.
+/// Nothing in it comes from the user except the action, the session numbers, the chosen
+/// network adapter's interface index and, for Analyze disk space, the drive letter, the folder
+/// paths to measure and the background flag, each checked by the policy first.
 /// </summary>
 [DataContract]
 public sealed class EngineRequest
@@ -47,6 +49,37 @@ public sealed class EngineRequest
     /// an engine that does not know the field ignores it. Order 16: the highest on main (12) plus 4.
     /// </summary>
     [DataMember(Name = "appNameCache", Order = 16, EmitDefaultValue = false)] public string AppNameCache { get; set; }
+
+    /// <summary>
+    /// Analyze disk space only: the drive letter the policy checked to be one letter; the engine
+    /// measures only a fixed local drive it finds under it.
+    /// </summary>
+    [DataMember(Name = "drive", Order = 17, EmitDefaultValue = false)] public string Drive { get; set; }
+
+    /// <summary>
+    /// Analyze disk space only: the groups of the caller's own token as "SID:attributes", which the
+    /// service read from the pipe client's token; never from the user's request.
+    /// </summary>
+    [DataMember(Name = "callerGroups", Order = 18, EmitDefaultValue = false)] public List<string> CallerGroups { get; set; }
+
+    /// <summary>
+    /// Analyze disk space only: the folders to measure, as the policy checked them (full paths on
+    /// <see cref="Drive"/>, at most <see cref="Protocol.MeasurePaths.MaxPerRequest"/>). The engine checks
+    /// them again and measures only a folder it reaches itself under the rules of the measurement.
+    /// </summary>
+    [DataMember(Name = "closedPaths", Order = 19, EmitDefaultValue = false)] public List<string> ClosedPaths { get; set; }
+
+    /// <summary>Analyze disk space only: the engine measures at background priority.</summary>
+    [DataMember(Name = "light", Order = 20, EmitDefaultValue = false)] public bool Light { get; set; }
+
+    /// <summary>
+    /// Create support package only: the device readouts the service read as SYSTEM and cached (tokens
+    /// such as "on" and "ready", and the clock's offset), for the package's analysis; and when they
+    /// were read. Never from the user. An engine that does not know the fields ignores them.
+    /// </summary>
+    [DataMember(Name = "deviceReadouts", Order = 21, EmitDefaultValue = false)] public Protocol.DeviceReadouts DeviceReadouts { get; set; }
+
+    [DataMember(Name = "deviceReadoutsUtc", Order = 22, EmitDefaultValue = false)] public string DeviceReadoutsUtc { get; set; }
 }
 
 [DataContract]

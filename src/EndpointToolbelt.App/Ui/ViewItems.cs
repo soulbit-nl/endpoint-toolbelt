@@ -83,10 +83,22 @@ public sealed class HealthRow : IExpandableRow, INotifyPropertyChanged
     /// <summary>The tooltip: the whole hint where the first sentence is not all of it.</summary>
     public string ToolTipText { get; }
 
-    /// <summary>The row is open: its detail and hint show below its line.</summary>
+    /// <summary>The row is open: its detail and hint show below its line (or, on a wide Home, beside the list).</summary>
     public bool IsOpen => _open;
 
-    public Visibility DetailsVisibility => _open ? Visibility.Visible : Visibility.Collapsed;
+    /// <summary>
+    /// The detail shows on the row itself when it opens (true, every list in one column); false on a wide
+    /// Home, where the open row's detail shows beside the list and the row is marked instead.
+    /// </summary>
+    public bool OpensInline { get; set; } = true;
+
+    public Visibility DetailsVisibility => _open && OpensInline ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>An accent bar on the left of the open row whose detail shows beside the list; none otherwise.</summary>
+    public Thickness MarkThickness => _open && !OpensInline ? new Thickness(3, 0, 0, 0) : new Thickness(0);
+
+    /// <summary>The row's padding, with room after the accent bar when it shows.</summary>
+    public Thickness RowPadding => _open && !OpensInline ? new Thickness(6, 4, 0, 4) : new Thickness(0, 4, 0, 4);
     public Visibility HintVisibility => string.IsNullOrEmpty(Hint) ? Visibility.Collapsed : Visibility.Visible;
 
     /// <summary>The arrow before the name: pointing right when closed, down when open.</summary>
@@ -98,6 +110,8 @@ public sealed class HealthRow : IExpandableRow, INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsOpen)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DetailsVisibility)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ChevronAngle)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(MarkThickness)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RowPadding)));
     }
 
     /// <summary>The fix this row links to (only a row that is not OK has one).</summary>
@@ -122,6 +136,7 @@ public sealed class CardRow
 {
     public CardRow(ResultCard card)
     {
+        Section = card.Section ?? "";
         Word = card.Word;
         Title = card.Title;
         Detail = card.Detail;
@@ -139,10 +154,15 @@ public sealed class CardRow
         });
     }
 
+    /// <summary>The heading of the part of the result this card starts ("Last 3 days"); empty for most cards.</summary>
+    public string Section { get; }
+
     public string Word { get; }
     public string Title { get; }
     public string Detail { get; }
     public string NextStepText { get; }
+
+    public Visibility SectionVisibility => string.IsNullOrEmpty(Section) ? Visibility.Collapsed : Visibility.Visible;
 
     /// <summary>"For IT support: ...", a separate muted line; empty when there is nothing for IT.</summary>
     public string SupportText { get; }

@@ -254,6 +254,81 @@ public class EngineMdmTests : IDisposable
         Assert.Contains("answered in 1235 s", _h.Findings("MDM-SYNC-OK")[0].Str("detail"), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Sync events that appear as the fake clock runs: this run's session starts after
+    /// <paramref name="startAfter"/>, then (when given) a 429 and the session's end appear.
+    /// </summary>
+    private void SessionOverTime(int startAfter, int? endAfter, bool throttled = false)
+    {
+        var t0 = _h.Clock.UtcNow;
+        var elapsed0 = _h.Clock.Elapsed;
+        _h.MdmEvents.Events = (log, max) =>
+        {
+            if (log != Mdm.SyncLog || max != 200) { return Array.Empty<MdmEvent>(); }
+            var seconds = (_h.Clock.Elapsed - elapsed0).TotalSeconds;
+            var events = new System.Collections.Generic.List<MdmEvent>();
+            if (seconds >= startAfter) { events.Add(Ev(208, 5, t0.AddSeconds(startAfter), ("Message1", Guid1), ("HexInt1", "0x3"))); }
+            if (endAfter is int end && seconds >= end)
+            {
+                if (throttled) { events.Add(Ev(201, 6, t0.AddSeconds(end), ("HRESULT", "0x801901AD"))); }
+                events.Add(Ev(209, 7, t0.AddSeconds(end), ("HRESULT", throttled ? "0x82AC000B" : "0x0")));
+            }
+            return events.ToArray();
+        };
+        _h.TaskScheduler.Task = new SyncTask { Name = "Schedule", Path = @"\Microsoft\Windows\EnterpriseMgmt\" + Guid1 + @"\" };
+    }
+
+    /// <summary>
+    /// A rate-limited device: the session started 85 s after the request, 4 s before
+    /// the first wait ended, and ended with success 2 min 22 s later. Once this run's own session
+    /// has started, the sync follows it to its end (up to 3 more minutes) and says so while it waits.
+    /// </summary>
+    [Fact]
+    public void Follows_its_own_session_that_started_late_to_its_end()
+    {
+        Enroll();
+        SessionOverTime(startAfter: 8, endAfter: 150);
+        var r = Mdm.VerifiedSync(_h.NewRun(), 10);
+        Assert.Equal("VerifiedSuccess", r.Status);
+        Assert.Equal(0, r.ExitCode);
+        Assert.Equal(Mdm.FollowingSessionText, Assert.Single(_h.Records("live")).Str("text"));
+        Assert.Equal("The sync has started. Waiting for Intune to answer (up to 3 more minutes).", Mdm.FollowingSessionText);
+    }
+
+    [Fact]
+    public void A_429_inside_the_extra_wait_ends_it_at_once_as_throttled()
+    {
+        Enroll();
+        SessionOverTime(startAfter: 8, endAfter: 40, throttled: true);
+        var r = Mdm.VerifiedSync(_h.NewRun(), 10);
+        Assert.Equal("Throttled", r.Status);
+        // It stopped at the answer, not at the end of the extra wait.
+        Assert.InRange(_h.Clock.Elapsed.TotalSeconds, 40, 44);
+    }
+
+    [Fact]
+    public void A_session_that_never_ends_stays_not_verified_after_the_extra_wait_and_one_without_a_start_waits_as_before()
+    {
+        Enroll();
+        SessionOverTime(startAfter: 8, endAfter: null);
+        var r = Mdm.VerifiedSync(_h.NewRun(), 10);
+        Assert.Equal("NotVerified", r.Status);
+        Assert.Equal(2, r.ExitCode);
+        // The extra wait counts from the moment the start was seen, once.
+        Assert.InRange(_h.Clock.Elapsed.TotalSeconds, 8 + Mdm.SessionEndWaitSeconds, 8 + Mdm.SessionEndWaitSeconds + 4);
+        Assert.Single(_h.Records("live"));
+
+        // No session at all: the first wait only, no live line.
+        var noStart = new EngineHarness();
+        noStart.Registry.Put(@"TEST\Enrollments\" + Guid1, "ProviderID", "MS DM Server");
+        noStart.Registry.Put(@"TEST\Enrollments\" + Guid1, "EnrollmentState", 1);
+        noStart.TaskScheduler.Task = new SyncTask { Name = "Schedule", Path = @"\Microsoft\Windows\EnterpriseMgmt\" + Guid1 + @"\" };
+        var none = Mdm.VerifiedSync(noStart.NewRun(), 10);
+        Assert.Equal("NotVerified", none.Status);
+        Assert.InRange(noStart.Clock.Elapsed.TotalSeconds, 10, 12);
+        Assert.Empty(noStart.Records("live"));
+    }
+
     [Fact]
     public void Still_looks_for_a_session_when_deviceenroller_does_not_finish_in_time()
     {

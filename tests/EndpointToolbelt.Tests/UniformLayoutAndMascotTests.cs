@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Automation;
@@ -212,7 +213,7 @@ public class UniformLayoutAndMascotTests
             Assert.NotEmpty(mascot.Running);
             Assert.True(mascot.Timer.IsEnabled);
             Assert.True(mascot.Timer.Interval >= MascotBrain.BlinkMin - TimeSpan.FromMilliseconds(100), mascot.Timer.Interval.ToString());
-            foreach (var mood in new[] { HelperMood.Working, HelperMood.Done, HelperMood.Attention, HelperMood.Error, HelperMood.Idle })
+            foreach (var mood in new[] { HelperMood.Working, HelperMood.Scanning, HelperMood.Done, HelperMood.Attention, HelperMood.Error, HelperMood.Idle })
             {
                 mascot.Mood = mood;
                 foreach (var board in mascot.Running)
@@ -327,6 +328,197 @@ public class UniformLayoutAndMascotTests
         });
     }
 
+    // --- Scanning while Analyze disk space scans ------------------------------------------------------
+
+    /// <summary>The length of the scanning round that runs now (the one repeating key-frame movement), or null.</summary>
+    private static double? ScanRound(HelperCharacter mascot)
+    {
+        var rounds = mascot.Running.SelectMany(All).OfType<DoubleAnimationUsingKeyFrames>()
+            .Where(k => k.RepeatBehavior == RepeatBehavior.Forever).Select(k => k.Duration.TimeSpan.TotalSeconds).Distinct().ToList();
+        Assert.True(rounds.Count <= 1, string.Join(", ", rounds));
+        return rounds.Count == 0 ? null : rounds[0];
+    }
+
+    /// <summary>The largest turn of the glass in the scanning round that runs now.</summary>
+    private static double GlassTurn(HelperCharacter mascot) => mascot.Running.SelectMany(All).OfType<DoubleAnimationUsingKeyFrames>()
+        .Where(k => Storyboard.GetTargetProperty(k).PathParameters.Contains(RotateTransform.AngleProperty))
+        .SelectMany(k => k.KeyFrames.Cast<DoubleKeyFrame>()).Max(f => Math.Abs(f.Value));
+
+    [Fact]
+    public void The_brain_makes_no_actions_while_it_scans_and_a_click_does_nothing()
+    {
+        var brain = Moving(4);
+        var t = T0;
+        Assert.Equal(MascotAction.None, brain.SetMood(HelperMood.Scanning, t));
+        Assert.Null(brain.NextActionUtc);
+        for (var end = t.AddMinutes(2); t < end; t = t.AddMilliseconds(250)) { Assert.Equal(MascotAction.None, brain.Tick(t).Start); }
+        Assert.Equal(MascotAction.None, brain.Poke(t));
+        // The scan ends with its results: the happy bounce.
+        Assert.Equal(MascotAction.Bounce, brain.SetMood(HelperMood.Done, t));
+    }
+
+    [Fact]
+    public void While_it_scans_the_glass_sweeps_in_a_seamless_round_slower_on_a_light_scan_and_the_end_is_the_bounce()
+    {
+        MainWindowPagesTests.OnSta(() =>
+        {
+            var mascot = new HelperCharacter(new Random(7)) { AnimationsEnabled = true, Mood = HelperMood.Scanning };
+            Assert.True(mascot.IsAnimating);
+            Assert.Equal(HelperCharacter.ScanLoop, ScanRound(mascot).Value, 3);
+            Assert.Equal(4, GlassTurn(mascot), 3);
+            foreach (var board in mascot.Running) { Assert.InRange(Timeline.GetDesiredFrameRate(board) ?? 60, 1, HelperCharacter.ActionFrameRate); }
+            // Every part of the round ends where it started, or is out of sight at the turn (a bit, at opacity 0).
+            var keys = mascot.Running.SelectMany(All).OfType<DoubleAnimationUsingKeyFrames>().Where(k => k.RepeatBehavior == RepeatBehavior.Forever).ToList();
+            var opacities = keys.Where(k => Storyboard.GetTargetProperty(k).PathParameters.Contains(UIElement.OpacityProperty)).ToList();
+            Assert.Equal(3, opacities.Count);
+            Assert.All(opacities, k => Assert.Equal(k.KeyFrames[0].Value, k.KeyFrames[k.KeyFrames.Count - 1].Value));
+            // The glass sweeps 18 units each way and turns 4 degrees, the eyes look 6 each way: from the left end and back to it.
+            foreach (var (target, property, size) in new (DependencyObject, DependencyProperty, double)[]
+            {
+                (mascot.ScanGlassMove, TranslateTransform.XProperty, 18),
+                (mascot.ScanGlassTurn, RotateTransform.AngleProperty, 4),
+                (mascot.ScanEyesLook, TranslateTransform.XProperty, 6),
+            })
+            {
+                var sweep = keys.Single(k => ReferenceEquals(Storyboard.GetTarget(k), target) && Storyboard.GetTargetProperty(k).PathParameters.Contains(property));
+                Assert.Equal(-size, sweep.KeyFrames[0].Value);
+                Assert.Equal(size, sweep.KeyFrames.Cast<DoubleKeyFrame>().Max(f => f.Value));
+                Assert.Equal(sweep.KeyFrames[0].Value, sweep.KeyFrames[sweep.KeyFrames.Count - 1].Value);
+            }
+            // A click while it scans does nothing.
+            mascot.Poke();
+            Assert.Equal(MascotAction.None, mascot.Brain.Action);
+            // Light scan, also in the middle of a scan: a slower round and a smaller sweep, the one round replaced.
+            mascot.LightScan = true;
+            Assert.Equal(HelperCharacter.ScanLoopLight, ScanRound(mascot).Value, 3);
+            Assert.Equal(3, GlassTurn(mascot), 3);
+            mascot.LightScan = false;
+            Assert.Equal(HelperCharacter.ScanLoop, ScanRound(mascot).Value, 3);
+            // Minimized or hidden: nothing runs and nothing is scheduled; shown again, it scans on.
+            mascot.Paused = true;
+            Assert.Empty(mascot.Running);
+            Assert.False(mascot.Timer.IsEnabled);
+            mascot.Paused = false;
+            Assert.Equal(HelperCharacter.ScanLoop, ScanRound(mascot).Value, 3);
+            // High contrast: still (the window hides it as well).
+            mascot.HighContrast = true;
+            Assert.Empty(mascot.Running);
+            mascot.HighContrast = false;
+            // The scan ends with its results: the scanning round stops and the happy bounce plays once.
+            mascot.Mood = HelperMood.Done;
+            Assert.Null(ScanRound(mascot));
+            Assert.Equal(MascotAction.Bounce, mascot.Brain.Action);
+            mascot.AnimationsEnabled = false;
+        });
+    }
+
+    [Fact]
+    public void Without_Windows_animations_scanning_is_a_still_pose_with_one_bit_on_its_way_in()
+    {
+        MainWindowPagesTests.OnSta(() =>
+        {
+            var mascot = new HelperCharacter(new Random(7)) { AnimationsEnabled = false, Mood = HelperMood.Scanning };
+            Assert.False(mascot.IsAnimating);
+            Assert.Empty(mascot.Running);
+            Assert.All(mascot.PoseParts, p => Assert.Equal(Visibility.Visible, p.Visibility));
+            var gear = mascot.PoseParts.OfType<Canvas>().Single(c => c.Children.OfType<System.Windows.Shapes.Ellipse>().Any() || c.Children.OfType<Canvas>().Any());
+            var bits = gear.Children.OfType<System.Windows.Shapes.Rectangle>().Where(r => r.Width == 9).ToList();
+            Assert.Equal(new[] { 0.0, 1.0 }, bits.Select(b => b.Opacity).OrderBy(o => o));
+            var glass = (TransformGroup)gear.Children.OfType<Canvas>().Single().RenderTransform;
+            Assert.Equal(HelperCharacter.ScanStillAngle, ((RotateTransform)glass.Children[0]).Angle);
+            Assert.Equal(HelperCharacter.ScanStillSweep, ((TranslateTransform)glass.Children[1]).X);
+            // The same still pose on a light scan; a click shows no still pose of its own while it scans.
+            mascot.LightScan = true;
+            Assert.Empty(mascot.Running);
+            mascot.Poke();
+            Assert.False(mascot.StillPoseShown);
+        });
+    }
+
+    [Fact]
+    public void The_mascot_scans_while_Analyze_disk_space_scans_and_is_happy_when_the_scan_is_done()
+    {
+        MainWindowPagesTests.OnSta(() =>
+        {
+            var window = MainWindowPagesTests.NewWindow();
+            window.WindowsAnimations = false;
+            window.WindowShownOverride = true;
+            MainWindowPagesTests.Invoke(window, "ApplyHealth", new Protocol.StatusInfo(), false, CompactLayoutTests.Health(), new DsregInfo(), false);
+            var mascot = MainWindowPagesTests.Get<HelperCharacter>(window, "Mascot");
+            void OpenDisk() => MainWindowPagesTests.Call(window, "OnAnalyzeDisk", MainWindowPagesTests.Get<Button>(window, "AnalyzeDiskButton"), new RoutedEventArgs());
+            OpenDisk();
+            var view = (DiskAnalyzerView)MainWindowPagesTests.Get<ContentControl>(window, "DiskPage").Content;
+            var light = (CheckBox)view.FindName("LightScanBox");
+            light.IsChecked = false;
+            // The view's own state as a scan sets it (the scan itself is tested with the view), and the one event it raises.
+            const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+            void Scan(bool running, bool endedWell = false)
+            {
+                typeof(DiskAnalyzerView).GetField("_scanCancel", Private).SetValue(view, running ? new System.Threading.CancellationTokenSource() : null);
+                typeof(DiskAnalyzerView).GetProperty(nameof(DiskAnalyzerView.ScanEndedWell), BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public).SetValue(view, endedWell);
+                var handler = (EventHandler)typeof(DiskAnalyzerView).GetField(nameof(DiskAnalyzerView.ScanStateChanged), Private).GetValue(view);
+                typeof(DiskAnalyzerView).GetMethod("Raise", Private).Invoke(view, new object[] { handler });
+            }
+            try
+            {
+                Assert.NotEqual(HelperMood.Scanning, mascot.Mood);
+                Scan(running: true);
+                Assert.Equal(HelperMood.Scanning, mascot.Mood);
+                Assert.False(mascot.LightScan);
+                // Light scan in the middle of the scan: the slower round.
+                light.IsChecked = true;
+                Assert.True(mascot.LightScan);
+                Assert.Equal(HelperMood.Scanning, mascot.Mood);
+                light.IsChecked = false;
+                Assert.False(mascot.LightScan);
+                // Another run of the window outranks the scan: working.
+                MainWindowPagesTests.SetField(window, "_busy", true);
+                MainWindowPagesTests.Call(window, "ApplyHelpers");
+                Assert.Equal(HelperMood.Working, mascot.Mood);
+                MainWindowPagesTests.SetField(window, "_busy", false);
+                MainWindowPagesTests.Call(window, "ApplyHelpers");
+                Assert.Equal(HelperMood.Scanning, mascot.Mood);
+                // On another page the mascot follows that page; back on the disk page it scans again.
+                MainWindowPagesTests.Call(window, "ShowPage", MainWindowPagesTests.PageValue("Problems"), false);
+                Assert.Equal(HelperMood.Idle, mascot.Mood);
+                OpenDisk();
+                Assert.Equal(HelperMood.Scanning, mascot.Mood);
+                // The scan ends with its results: the happy bounce for a moment, then the page's own mood.
+                Scan(running: false, endedWell: true);
+                Assert.Equal(HelperMood.Done, mascot.Mood);
+                // Switching Light scan after the scan does not start the bounce again.
+                MainWindowPagesTests.SetField(window, "_scanDoneUntilUtc", DateTime.MinValue);
+                light.IsChecked = true;
+                light.IsChecked = false;
+                Assert.Equal(HelperMood.Idle, mascot.Mood);
+                // Stopped or failed: back to the page's own mood, no bounce.
+                Scan(running: true);
+                Assert.Equal(HelperMood.Scanning, mascot.Mood);
+                Scan(running: false, endedWell: false);
+                Assert.Equal(HelperMood.Idle, mascot.Mood);
+                // A scan that ends while another page shows: no bounce there, and none on coming back.
+                Scan(running: true);
+                MainWindowPagesTests.Call(window, "ShowPage", MainWindowPagesTests.PageValue("Problems"), false);
+                Scan(running: false, endedWell: true);
+                Assert.Equal(HelperMood.Idle, mascot.Mood);
+                OpenDisk();
+                Assert.Equal(HelperMood.Idle, mascot.Mood);
+                // Leaving the page during the bounce ends it; coming back does not play it again.
+                Scan(running: true);
+                Scan(running: false, endedWell: true);
+                Assert.Equal(HelperMood.Done, mascot.Mood);
+                MainWindowPagesTests.Call(window, "ShowPage", MainWindowPagesTests.PageValue("Problems"), false);
+                OpenDisk();
+                Assert.Equal(HelperMood.Idle, mascot.Mood);
+            }
+            finally
+            {
+                typeof(DiskAnalyzerView).GetField("_scanCancel", Private).SetValue(view, null);
+                light.IsChecked = false;
+            }
+        });
+    }
+
     // --- One layout at every size -----------------------------------------------------------------
 
     private static Rect Box(FrameworkElement element, FrameworkElement root)
@@ -347,7 +539,8 @@ public class UniformLayoutAndMascotTests
     [Theory]
     [InlineData(540)]
     [InlineData(900)]
-    [InlineData(1600)]
+    // The widest page area that is still one column (the wide layout starts at WideLayout.EnterWidth).
+    [InlineData(1250)]
     public void Every_tab_has_one_centered_column_the_tabs_on_top_and_the_mascot_at_the_same_place(double width)
     {
         MainWindowPagesTests.OnSta(() =>
@@ -391,6 +584,39 @@ public class UniformLayoutAndMascotTests
                 Assert.True(Math.Abs(Box(column, root).Right - 24 - m.Right) <= 1, where + ": the mascot is not at the right of the column");
                 first ??= m;
                 Assert.True(Math.Abs(first.Value.X - m.X) <= 0.5 && Math.Abs(first.Value.Y - m.Y) <= 0.5, where + ": the mascot moved from " + first + " to " + m);
+            }
+        });
+    }
+
+    [Fact]
+    public void On_a_wide_window_the_pages_without_a_list_beside_a_detail_keep_one_centered_column_of_900_and_one_mascot_place()
+    {
+        MainWindowPagesTests.OnSta(() =>
+        {
+            var window = MainWindowPagesTests.NewWindow();
+            window.WindowShownOverride = true;
+            MainWindowPagesTests.Invoke(window, "ApplyHealth", new Protocol.StatusInfo(), false, CompactLayoutTests.Health(warn: HealthChecks.Clock), new DsregInfo(), false);
+            var root = (FrameworkElement)window.Content;
+            var mascot = MainWindowPagesTests.Get<HelperCharacter>(window, "Mascot");
+            var column = MainWindowPagesTests.Get<Grid>(window, "ContentGrid");
+            var scroll = MainWindowPagesTests.Get<ScrollViewer>(window, "MainScroll");
+            Rect? first = null;
+            foreach (var (label, page) in new[] { ("Choose a problem", "Problems"), ("a problem path", "Problem"), ("My problem is not listed", "NotListed"), ("the window list", "Windows"), ("the network adapters", "Ip") })
+            {
+                if (page == "Problem") { MainWindowPagesTests.Call(window, "ShowProblem", Problem.CantSignIn, false); }
+                else { MainWindowPagesTests.Call(window, "ShowPage", MainWindowPagesTests.PageValue(page), false); }
+                CompactLayoutTests.Fit(window, 1700, 800);
+                Assert.True(window.WideShown, label);
+                var box = Box(column, scroll);
+                Assert.True(box.Width <= 900.5, label + ": the column is " + box.Width + " wide");
+                Assert.True(Math.Abs(box.Left - (scroll.ViewportWidth - box.Right)) <= 1, label + ": the column is not centered");
+                // The tabs and the footer keep their readable width too.
+                Assert.True(MainWindowPagesTests.Get<Grid>(window, "TabsGrid").ActualWidth <= 900.5, label + ": the tabs");
+                Assert.True(MainWindowPagesTests.Get<Grid>(window, "FooterGrid").ActualWidth <= 900.5, label + ": the footer");
+                var m = Box(mascot, root);
+                Assert.True(Math.Abs(Box(column, root).Right - 24 - m.Right) <= 1, label + ": the mascot is not at the right of the column");
+                first ??= m;
+                Assert.True(Math.Abs(first.Value.X - m.X) <= 0.5 && Math.Abs(first.Value.Y - m.Y) <= 0.5, label + ": the mascot moved from " + first + " to " + m);
             }
         });
     }
@@ -540,7 +766,7 @@ public class UniformLayoutAndMascotTests
     private static void AssertPlainHome(MainWindow window, string what)
     {
         CompactLayoutTests.Fit(window, WindowLayout.DefaultClientWidth, WindowLayout.CompactClientHeight);
-        var home = MainWindowPagesTests.Get<StackPanel>(window, "HomePage");
+        var home = MainWindowPagesTests.Get<FrameworkElement>(window, "HomePage");
         Assert.Equal(Visibility.Collapsed, MainWindowPagesTests.Get<ItemsControl>(window, "HealthList").Visibility);
         var texts = Shown<TextBlock>(home).Select(t => t.Text).Concat(Shown<AccessText>(home).Select(t => t.Text)).Where(t => !string.IsNullOrEmpty(t)).ToList();
         Assert.Contains(MainWindowPagesTests.Get<TextBlock>(window, "MainFindingTitle").Text, texts);

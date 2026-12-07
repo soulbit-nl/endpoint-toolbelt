@@ -210,17 +210,16 @@ public class AppDiagnosisTests
     [Fact]
     public void Home_and_the_app_path_show_the_same_diagnosis_for_the_same_data()
     {
-        var diagnosis = AppDecisions.From(Outcome(App("OK"), App("PACKAGING", id: AppB, name: "Contoso Viewer", code: "0x87D1041C")), Now, Amsterdam);
+        var diagnosis = AppDecisions.From(Outcome(App("OK"), App("RESTART-FIRST", id: AppB, name: "Contoso Viewer")), Now, Amsterdam);
         var rows = new List<HealthResult> { new() { Name = HealthView.Network, Status = HealthStatus.Warn, Hint = "Check the network." } };
         var home = HomeSummary.Build(rows, diagnosis, serviceMissing: false);
         // The very finding object the app list shows, with its step: not a copy, not another rule.
         Assert.Same(diagnosis.Main, home.App);
         Assert.Same(diagnosis.Apps.Single(a => a.App.AppId == AppB), home.App);
         Assert.Equal(home.App.Title, home.Title);
-        Assert.Equal(AppNextStep.CopyForIt, home.AppStep);
-        Assert.Equal("Copy details for IT", home.StepText);
+        Assert.Equal(AppNextStep.Restart, home.AppStep);
         // The same input twice gives the same decisions.
-        var again = AppDecisions.From(Outcome(App("OK"), App("PACKAGING", id: AppB, name: "Contoso Viewer", code: "0x87D1041C")), Now, Amsterdam);
+        var again = AppDecisions.From(Outcome(App("OK"), App("RESTART-FIRST", id: AppB, name: "Contoso Viewer")), Now, Amsterdam);
         Assert.Equal(diagnosis.Apps.Select(a => (a.Case, a.Next, a.Title)), again.Apps.Select(a => (a.Case, a.Next, a.Title)));
 
         // Without a diagnosis Home shows the worst health row and its fix; with a clean device, that nothing was found.
@@ -343,7 +342,9 @@ public class AppDiagnosisTests
         Assert.Equal(DateTime.SpecifyKind(new DateTime(2026, 11, 10, 13, 0, 0), DateTimeKind.Utc), diagnosis.Apps[0].App.ObservedUtc);
 
         var view = ResultPresenter.Final(outcome, zone: Amsterdam);
-        Assert.Equal("App diagnosis finished: 2 apps need attention. Nothing was changed.", view.Status);
+        // Neither app asks the user for a step now (as on Home): a calm line without a result word.
+        Assert.Equal("2 work apps need attention. Nothing for you to do now. Nothing was changed.", view.Status);
+        Assert.Equal(Tone.Neutral, view.Tone);
         Assert.Contains(view.Cards, c => c.Title == "App " + AppA.Substring(0, 8) + ": installed, but not detected");
         Assert.Contains(view.Cards, c => c.Kind == CardKind.Note && c.Title == ResultCard.NothingChangedText);
         Assert.Contains(view.LogLines, l => l.Contains("APP PACKAGING App 11111111 [device, required]") && l.Contains("recorded 2026-11-10 14:00"));

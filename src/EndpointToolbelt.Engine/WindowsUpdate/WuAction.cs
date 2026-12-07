@@ -218,22 +218,27 @@ public partial class WindowsUpdateRepair
                 "Fixed by KB5089573 (May 2026) and later cumulative updates. Where a device cannot get there, Microsoft documents a registry workaround (Bfsvc EspPaddingPercent=0).");
         }
 
-        // The cooldown rations the repair, not the diagnosis above.
-        if (!CooldownAllows(cooldownHours))
+        // The cooldown rations the repair, not the diagnosis above. The check and the stamp below
+        // are one step across processes (several engines may run at once).
+        string previousStamp;
+        using (Run.State.CooldownLock())
         {
-            Run.Log("The diagnosis above is current; the repair itself waits until the cooldown has passed.");
-            return EngineExitCode.CooldownActive;
-        }
+            if (!CooldownAllows(cooldownHours))
+            {
+                Run.Log("The diagnosis above is current; the repair itself waits until the cooldown has passed.");
+                return EngineExitCode.CooldownActive;
+            }
 
-        // --- Step 2: targeted repair -------------------------------------------------------------
-        // "Changed" and "restart needed" follow what a step really did; the steps that change the
-        // device mark it as they go (ChangedOwed, RestartOwed), and the close-out below runs even when
-        // a step fails unexpectedly: a repair that changed the device must still start the cooldown
-        // and leave the restart marker. A read-only check that changed nothing (a clean ScanHealth, a
-        // search that offers nothing) does not start the cooldown. It is stamped before the repair
-        // and put back in the close-out when nothing changed, so a run stopped halfway (no close-out)
-        // still starts it.
-        var previousStamp = StampProvisionally();
+            // --- Step 2: targeted repair ---------------------------------------------------------
+            // "Changed" and "restart needed" follow what a step really did; the steps that change the
+            // device mark it as they go (ChangedOwed, RestartOwed), and the close-out below runs even
+            // when a step fails unexpectedly: a repair that changed the device must still start the
+            // cooldown and leave the restart marker. A read-only check that changed nothing (a clean
+            // ScanHealth, a search that offers nothing) does not start the cooldown. It is stamped
+            // before the repair and put back in the close-out when nothing changed, so a run stopped
+            // halfway (no close-out) still starts it.
+            previousStamp = StampProvisionally();
+        }
         RestartOwed = false;
         ChangedOwed = false;
         ServicingBusy = null;

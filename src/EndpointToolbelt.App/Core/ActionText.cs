@@ -20,6 +20,8 @@ public static class ActionText
         ToolbeltAction.RenewIpAddress => IpRenewal.Name,
         ToolbeltAction.CheckWindowsUpdate => WuCheck.Name,
         ToolbeltAction.CheckDefenderBlocks => DefenderCheck.Name,
+        // The disk page's measurement of the folders the user cannot open.
+        ToolbeltAction.MeasureDiskSpace => "Analyze disk space",
         _ => action.ToString(),
     };
 

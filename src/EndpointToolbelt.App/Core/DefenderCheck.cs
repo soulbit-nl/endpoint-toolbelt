@@ -13,7 +13,7 @@ namespace EndpointToolbelt.App.Core;
 [DataContract]
 public sealed class DefenderCheckRecord
 {
-    /// <summary>"none", "audits", "blocks", "detections", "empty" (the log holds no events), "not-active" (Microsoft Defender Antivirus is passive or off and nothing was found), "state-unknown" (nothing was found and Defender's status could not be read) or "unreadable".</summary>
+    /// <summary>"none", "audits", "blocks", "detections" (of the last <see cref="RecentHours"/> hours, from a service that says them; of the period from an older one), "earlier" (blocks or detections in the period, none of the last hours), "empty" (the log holds no events), "not-active" (Microsoft Defender Antivirus is passive or off and nothing was found), "state-unknown" (nothing was found and Defender's status could not be read) or "unreadable".</summary>
     [DataMember(Name = "verdict")] public string Verdict { get; set; } = "";
 
     /// <summary>Microsoft Defender Antivirus: "active", "passive", "off" or "unknown"; empty from an older service.</summary>
@@ -44,6 +44,26 @@ public sealed class DefenderCheckRecord
 
     /// <summary>The log held more events than the check reads.</summary>
     [DataMember(Name = "truncated")] public bool? Truncated { get; set; }
+
+    // What is "now" for support; all null from an older service, which warns about the whole period.
+
+    /// <summary>How many hours count as now: a block or detection of these hours is a warning.</summary>
+    [DataMember(Name = "recentHours", Order = 1)] public int? RecentHours { get; set; }
+
+    /// <summary>Detections of the last <see cref="RecentHours"/> hours.</summary>
+    [DataMember(Name = "recentDetections", Order = 1)] public int? RecentDetections { get; set; }
+
+    /// <summary>Blocks of every protection of the last <see cref="RecentHours"/> hours.</summary>
+    [DataMember(Name = "recentBlocks", Order = 1)] public int? RecentBlocks { get; set; }
+
+    /// <summary>When the newest block or detection of the period was logged, UTC ("yyyy-MM-ddTHH:mm:ssZ"); empty when there is none.</summary>
+    [DataMember(Name = "newest", Order = 1)] public string Newest { get; set; }
+
+    /// <summary>The record says what is now: it comes from a service that warns about the last hours only.</summary>
+    public bool HasRecent => RecentHours > 0;
+
+    /// <summary>Blocks and detections of the period before the last hours.</summary>
+    public int Earlier => Math.Max(0, (Detections ?? 0) + (Blocks ?? 0) + (FolderBlocks ?? 0) + (NetworkBlocks ?? 0) - (RecentDetections ?? 0) - (RecentBlocks ?? 0));
 
     // The health facts of an active Defender; all null from an older service, and when Defender is
     // passive, off or its log empty.
@@ -100,6 +120,10 @@ public sealed class DefenderCheckRecord
         if (record.Audits < 0) { record.Audits = null; }
         if (record.Others < 0) { record.Others = null; }
         if (record.Groups < 0) { record.Groups = null; }
+        if (record.RecentHours <= 0) { record.RecentHours = null; }
+        if (record.RecentDetections < 0) { record.RecentDetections = null; }
+        if (record.RecentBlocks < 0) { record.RecentBlocks = null; }
+        if (record.Newest != null && Utc(record.Newest) == null) { record.Newest = ""; }
         if (record.QuickScan != null && Utc(record.QuickScan) == null) { record.QuickScan = ""; }
         if (record.FullScan != null && Utc(record.FullScan) == null) { record.FullScan = ""; }
         if (record.RealTimeProtection != null && record.RealTimeProtection is not ("on" or "off" or "unknown")) { record.RealTimeProtection = "unknown"; }
@@ -142,6 +166,8 @@ public static class DefenderCheck
             + " audits=" + Number(record.Audits)
             + " other-users=" + Number(record.Others)
             + " truncated=" + (record.Truncated == true ? "yes" : "no")
+            + (!record.HasRecent ? "" : " recent-hours=" + Number(record.RecentHours) + " recent-detections=" + Number(record.RecentDetections) + " recent-blocks=" + Number(record.RecentBlocks)
+                + " newest=" + (DefenderCheckRecord.Utc(record.Newest) is DateTime n ? n.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture) : "none"))
             + " defender=" + (string.IsNullOrEmpty(record.Defender) ? "unknown" : record.Defender)
             + (!record.HasHealth ? "" : " quick-scan=" + (DefenderCheckRecord.Utc(record.QuickScan) is DateTime q ? q.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture) : "none")
                 + " rtp=" + (record.RealTimeProtection ?? "unknown") + " off-now=" + (record.OffNow == true ? "yes" : "no")
@@ -175,12 +201,18 @@ public static class DefenderCheck
     /// feature or an update that did not recover makes the tone a warning. With blocks or
     /// detections the sentence stays short, so it fits below For IT without a scroll: no counts,
     /// only those warnings join it, and the counts, the scan, switch-off and tamper protection facts
-    /// are in the cards only.
+    /// are in the cards only. Support is about now: only a block or detection of the record's last
+    /// hours is a warning, and the status names when the newest one was ("Microsoft Defender blocked
+    /// something today at 19:12."); earlier ones leave it OK and are counted ("Nothing blocked or
+    /// detected in the last 3 days · 2 earlier blocks or detections in the last 14 days in the details."). A record from
+    /// an older service, without those hours, warns about the whole period as before.
     /// </summary>
     public static (string Status, Tone Tone) Status(DefenderCheckRecord record, DateTime nowUtc, TimeZoneInfo zone)
     {
         var (lead, tail, tone) = record.Verdict switch
         {
+            "blocks" or "detections" when record.HasRecent => ("Microsoft Defender " + RecentWhat(record) + " " + NewestWhen(record, nowUtc, zone) + ".", "See the details.", Tone.Warning),
+            "earlier" => ("Nothing blocked or detected in the last " + RecentPeriod(record) + " · " + Words.Count(record.Earlier, "earlier block or detection", "earlier blocks or detections") + " in " + Period(record) + " in the details.", "", Tone.Success),
             "none" => ("No threat detection and no block by attack surface reduction rules, controlled folder access or network protection in " + Period(record) + ".", NotRead, Tone.Success),
             "audits" => ("No threat detection and no Defender block in " + Period(record) + "; " + Counts(record) + " recorded only.", NotRead, Tone.Success),
             "empty" => ("The Microsoft Defender log holds no events, so this check cannot say what Defender blocked.", "", Tone.Warning),
@@ -197,6 +229,21 @@ public static class DefenderCheck
         if (record.Verdict is "blocks" or "detections" && health.Length > 0) { tail = ""; }
         return (string.Join(" ", new[] { lead, health, tail }.Where(p => p.Length > 0)), tone);
     }
+
+    /// <summary>"blocked something", "detected something" or "blocked or detected something", by what the last hours hold.</summary>
+    private static string RecentWhat(DefenderCheckRecord record)
+        => record.RecentDetections > 0 && record.RecentBlocks > 0 ? "blocked or detected something" : record.RecentDetections > 0 ? "detected something" : "blocked something";
+
+    /// <summary>The last hours in words: "3 days" for 72 hours, else the hours.</summary>
+    internal static string RecentPeriod(DefenderCheckRecord record)
+    {
+        var hours = record.RecentHours ?? 0;
+        return hours > 0 && hours % 24 == 0 ? Words.Count(hours / 24, "day") : Words.Count(hours, "hour");
+    }
+
+    /// <summary>When the newest block or detection was, in local time ("today at 19:12", "yesterday at 08:05", "on Friday at 17:40"); "in the last 3 days" when the record names no time.</summary>
+    private static string NewestWhen(DefenderCheckRecord record, DateTime nowUtc, TimeZoneInfo zone)
+        => DefenderCheckRecord.Utc(record.Newest) is DateTime newest ? ToolRuns.AtWhen(newest, zone, nowUtc) : "in the last " + RecentPeriod(record);
 
     /// <summary>
     /// The health facts in a few short sentences, and whether one of them is a warning; empty from
@@ -259,6 +306,52 @@ public static class DefenderCheck
         var record = Of(outcome);
         if (outcome.Result != ResultCode.Completed || record == null) { return; }
         (view.Status, view.Tone) = Status(record);
+        // The finding cards lead the view (the closing cards follow them): in parts, when the run has them.
+        var findings = outcome.Records.Where(r => r.Type == "finding").ToList();
+        if (Cards(findings, record) is List<ResultCard> parts && view.Cards.Count >= findings.Count)
+        {
+            view.Cards.RemoveRange(0, findings.Count);
+            view.Cards.InsertRange(0, parts);
+        }
+    }
+
+    /// <summary>The start of the finding ID of a block, detection or audit of the last hours; an earlier one starts with <see cref="EarlierPrefix"/>.</summary>
+    private static readonly string[] RecentPrefixes = { "DEFCHECK-DETECTION-", "DEFCHECK-BLOCK-", "DEFCHECK-AUDIT-" };
+
+    private const string EarlierPrefix = "DEFCHECK-EARLIER-";
+
+    /// <summary>The OK answer that the last hours hold no block or detection while earlier ones are listed.</summary>
+    private const string RecentNoneId = "DEFCHECK-RECENT-NONE";
+
+    /// <summary>The heading of the earlier part: "Earlier (up to 14 days)".</summary>
+    internal static string EarlierSection(DefenderCheckRecord record) => "Earlier (up to " + (record.Days > 0 ? Words.Count(record.Days.Value, "day") : "the start of the log") + ")";
+
+    /// <summary>The heading of the part of the last hours: "Last 3 days".</summary>
+    internal static string RecentSection(DefenderCheckRecord record) => "Last " + RecentPeriod(record);
+
+    /// <summary>The heading of what follows the events: Defender's health and what this check read.</summary>
+    public const string MoreSection = "About this check";
+
+    /// <summary>
+    /// The finding cards in parts, when the record says what is now and the run named an event: the
+    /// last hours first, then the earlier ones, each part newest first as the engine wrote them,
+    /// then the rest (health facts, what is not shown) by severity. The first card of each part
+    /// carries its heading. Null when there are no parts: the cards stay as they are.
+    /// </summary>
+    internal static List<ResultCard> Cards(IReadOnlyList<EngineRecord> findings, DefenderCheckRecord record)
+    {
+        if (record == null || !record.HasRecent) { return null; }
+        bool IsRecent(EngineRecord r) => r.Id == RecentNoneId || RecentPrefixes.Any(p => (r.Id ?? "").StartsWith(p, StringComparison.Ordinal));
+        bool IsEarlier(EngineRecord r) => (r.Id ?? "").StartsWith(EarlierPrefix, StringComparison.Ordinal);
+        var recent = findings.Where(IsRecent).OrderBy(r => r.Id == RecentNoneId ? 0 : 1).Select(ResultPresenter.FindingCard).ToList();
+        var earlier = findings.Where(IsEarlier).Select(ResultPresenter.FindingCard).ToList();
+        if (recent.Count + earlier.Count == 0) { return null; }
+        var rest = findings.Select((r, index) => (Record: r, Index: index)).Where(x => !IsRecent(x.Record) && !IsEarlier(x.Record))
+            .OrderBy(x => FindingSeverityText.Rank(x.Record.Severity)).ThenBy(x => x.Index).Select(x => ResultPresenter.FindingCard(x.Record)).ToList();
+        if (recent.Count > 0) { recent[0].Section = RecentSection(record); }
+        if (earlier.Count > 0) { earlier[0].Section = EarlierSection(record); }
+        if (rest.Count > 0) { rest[0].Section = MoreSection; }
+        return recent.Concat(earlier).Concat(rest).ToList();
     }
 
     /// <summary>"&lt;exit&gt;|&lt;run ID&gt;|&lt;verdict&gt;" (as the other checks write their history), or null when the run has no record.</summary>
@@ -279,6 +372,7 @@ public static class DefenderCheck
         "state-unknown" => "nothing logged; Defender's status not read",
         "blocks" => "Defender blocks logged",
         "detections" => "detections logged",
+        "earlier" => "no recent Defender block; earlier ones logged",
         "unreadable" => "the Defender log could not be read",
         _ => null,
     };
@@ -303,6 +397,13 @@ public static class DefenderCheck
             "network blocks " + Number(record.NetworkBlocks),
             "audits " + Number(record.Audits),
         };
+        if (record.HasRecent)
+        {
+            // Now and earlier apart, as the details show them; the time in UTC, as IT compares it with the portal.
+            parts.Add("last " + RecentPeriod(record) + ": detections " + Number(record.RecentDetections) + ", blocks " + Number(record.RecentBlocks));
+            parts.Add("earlier " + record.Earlier.ToString(CultureInfo.InvariantCulture));
+            if (DefenderCheckRecord.Utc(record.Newest) is DateTime newest) { parts.Add("newest block or detection " + newest.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + " UTC"); }
+        }
         if (record.Others > 0) { parts.Add("other users' events " + Number(record.Others) + " (not shown)"); }
         if (record.Truncated == true) { parts.Add("more events in the log than were read"); }
         if (record.Verdict == "empty") { parts.Add("the log holds no events"); }

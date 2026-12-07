@@ -120,14 +120,16 @@ public sealed class FirstLineFacts
     public static JoinType JoinOf(DsregInfo dsreg)
     {
         if (dsreg == null) { return JoinType.Unknown; }
-        static bool Yes(string value) => string.Equals((value ?? "").Trim(), "YES", StringComparison.OrdinalIgnoreCase);
-        static bool Known(string value) => !string.IsNullOrWhiteSpace(value);
-        if (!Known(dsreg.AzureAdJoined) && !Known(dsreg.DomainJoined) && !Known(dsreg.WorkplaceJoined)) { return JoinType.Unknown; }
-        var entra = Yes(dsreg.AzureAdJoined);
-        var domain = Yes(dsreg.DomainJoined);
-        if (entra) { return domain ? JoinType.HybridJoined : JoinType.EntraJoined; }
-        if (Yes(dsreg.WorkplaceJoined)) { return JoinType.Registered; }
-        return domain ? JoinType.DomainOnly : JoinType.NotJoined;
+        // The rule is shared with the device diagnosis, which reads the same flags as SYSTEM.
+        return Protocol.DiagnosisRules.Join(dsreg.AzureAdJoined, dsreg.DomainJoined, dsreg.WorkplaceJoined) switch
+        {
+            "entra" => JoinType.EntraJoined,
+            "hybrid" => JoinType.HybridJoined,
+            "registered" => JoinType.Registered,
+            "domainOnly" => JoinType.DomainOnly,
+            "none" => JoinType.NotJoined,
+            _ => JoinType.Unknown,
+        };
     }
 
     public static string JoinWords(JoinType join) => join switch

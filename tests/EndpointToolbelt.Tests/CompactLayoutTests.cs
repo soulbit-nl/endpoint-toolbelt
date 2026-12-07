@@ -184,7 +184,7 @@ public class CompactLayoutTests
             var window = NewWindowWithLongTileOutcomes();
             MainWindowPagesTests.Call(window, "ShowPage", MainWindowPagesTests.PageValue("It"), false);
             Assert.Equal("5 tools · last run not confirmed", MainWindowPagesTests.Get<TextBlock>(window, "MicrosoftTileSummary").Text);
-            Assert.Equal("4 tools · last run skipped: cooldown active", MainWindowPagesTests.Get<TextBlock>(window, "NetworkTileSummary").Text);
+            Assert.Equal("5 tools · last run skipped: cooldown active", MainWindowPagesTests.Get<TextBlock>(window, "NetworkTileSummary").Text);
             Assert.Equal("5 tools · last run blocked: restart pending", MainWindowPagesTests.Get<TextBlock>(window, "AppsTileSummary").Text);
             Assert.Equal("4 tools · last run nothing to repair", MainWindowPagesTests.Get<TextBlock>(window, "WindowsTileSummary").Text);
             AssertFits(window, "For IT, every tile with a long outcome");

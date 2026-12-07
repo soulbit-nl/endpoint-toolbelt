@@ -53,7 +53,7 @@ it needs.
 | Largest response message | 1 MB (`ProtocolInfo.MaxResponseBytes`); the service keeps every message below it by splitting records and files |
 | File chunk | 32 KB of raw bytes per `FileChunk`, base64 in the message |
 | Time to send the request | 5 seconds after connecting; a silent client is dropped |
-| Open connections | at most 128 in all, at most 4 per account (the caller service's SID counts as one account) |
+| Open connections | at most 128 in all, at most 7 per account (one per run it may have at once, the Watch connection and three short requests beside them; the caller service's SID counts as one account) |
 | Invalid UTF-8, invalid JSON, a length of 0 or above the limit | `Rejected` / `InvalidRequest` (13), or the connection closes |
 
 Strings are plain text without control or format characters. Times are ISO 8601 UTC
@@ -65,7 +65,11 @@ instants (`"o"` format); the caller renders local time.
 |---|---|---|---|
 | `GetStatus` | 1 | one `Status` response with `StatusInfo` | 60 per minute per caller |
 | `RunAction` | 2 | starts one action; the run's messages follow on the same connection | the action's rules below |
-| `GetLastResult` | 3 | the caller's own last run: `LastResult`, then its `Record` messages, then the stored package if any | 20 per minute per caller |
+| `StartDiagnosis` | 6 | `Accepted` with the analysis ID, then `Diagnosis` | shared with status; a new worker step also uses the read-only run limit |
+| `GetDiagnosis` | 7 | the scoped analysis summary or running header | shared with status |
+| `GetEvidence` | 8 | a page of typed evidence from the same analysis | shared with status |
+| `GetLastResult` | 3 | the caller's own run named by `RunId` (order 42), or without one the run that started last: `LastResult`, then its `Record` messages, then the stored package if any; `NoResult` for a run ID that is not one of the caller's, or for a run whose package was replaced by a newer run's | 60 per minute per caller (20 for each run a caller may have at once) |
+| `CancelRun` | 9 | asks to stop the caller's own run named by `RunId` (order 42), or without one its run of `Action`, when it is a read (`DiagnoseApps`, `CheckWindowsUpdate`, `CheckDefenderBlocks`, `CollectDiag`): `Ack`, then the run's own end says how it ended (`Interrupted`, or its normal result when the engine finished first); `NotFound` (42) when the caller has no such run (a run ID of another caller is never found) or its result is already in, `InvalidRequest` for an action that changes the device or a run ID that is not one | 20 per minute per caller, its own budget |
 
 Everything else is refused with `Rejected` / `InvalidRequest` (13) and the message "This
 request is not available to the trusted service caller": `ReportClientEvent` (4), `Watch` (5)
@@ -113,6 +117,11 @@ service desk keeps it. The service enforces every other gate; the caller cannot 
 | `RenewIpAddress` | 11 | yes | yes | yes | no |
 | `CheckWindowsUpdate` | 12 | no | no | no (read-only limit instead) | no |
 | `CheckDefenderBlocks` | 13 | no | no | no (read-only limit instead) | no |
+| `MeasureDiskSpace` | 14 | no | no | no (a limit of its own: 100 requests, 4,000 named folders and 15 minutes of engine time per hour per caller) | no |
+
+`MeasureDiskSpace` (Analyze disk space) is not offered to this caller: its result follows the
+rights of the signed-in user who asks, so the service answers it only to that user's own app and
+refuses it here with `InvalidRequest` (13).
 
 `DiagnoseApps` is read-only; see
 [The read-only app diagnosis](#the-read-only-app-diagnosis) below. `RenewIpAddress`
@@ -128,8 +137,22 @@ Gates, in the order the service applies them, each answered with `Rejected` and 
    positive `InterfaceIndex`, or another action with one.
    (here a user gets `ToolSwitchedOff` (24) for a tool the organization switched off; the
    caller never does, so a caller that does not know code 24 never sees it.)
-3. `Busy` (20): another action is running (one worker per device; `StatusInfo.RunningAction`
-   says which).
+3. `Busy` (20): the request may not start now: an action it may not run beside is running
+   (`Response.BusyWith`, order 40, names it; see below; also one of the caller's own runs), the
+   caller's own earlier run of the same action still goes on (`BusyWith` names it), the caller
+   already has three runs (`ActionConflicts.RunsPerCaller`, the device diagnosis included), or
+   three reads already run on the device. Checked before any rate
+   limit, so a refused request costs nothing. `StatusInfo.RunningActions` lists what runs.
+
+   What may run at once: one action that changes the device (`RetryAppsAndPolicies`,
+   `ClearAppCache`, `FullReset`, `RepairWU`, `BackupRecoveryKey`, `SyncClock`, `UpdateDefender`,
+   `FreeDiskSpace`, `RenewIpAddress`) at a time; up to three reads (`DiagnoseApps`,
+   `CheckWindowsUpdate`, `CheckDefenderBlocks`, `MeasureDiskSpace`, `CollectDiag` and the device
+   diagnosis) beside it and beside each other; but `DiagnoseApps` and the device diagnosis not
+   beside `RetryAppsAndPolicies`, `ClearAppCache` or `FullReset`, `CheckWindowsUpdate` not beside
+   `RepairWU`, `CheckDefenderBlocks` not beside `UpdateDefender`, `MeasureDiskSpace` not beside
+   `FreeDiskSpace`, `CollectDiag` not beside any change, and no read beside `SyncClock` or
+   `RenewIpAddress`. The later request gets `Busy`; a running run is never stopped for it.
 4. `ConfirmationRequired` (21): the action needs `Confirmed` and it is false.
 5. `MultiSessionBlocked` (23): a machine-wide action while the other sessions cannot be counted,
    or while other users are signed in and the device's configuration
@@ -156,8 +179,8 @@ user's; the engine's cooldowns are per device and shared by everyone.
 
 `DiagnoseApps` (value 10) reads what the IME last recorded per Win32 app and changes nothing:
 no sync, no reset, no retry-timer clear, no IME restart, no support package, no cooldown, no
-restart marker. It is a `RunAction` like the others (one worker, `Busy` while another action
-runs; stored as the caller's last result), with a time limit of 5 minutes, no confirmation and no
+restart marker. It is a `RunAction` like the others (a read: `Busy` while a change it may not
+run beside runs, see the gates above; stored as the caller's last result), with a time limit of 5 minutes, no confirmation and no
 machine-wide gate. It does not count toward `UserRateLimitPerHour`; its own limit is 30 per
 hour per caller (`RateLimited`, 22).
 
@@ -180,12 +203,12 @@ ID (a local or Active Directory account) gets the device scope only (`userscope`
   digits, or empty), `installed` (`yes`, `no` or empty), `observed` (when the IME last updated
   the record, ISO 8601 UTC; empty when unknown), `phase` and `attempt` (how far the newest
   attempt in the IME log got, as a phase name and in words; empty without log evidence),
-  `attemptutc` (the newest log line of that attempt, UTC), `nextretry` (the IME's own next
-  attempt, estimated as 24 hours after the failure it recorded, UTC; empty when unknown),
+  `attemptutc` (the newest log line of that attempt, UTC), `attemptstart` (its first line, UTC),
+  `nextretry` (the IME's own next attempt, estimated as 24 hours after the failure it recorded, UTC; empty when unknown),
   `download` (true when the failure is a download or network problem), `shared` (true when
   another user on the device has the same app, so no log evidence is given). It adds `kind`:
   `win32`, `store` (a Microsoft Store app the IME installs through WinGet, known by a WinGet code
-  `0x8A15xxxx` or the IME log's WinGet lines), `msi` or `msix`; a caller that ignores it
+  `0x8A15xxxx` or the IME log's WinGet lines), `msi`, `msix` or `office`; a caller that ignores it
   reads the record as before. For `store` and `msi`, `codemeaning` (the code in words from the shared table),
   `codestep`, `codesupport` and, for `store`, `codenext` (`connectivity`, `retry`, `it`,
   `restart`, `wait` or `none`).
@@ -210,11 +233,38 @@ ID (a local or Active Directory account) gets the device scope only (`userscope`
   (0x80073CF5), `codemeaning`, `codestep`, `codesupport` and `codenext` (`it`, `wait`,
   `connectivity` or `none`) from the AppX code table, `msistatus` null, `version` (the version
   installed now, empty when none), `downloadhost` empty, `retryindex` and `retrycount` null.
+- `app-diagnosis` with `kind` `office`, once for the device when the Office CSP recorded a
+  Microsoft 365 Apps installation (`HKLM\SOFTWARE\Microsoft\OfficeCSP\<id>`, at most 10 read),
+  after the MSIX apps. One record decides it: an installation that succeeded and whose products
+  Click-to-Run has, when no other record failed except installations whose products Click-to-Run
+  has too; else a running record written in the last 24 hours (or at an unknown time); else a failed
+  installation, a failed removal, a failed record, an older running record, one that succeeded, the
+  newest. Its fields: `app` (that installation's id), `name` `Microsoft 365 Apps`, `namesource` empty, `scope`
+  `device`, `intent` (`uninstall` for a configuration that only removes Office, else empty),
+  `revision` null, `verdict` (Status 0 or FinalStatus 70 `OK`; 997 without FinalStatus
+  `IN-PROGRESS`; another status or FinalStatus 60 `RETRY-HELPS`; no status `NO-STATE`; anything
+  else `UNKNOWN`; and `UNKNOWN` with `repeats` true when the installation succeeded, or runs again
+  with Office already installed, and has at least 3 failed MDM commands in 7 days, the newest in
+  the last 24 hours and the first at least 12 hours before it), `state` (in
+  words), `code` (the failure status: decimal, or `0x` and eight hex digits for an HRESULT),
+  `installed` (`true` when Click-to-Run has every product the configuration adds), `observed`
+  (when the record was last written), `download` (status 1460), `codemeaning`, `codestep`,
+  `codesupport` and `codenext` (`it`, `wait`, `connectivity` or `restart`) from Microsoft's status
+  table, `version` (Click-to-Run's version when it has the products), `failures` (failed MDM
+  commands on the installation in the last 7 days, from writers outside a user session),
+  `failfirst` and `faillast` (UTC) and `repeats`; an Add or "Replace or Add" answered `0x82AA0002`
+  (the node already exists) is not a failure and is counted in `exists` instead; `others` (the other
+  installation records), `otherstate` (each as "installation <id>: <state>", joined with "; "),
+  `otherfailed` (the newest other record that failed, its status in words; empty when none),
+  `otherremoval` (that one is a removal), `otherrunning` (another record runs), and
+  `officeinstalled` with `officeversion` (Office is installed through another record than the one
+  that decides, with Click-to-Run's version). The
+  configuration XML is never written.
 - `apps-diagnosis`, once, after the list: `diagnosis`, `present` (the IME has app state on this
   device), `records` (app records read), `listed` (records sent), `scopes`, `otherscopes`,
   `userscope`, `logevidence` (the IME log could be read); `msi` (MSI app records sent) and
   `msiotherscopes` (other users with MSI apps, counted only); `msix` (MSIX app install
-  records sent).
+  records sent); `office` (Microsoft 365 Apps records sent: 1 when the device has an installation record).
 
 Exit code 0 when the state was read (also when there is none), 1 when it could not be read
 (finding `DIAG-APPS-UNREADABLE`). A service that does not know an action answers with
@@ -265,7 +315,9 @@ are disabled or missing), `restart`, `freegb` (whole GB, or null), `lowspace` an
 (true when Repair Windows Update can help: the device is behind and no policy, disabled service
 or pending restart stands in the way). Each finding carries one next step. No record names the
 update server, a path, a user or the device. Exit code 0 when the device is up to date and no
-finding needs checking, 2 otherwise. A service that does not know the action answers `Rejected` /
+finding needs checking, and also when every finding is information although the device is not up
+to date (a policy decides, a deferral, WSUS); 2 otherwise. Exit 0 therefore does not mean
+"up to date": read the record's `verdict` (also in the history line), not the exit code. A service that does not know the action answers `Rejected` /
 `InvalidRequest` (13).
 
 ## Check Defender blocks
@@ -291,13 +343,18 @@ read, so the command lines an event carries are never read; a destination is red
 name; no account name is returned. SmartScreen in Microsoft Edge and the firewall are not read.
 
 **Records**, besides the usual `progress`, `finding` and `summary`: one `defender-check` with
-`verdict` (`none`, `audits`, `blocks`, `detections`, `empty` (the log holds no events),
+`verdict` (`none`, `audits`, `blocks` and `detections` (of the last 72 hours), `earlier` (blocks or
+detections in the period, none of the last 72 hours), `empty` (the log holds no events),
 `not-active` (Microsoft Defender Antivirus is passive or off and nothing was found),
 `state-unknown` (nothing was found and Defender's status could not be read) or `unreadable`), `defender` (`active`, `passive`, `off` or `unknown`), `days` (14), `detections`,
 `blocks` (attack surface reduction rules), `folderBlocks` (controlled folder access),
 `networkBlocks` (network protection), `audits` (of every protection), `others` (events of other
 users, not shown), `groups` and `truncated` (the log
-held more than the 2000 events the check reads). With an active Defender (not passive or off, and
+held more than the 2000 events the check reads), `recentHours` (72), `recentDetections` and
+`recentBlocks` (of those hours, every protection's blocks together) and `newest` (when the newest
+block or detection of the period was logged, UTC, `yyyy-MM-ddTHH:mm:ssZ`, empty when there is
+none); a service older than these four fields does not write them, and its `blocks` and
+`detections` verdicts cover the whole period. With an active Defender (not passive or off, and
 a log that holds events) the record also has the health facts: `quickScan` and `fullScan`
 (UTC, `yyyy-MM-ddTHH:mm:ssZ`, empty when none is recorded), `rtp` (`on`, `off` or
 `unknown`), `offNow` (real-time protection, the antivirus or the antispyware is off now),
@@ -307,14 +364,18 @@ is known to have fixed) and `healthRead` (`full`, `short` when the log reaches l
 period, or `none`). The health events are read apart from the blocks, at most 500, so they never
 use up the blocks' cap; the scan events (1000 to 1005) and the configuration change event (5007)
 are never read. The findings are `DEFCHECK-DETECTION-<n>`,
-`DEFCHECK-BLOCK-<n>`, `DEFCHECK-AUDIT-<n>`, `DEFCHECK-NONE`, `DEFCHECK-EMPTY`, `DEFCHECK-NOT-ACTIVE`, `DEFCHECK-STATE-UNKNOWN`, `DEFCHECK-MORE`,
+`DEFCHECK-BLOCK-<n>`, `DEFCHECK-AUDIT-<n>` (of the last 72 hours), `DEFCHECK-EARLIER-DETECTION-<n>`,
+`DEFCHECK-EARLIER-BLOCK-<n>`, `DEFCHECK-EARLIER-AUDIT-<n>` (earlier in the period, information),
+`DEFCHECK-RECENT-NONE` (OK: nothing of the last 72 hours while earlier ones are listed), `DEFCHECK-NONE`, `DEFCHECK-EMPTY`, `DEFCHECK-NOT-ACTIVE`, `DEFCHECK-STATE-UNKNOWN`, `DEFCHECK-MORE`,
 `DEFCHECK-OTHER-USERS`, `DEFCHECK-TRUNCATED`, `DEFCHECK-SHORT-LOG` and `DEFCHECK-UNREADABLE`, and for
 the health facts `DEFCHECK-SCAN`, `DEFCHECK-NOT-OFF`, `DEFCHECK-OFF-<n>`, `DEFCHECK-OFF-NOW`,
 `DEFCHECK-FEATURE`, `DEFCHECK-TAMPER-<n>` and `DEFCHECK-UPDATE-<n>`.
 
-**Exit codes:** 0 when nothing was blocked and no threat was detected (audits only count as nothing
-blocked; a passive Defender too), 2 when a protection blocked, a threat was detected, the log holds
-no events or the log could not be read, and also when protection is off now, was switched off
+**Exit codes:** 0 when nothing was blocked and no threat was detected in the last 72 hours (audits
+only count as nothing blocked; earlier blocks and detections too; a passive Defender too, and an
+empty log while Defender is not active), 2 when a protection blocked or a threat was detected in
+the last 72 hours, the log holds no events while Defender is active or the
+log could not be read, and also when protection is off now, was switched off
 without being on again, a real-time protection feature failed or an update failed without a later
 one. A service that does not
 know the action answers `Rejected` / `InvalidRequest` (13), as above.
@@ -332,17 +393,27 @@ After `RunAction` the service answers on the same connection, in this order:
    `FileSha256`, then `FileChunk` (6) messages with base64 `Data`, then `FileEnd` (7). The
    caller checks the hash.
 4. `Completed` (8) with `Result` and `ExitCode`: `Completed` (0) when the engine ran (then the
-   exit code says how it ended: 0 success, 1 failed, 2 with warnings, 87 invalid action, the
-   69001-69003 codes above), or `EngineNotSigned` (30), `EngineTimeout` (31), `EngineCrashed`
+   exit code says how it ended: 0 success or an information result (the summary record's `info`
+   is true when the tool's own code was 2 and every finding is OK or information), 1 failed,
+   2 with warnings, 87 invalid action, the 69001-69003 codes above), or `EngineNotSigned` (30), `EngineTimeout` (31), `EngineCrashed`
    (32), `EngineDidNotStart` (33), `Interrupted` (34) when it did not.
 
 A caller that loses the connection during a run asks `GetLastResult` later: the run goes on in
 the service, the result is stored under the caller's SID, and `LastResultInfo.InProgress` says
-whether it is still running. The last result holds at most one run per caller.
+whether it is still running. Each run's result is kept under its run ID (the newest 10 per
+caller): send `RunId` with `GetLastResult` for a run of your own, or none for the run that
+started last (as an older caller does).
 
 ## What the status returns
 
-`StatusInfo`: `ProtocolVersion`, `ServiceVersion`, `RunningAction` and `RunningSinceUtc`,
+`StatusInfo`: `ProtocolVersion`, `ServiceVersion`, `RunningAction` and `RunningSinceUtc` (the
+action that changes the device while one runs, else the oldest run), `RunningActions` (order 40:
+every action running on the device, oldest first, never whose; null from a service that predates
+it, which runs one at a time) and `DeviceDiagnosisRunning` (order 41), `OwnRuns` (order 42:
+the caller's own runs in progress, oldest first, each with `Action`, `RunId` and `StartedUtc`;
+never another caller's; null from an older service, which runs one thing per caller),
+`EndedRuns` (order 43: the caller's own runs that ended and started within the last day, still
+kept, newest first, in the same form; null from an older service),
 `OtherSessions`, `AllowMachineWideOnMultiSession`, `SupportText` and `SupportUrl` (the
 device's configured IT support text and link), `Enrolled`, `RestartRequiredSinceUtc` and
 `RestartRequiredBy`, `Cooldowns` (action and `AvailableAtUtc`), the caller's own last result
@@ -371,7 +442,9 @@ switched-off tool; it can use the list to tell its operator that the user does n
   `\\.\pipe\EndpointToolbelt`, or any request from a session other than 0 or from a process
   other than the named service's.
 - A way around a gate: confirmations (with their nonce), the multi-session rules, the rate
-  limits, the single worker and the cooldowns apply to the caller as to a user. The one gate
+  limits, the rules of what may run at once (up to three runs per caller included) and the cooldowns
+  apply to the caller as to a user. `CancelRun` and `GetLastResult` find the caller's own runs only,
+  never a user's, also not by a user's run ID. The one gate
   that does not apply to the caller is a tool switched off by `DisabledTools`.
 - Free text into the service: a request is an enum, flags and counts; nothing the caller sends
   becomes a path, an argument or a script.

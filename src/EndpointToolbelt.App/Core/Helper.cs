@@ -19,6 +19,12 @@ public enum HelperMood
 
     /// <summary>The service cannot be reached, or a run failed: eyes low, the bit on the ground.</summary>
     Error,
+
+    /// <summary>
+    /// A disk scan runs: a magnifying glass sweeps over a drive at its feet, the eyes follow it and
+    /// small bits fly into the lens (slower and smaller while the scan goes easy on the PC).
+    /// </summary>
+    Scanning,
 }
 
 /// <summary>
@@ -69,13 +75,17 @@ public static class HelperRules
     /// The one mascot's mood on every page, from the app's state; a reaction (anything but idle)
     /// stops the idle actions. Working while something runs (a tool, a check, the health checks);
     /// for a few seconds after something ended, the tone it ended with (done with a happy bounce,
-    /// attention, error); an error while the service cannot be reached; the concerned look ("?")
-    /// while the page shows a problem; idle otherwise.
+    /// attention, error); scanning while the disk page shows a scan that runs; an error while the
+    /// service cannot be reached; the concerned look ("?") while the page shows a problem; idle
+    /// otherwise. Scanning ranks below a run and the tone a run just ended with (the status shows
+    /// those), and above the service's absence and a page's problem: the scan reads the drive
+    /// itself and is what the user is looking at.
     /// </summary>
-    public static HelperMood ForPage(bool running, bool justEnded, Tone endedTone, bool serviceMissing, bool pageShowsProblem)
+    public static HelperMood ForPage(bool running, bool justEnded, Tone endedTone, bool serviceMissing, bool pageShowsProblem, bool scanning = false)
     {
         if (running) { return HelperMood.Working; }
         if (justEnded && endedTone is Tone.Success or Tone.Warning or Tone.Error) { return ForRun(false, endedTone); }
+        if (scanning) { return HelperMood.Scanning; }
         if (serviceMissing) { return HelperMood.Error; }
         return pageShowsProblem ? HelperMood.Attention : HelperMood.Idle;
     }
@@ -108,7 +118,7 @@ public static class HelperRules
 /// while idle, makes one small action every 3 to 6 seconds (its bit floats gently in between); never more than one action at a time. A
 /// reaction (any mood but idle) takes priority: it stops an idle action; while it asks for attention
 /// or shows an error it makes only calm actions (a look aside, a tilt) at the same pace, while it works
-/// none; done starts the happy bounce.
+/// or scans none; done starts the happy bounce.
 /// </summary>
 public sealed class MascotBrain
 {
@@ -205,7 +215,7 @@ public sealed class MascotBrain
             ActionEndsUtc = nowUtc + BounceLength;
             return MascotAction.Bounce;
         }
-        // Working: no action. Attention or error: the running action stops; a calm one comes after a pause.
+        // Working or scanning: no action. Attention or error: the running action stops; a calm one comes after a pause.
         Action = MascotAction.None;
         NextActionUtc = Acts(mood) ? nowUtc + Between(ActionMin, ActionMax) : null;
         return MascotAction.None;
@@ -244,12 +254,12 @@ public sealed class MascotBrain
     /// <summary>
     /// A click on the mascot: a hop with happy eyes while it rests or shows done, a puzzled tilt while
     /// it asks for attention or shows an error (it still answers, without looking happy), nothing while
-    /// it works. Only while it moves, and never on top of another action (clicks during one are
+    /// it works or scans. Only while it moves, and never on top of another action (clicks during one are
     /// ignored). The next idle action comes a calm pause later. Returns the action to start, or none.
     /// </summary>
     public MascotAction Poke(DateTime nowUtc)
     {
-        if (!Moving || Action != MascotAction.None || Mood == HelperMood.Working) { return MascotAction.None; }
+        if (!Moving || Action != MascotAction.None || Mood is HelperMood.Working or HelperMood.Scanning) { return MascotAction.None; }
         Action = MascotAction.Poke;
         ActionEndsUtc = nowUtc + ActionLength;
         if (Acts(Mood)) { NextActionUtc = ActionEndsUtc + Between(ActionMin, ActionMax); }

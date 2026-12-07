@@ -96,7 +96,7 @@ public static class Handover
     // --- My problem is not listed ---------------------------------------------------------------------
 
     public const string NotListedTitle = "My problem is not listed";
-    public const string NotListedSubtitle = "Tell IT support in your own words";
+    public const string NotListedSubtitle = "Contact IT support with this device's details and a support package";
 
     /// <summary>The row's automation name, "&lt;title&gt;. &lt;subtitle&gt;" as every row of Choose a problem.</summary>
     public const string NotListedName = NotListedTitle + ". " + NotListedSubtitle;

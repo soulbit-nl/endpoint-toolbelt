@@ -168,6 +168,12 @@ public sealed class EngineServices
     /// <summary>When Windows last started, or null when unknown.</summary>
     public Func<DateTime?> BootUtc { get; set; } = DeviceFacts.BootUtc;
 
+    /// <summary>When the newest Intune MDM device certificate expires (UTC), or null when there is none; throws when the store cannot be read.</summary>
+    public Func<DateTime?> MdmCertificateExpiryUtc { get; set; } = DeviceFacts.MdmCertificateExpiryUtc;
+
+    /// <summary>The device's Windows time zone ID.</summary>
+    public Func<string> TimeZoneId { get; set; } = () => TimeZoneInfo.Local.Id;
+
     /// <summary>True when a process with this name (without ".exe") runs.</summary>
     public Func<string, bool> IsProcessRunning { get; set; } = DeviceFacts.IsProcessRunning;
 

@@ -447,7 +447,7 @@ public static class AppState
             }
             else if (complianceValue == 2)
             {
-                if (intentValue == 1) { verdict = "AVAILABLE"; stateText = "offered in Company Portal, not installed"; }
+                if (intentValue == 1) { verdict = "AVAILABLE"; stateText = "available in Company Portal, not installed"; }
                 else if (intentValue == 0) { verdict = "NO-ACTION"; stateText = "not installed; a dependency, not assigned itself"; }
                 // Intune wants it absent (as for an app a newer one supersedes), and it is: nothing to
                 // do. Not "OK": for an install assignment that verdict means installed and detected.
@@ -702,7 +702,7 @@ public static class AppState
         if (problems.Count == 0)
         {
             run.AddFinding(FindingLevel.Ok, "APPS-OK", "No Win32 app needs attention",
-                string.Format(CultureInfo.InvariantCulture, "{0} read {1}: {2} installed or done, {3} offered in Company Portal, {4} not applicable, {5} in progress or pending.",
+                string.Format(CultureInfo.InvariantCulture, "{0} read {1}: {2} installed or done, {3} available in Company Portal, {4} not applicable, {5} in progress or pending.",
                     TextFormat.Count(rows.Count, "app record"), moment, count["OK"], count["AVAILABLE"], count["NO-ACTION"], count["IN-PROGRESS"] + count["PENDING"]));
             return;
         }
@@ -746,7 +746,7 @@ public static class AppState
             }
             if (p.Verdict == "RETRY-HELPS" && p.Intent == "Available")
             {
-                next = "This app is offered in Company Portal: only the user can start the next attempt there (Retry or Install).";
+                next = "This app is available in Company Portal: only the user can start the next attempt there (Retry or Install).";
             }
             var level = text[0] switch { "Error" => FindingLevel.Error, "Warning" => FindingLevel.Warning, "Info" => FindingLevel.Info, _ => FindingLevel.Ok };
             run.AddFinding(level, "APP-" + p.Verdict, name + " " + verb, detail, next, support);
@@ -840,7 +840,7 @@ public static class AppState
         }
 
         run.Log(string.Format(CultureInfo.InvariantCulture,
-            "Win32 app state {0}: {1} in {2}; {3} installed or done, {4} offered and not installed, {5} not applicable or nothing to do, {6} in progress or pending, {7} without any state, {8} need attention.",
+            "Win32 app state {0}: {1} in {2}; {3} installed or done, {4} available and not installed, {5} not applicable or nothing to do, {6} in progress or pending, {7} without any state, {8} need attention.",
             moment, TextFormat.Count(rows.Count, "app record"), TextFormat.Count(state.Scopes, "scope"), count["OK"], count["AVAILABLE"], count["NO-ACTION"],
             count["IN-PROGRESS"] + count["PENDING"], count["NO-STATE"], problems.Count));
         if (problems.Count > 0)
@@ -945,6 +945,26 @@ public static class AppState
     {
         var list = (retries ?? Array.Empty<AppRetry>()).Where(r => r != null).ToList();
         if (list.Count == 0) { return; }
+        run.AddFinding(FindingLevel.Info, "APPS-NEXT-RETRY", "When the IME tries the failed apps again by itself",
+            reason + " " + RetryTimes(run, list),
+            "Wait for that attempt, or run Retry work apps and settings at a quiet moment to make the IME try now.");
+    }
+
+    /// <summary>
+    /// Retry work apps and settings could not clear the retry timers: a warning, also without a
+    /// failed app, since the run did not do what it is for; with the IME's own next attempts when known.
+    /// </summary>
+    public static void AddTimersNotClearedFinding(RunContext run, IReadOnlyList<AppRetry> retries)
+    {
+        var list = (retries ?? Array.Empty<AppRetry>()).Where(r => r != null).ToList();
+        run.AddFinding(FindingLevel.Warning, "APPS-NEXT-RETRY", "The retry timers could not be cleared; the IME tries failed apps again by itself",
+            "The app installer was restarted, but the retry timers could not be cleared." + (list.Count > 0 ? " " + RetryTimes(run, list) : ""),
+            "Run Retry work apps and settings again at a quiet moment. If it happens again, copy details for IT.");
+    }
+
+    /// <summary>"The IME retries a failed app about 8 hours after ...: Contoso Agent around 2026-11-26 18:00. These times are estimates."</summary>
+    private static string RetryTimes(RunContext run, List<AppRetry> list)
+    {
         var now = run.Services.Clock.UtcNow;
         var parts = new List<string>();
         foreach (var r in list.OrderBy(r => r.NextUtc).Take(5))
@@ -954,8 +974,6 @@ public static class AppState
                 : r.Name + " at its next check (due since " + RunContext.UserTime(r.NextUtc, "yyyy-MM-dd HH:mm") + ")");
         }
         var more = list.Count > 5 ? " and " + TextFormat.Count(list.Count - 5, "more app") : "";
-        run.AddFinding(FindingLevel.Info, "APPS-NEXT-RETRY", "When the IME tries the failed apps again by itself",
-            string.Format(CultureInfo.InvariantCulture, "{0} The IME retries a failed app about {1} hours after the failure it recorded: {2}{3}. These times are estimates.", reason, ImeLog.RetryHours, string.Join("; ", parts), more),
-            "Wait for that attempt, or run Retry work apps and settings at a quiet moment to make the IME try now.");
+        return string.Format(CultureInfo.InvariantCulture, "The IME retries a failed app about {0} hours after the failure it recorded: {1}{2}. These times are estimates.", ImeLog.RetryHours, string.Join("; ", parts), more);
     }
 }

@@ -488,9 +488,6 @@ public static class PackageSheets
 
     public const int ProfileErrorMaxRows = 500;
 
-    /// <summary>Settings Windows reports on every enrolled device without a consequence (the same list as the service's KnownHarmlessPaths).</summary>
-    public static readonly string[] HarmlessPaths = { "/Policy/ConfigOperations/ADMXInstall/Receiver/Properties/Policy/FakePolicy/", "/DevicePreparation/PageStatus", "/CertPinning/PinRules" };
-
     private static readonly Regex HexText = new("^0x[0-9A-Fa-f]{8}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
     private static readonly int[] ProblemLevels = { 1, 2, 3 };
 
@@ -546,7 +543,8 @@ public static class PackageSheets
                     var setting = RunContext.PlainText(value);
                     if (setting.Length > 300) { setting = setting.Substring(0, 300); }
                     row.Setting = setting;
-                    if (HarmlessPaths.Any(h => setting.IndexOf(h, StringComparison.OrdinalIgnoreCase) >= 0)) { row.Note = "Known harmless: Windows reports this on every device"; }
+                    if (MdmSettingEvidence.KnownHarmless(setting)) { row.Note = "Known harmless: Windows reports this on every device"; }
+                    else if (OfficeApps.InstallationId(setting) != null) { row.Note = "Microsoft 365 Apps installation: judged with the work apps, not as a setting"; }
                 }
                 else if (row.Result.Length == 0)
                 {

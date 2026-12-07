@@ -99,7 +99,7 @@ public class PostCheckOfferedTests
         Assert.Equal(Tone.Neutral, cleanTone);
         // Apps that need attention but are not retried (offered in Company Portal, or for IT): a warning that says so.
         var (offered, offeredTone) = ResultPresenter.RetryDone(0, 0, AppsAfterRetry.NoneRetried, otherApps: 6);
-        Assert.Equal("Retry requested: Intune was asked to check this device again. 6 apps need attention, and none is one the app installer retries by itself: install an app offered in Company Portal there, and see the list for the next step of the others.", offered);
+        Assert.Equal("Retry requested: Intune was asked to check this device again. 6 apps need attention, and none is one the app installer retries by itself: install an app available in Company Portal there, and see the list for the next step of the others.", offered);
         Assert.Equal(Tone.Warning, offeredTone);
         Assert.DoesNotContain("retries them in the background", offered, StringComparison.Ordinal);
         var (problem, problemTone) = ResultPresenter.RetryDone(1, 0, AppsAfterRetry.NoneRetried, otherApps: 1);

@@ -181,8 +181,8 @@ public class EngineAppDiagnosisTests : IDisposable
         Assert.DoesNotContain(types, t => t == typeof(AppActionParts) || t.ToString().Contains("RefreshResult") || t.ToString().Contains("MdmSyncResult") || t.ToString().Contains("ContentCacheResult"));
         Assert.NotNull(handler);
         Assert.True(ActionCatalog.Get(ToolbeltAction.DiagnoseApps).ReadOnly);
-        // The Windows Update check and the Defender check are the only other read-only actions.
-        Assert.Equal(new[] { ToolbeltAction.DiagnoseApps, ToolbeltAction.CheckWindowsUpdate, ToolbeltAction.CheckDefenderBlocks }, ActionCatalog.All.Where(a => ActionCatalog.Get(a).ReadOnly).OrderBy(a => (int)a));
+        // The Windows Update check, the Defender check and the disk measurement are the only other read-only actions.
+        Assert.Equal(new[] { ToolbeltAction.DiagnoseApps, ToolbeltAction.CheckWindowsUpdate, ToolbeltAction.CheckDefenderBlocks, ToolbeltAction.MeasureDiskSpace }, ActionCatalog.All.Where(a => ActionCatalog.Get(a).ReadOnly).OrderBy(a => (int)a));
     }
 
     [Fact]
@@ -269,7 +269,7 @@ public class EngineAppDiagnosisTests : IDisposable
         Assert.Contains(named, l => l.Contains(Download) && l.Contains("verdict=RETRY-HELPS"));
         Assert.Contains(named, l => l.Contains(offered) && l.Contains("verdict=AVAILABLE"));
         var counts = Assert.Single(lines, l => l.Contains("EndpointToolbelt:APPS-DIAGNOSIS "));
-        Assert.Contains("records=14 listed=14 msi=0 msix=0 ok=11 inprogress=0 pending=0 nostate=0 available=1 noaction=0 packaging=1 restart=0 notapplicable=0 dependency=0 retry=1 unknown=0", counts, StringComparison.Ordinal);
+        Assert.Contains("records=14 listed=14 msi=0 msix=0 office=0 ok=11 inprogress=0 pending=0 nostate=0 available=1 noaction=0 packaging=1 restart=0 notapplicable=0 dependency=0 retry=1 unknown=0", counts, StringComparison.Ordinal);
         Assert.True(DiagnoseAppsHandler.LogsApp("IN-PROGRESS", download: true));
         Assert.False(DiagnoseAppsHandler.LogsApp("IN-PROGRESS", download: false));
         Assert.False(DiagnoseAppsHandler.LogsApp("NO-ACTION", download: false));

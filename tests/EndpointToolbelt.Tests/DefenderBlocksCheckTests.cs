@@ -21,7 +21,9 @@ namespace EndpointToolbelt.Tests;
 /// A passive Defender and an empty log are named. Controlled folder access and network protection
 /// are read next to threat detections and attack surface reduction rules. The app turns the
 /// <c>defender-check</c> record into the status, the run log line, the history and the Copy details
-/// for IT line, which hold counts only. Every event here is made up for the test.
+/// for IT line, which hold counts only. Only a block or detection of the last 72 hours is a
+/// warning; earlier ones of the 14 days are shown in their own part of the details and leave the
+/// result OK. Every event here is made up for the test.
 /// </summary>
 public class DefenderBlocksCheckTests
 {
@@ -187,7 +189,7 @@ public class DefenderBlocksCheckTests
     }
 
     [Fact]
-    public void A_detection_comes_first_with_its_threat_severity_and_file()
+    public void A_detection_names_its_threat_severity_and_file_and_the_newest_card_comes_first()
     {
         Rule(DefenderBlocksCheck.RuleBlock, Now.AddHours(-1), LsassRule, @"C:\Windows\System32\svchost.exe", @"C:\Windows\System32\lsass.exe");
         Detection(Now.AddDays(-2), "Virus:DOS/EICAR_Test_File", @"file:_C:\Users\user\Downloads\eicar.com; file:_C:\Users\user\Downloads\copy.com", @"CONTOSO\user");
@@ -196,12 +198,13 @@ public class DefenderBlocksCheckTests
         Assert.Equal("detections", record.Str("verdict"));
         Assert.Equal("1", record.Str("detections"));
         Assert.Equal("1", record.Str("blocks"));
-        var finding = _h.Findings("DEFCHECK-DETECTION-1").Single();
+        // Both are of the last 3 days: the newest is named first.
+        Assert.Single(_h.Findings("DEFCHECK-BLOCK-1"));
+        var finding = _h.Findings("DEFCHECK-DETECTION-2").Single();
         Assert.Equal("Microsoft Defender detected Virus:DOS/EICAR_Test_File", finding.Str("title"));
         Assert.Contains("Severity: Severe.", finding.Str("detail"));
         Assert.Contains(@"File: %USERPROFILE%\Downloads\eicar.com.", finding.Str("detail"));
         Assert.DoesNotContain("copy.com", finding.Str("detail"));
-        Assert.Single(_h.Findings("DEFCHECK-BLOCK-2"));
     }
 
     [Fact]
@@ -1082,5 +1085,307 @@ public class DefenderBlocksCheckTests
         Assert.Equal(tool, ToolCatalog.Search("network protection").First());
         Assert.Equal("UpdateDefenderButton", ToolCatalog.Search("Defender").First().Button);
         Assert.True(ButtonRules.NeedsService(AppButton.CheckDefender));
+    }
+
+    // --- Now and earlier -------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(2, "blocks", 2)]
+    [InlineData(71, "blocks", 2)]
+    [InlineData(73, "earlier", 0)]
+    public void Only_a_block_of_the_last_72_hours_is_a_warning_and_an_earlier_one_leaves_the_result_OK(int hoursAgo, string verdict, int exit)
+    {
+        _h.DefenderEvents.Oldest = Now.AddDays(-30);
+        Rule(DefenderBlocksCheck.RuleBlock, Now.AddHours(-hoursAgo), LsassRule, @"C:\Program Files\Contoso\agent.exe", @"C:\Windows\System32\lsass.exe");
+        var (actual, record) = Check();
+        Assert.Equal(exit, actual);
+        Assert.Equal(verdict, record.Str("verdict"));
+        Assert.Equal("72", record.Str("recentHours"));
+        Assert.Equal("1", record.Str("blocks"));
+        Assert.Equal(hoursAgo < 72 ? "1" : "0", record.Str("recentBlocks"));
+        Assert.Equal("0", record.Str("recentDetections"));
+        Assert.Equal(Now.AddHours(-hoursAgo).ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture), record.Str("newest"));
+        if (hoursAgo < 72)
+        {
+            Assert.Equal("WARNING", _h.Findings("DEFCHECK-BLOCK-1").Single().Str("severity"));
+            Assert.Empty(_h.Findings("DEFCHECK-RECENT-NONE"));
+            return;
+        }
+        // Earlier: shown as information, after the answer for now.
+        var earlier = _h.Findings("DEFCHECK-EARLIER-BLOCK-1").Single();
+        Assert.Equal("INFO", earlier.Str("severity"));
+        Assert.Contains("once, on [[t:", earlier.Str("detail"));
+        var none = _h.Findings("DEFCHECK-RECENT-NONE").Single();
+        Assert.Equal("OK", none.Str("severity"));
+        Assert.Equal("No threat detection and no Defender block in the last 3 days", none.Str("title"));
+        Assert.Contains("1 earlier one of the last 14 days is listed under Earlier.", none.Str("detail"));
+        Assert.Empty(_h.Findings("DEFCHECK-NONE"));
+        Assert.Empty(_h.Findings("DEFCHECK-BLOCK-1"));
+    }
+
+    [Fact]
+    public void A_detection_of_the_last_hours_wins_and_an_earlier_detection_does_not_make_a_warning()
+    {
+        _h.DefenderEvents.Oldest = Now.AddDays(-30);
+        Detection(Now.AddHours(-80), "Virus:DOS/EICAR_Test_File", @"file:_C:\Users\user\Downloads\eicar.com", @"CONTOSO\user");
+        Rule(DefenderBlocksCheck.RuleBlock, Now.AddHours(-1), LsassRule, @"C:\Program Files\Contoso\agent.exe", "");
+        var (exit, record) = Check();
+        Assert.Equal(EngineExitCode.Warnings, exit);
+        Assert.Equal("blocks", record.Str("verdict"));
+        Assert.Equal("0", record.Str("recentDetections"));
+        Assert.Equal("1", record.Str("detections"));
+        Assert.Equal("INFO", _h.Findings("DEFCHECK-EARLIER-DETECTION-2").Single().Str("severity"));
+
+        var other = new DefenderBlocksCheckTests();
+        other._h.DefenderEvents.Oldest = Now.AddDays(-30);
+        other.Detection(Now.AddHours(-1), "Virus:DOS/EICAR_Test_File", @"file:_C:\Users\user\Downloads\eicar.com", @"CONTOSO\user");
+        other.Rule(DefenderBlocksCheck.RuleBlock, Now.AddHours(-80), LsassRule, @"C:\Program Files\Contoso\agent.exe", "");
+        var (otherExit, otherRecord) = other.Check();
+        Assert.Equal(EngineExitCode.Warnings, otherExit);
+        Assert.Equal("detections", otherRecord.Str("verdict"));
+        Assert.Equal("1", otherRecord.Str("recentDetections"));
+        Assert.Equal("0", otherRecord.Str("recentBlocks"));
+    }
+
+    [Fact]
+    public void The_events_of_one_rule_are_split_into_the_last_hours_and_earlier_each_newest_first()
+    {
+        _h.DefenderEvents.Oldest = Now.AddDays(-30);
+        foreach (var hours in new[] { 5, 30, 100, 200 }) { Rule(DefenderBlocksCheck.RuleBlock, Now.AddHours(-hours), LsassRule, @"C:\Program Files\Contoso\agent.exe", ""); }
+        Rule(DefenderBlocksCheck.RuleBlock, Now.AddHours(-50), LsassRule, @"C:\Tools\other.exe", "");
+        Rule(DefenderBlocksCheck.RuleAudit, Now.AddHours(-150), PrevalenceRule, @"C:\Windows\explorer.exe", @"C:\Tools\setup.exe");
+        var (_, record) = Check();
+        Assert.Equal("5", record.Str("blocks"));
+        Assert.Equal("3", record.Str("recentBlocks"));
+        Assert.Equal("4", record.Str("groups"));
+        var ids = _h.Lines.Where(l => l.Contains("\"type\":\"finding\"") && l.Contains("DEFCHECK-")).Select(l => System.Text.RegularExpressions.Regex.Match(l, "\"id\":\"([A-Z-0-9]+)\"").Groups[1].Value).ToList();
+        Assert.Equal(new[] { "DEFCHECK-BLOCK-1", "DEFCHECK-BLOCK-2", "DEFCHECK-EARLIER-BLOCK-3", "DEFCHECK-EARLIER-AUDIT-4" }, ids.Where(i => i.Contains("BLOCK-") || i.Contains("AUDIT-")).ToArray());
+        Assert.StartsWith("agent.exe was blocked 2 times, last on [[t:2026-11-19T11:00:00Z;", _h.Findings("DEFCHECK-BLOCK-1").Single().Str("detail"));
+        Assert.StartsWith("other.exe was blocked once, on [[t:2026-11-17T14:00:00Z;", _h.Findings("DEFCHECK-BLOCK-2").Single().Str("detail"));
+        Assert.StartsWith("agent.exe was blocked 2 times, last on [[t:2026-11-15T12:00:00Z;", _h.Findings("DEFCHECK-EARLIER-BLOCK-3").Single().Str("detail"));
+    }
+
+    [Fact]
+    public void An_earlier_detection_whose_action_failed_is_information_with_its_text()
+    {
+        _h.DefenderEvents.Oldest = Now.AddDays(-30);
+        Detection(Now.AddDays(-5), "Virus:DOS/EICAR_Test_File", @"file:_C:\Users\user\Downloads\eicar.com", @"CONTOSO\user");
+        _h.DefenderEvents.Events[0].Data["Detection ID"] = "{aaaa}";
+        _h.DefenderEvents.Events.Add(new DefenderEvent { Id = DefenderBlocksCheck.ActionFailed, TimeCreatedUtc = Now.AddDays(-5), Data = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["Detection ID"] = "{aaaa}", ["Action Name"] = "Quarantine" } });
+        var (exit, record) = Check();
+        Assert.Equal(EngineExitCode.Success, exit);
+        Assert.Equal("earlier", record.Str("verdict"));
+        var card = _h.Findings("DEFCHECK-EARLIER-DETECTION-1").Single();
+        Assert.Equal("INFO", card.Str("severity"));
+        Assert.Contains("Quarantine failed", card.Str("detail"));
+    }
+
+    private static readonly TimeZoneInfo Cet = TimeZoneInfo.CreateCustomTimeZone("CET-test", TimeSpan.FromHours(1), "CET-test", "CET-test");
+
+    private static string Iso(DateTime utc) => utc.ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture);
+
+    private static DefenderCheckRecord Recent(string verdict, int detections, int blocks, int recentDetections, int recentBlocks, DateTime? newest, string health = "")
+        => EngineRecord.Parse("{\"type\":\"defender-check\",\"run\":\"ab12cd34\",\"verdict\":\"" + verdict + "\",\"days\":14,\"detections\":" + detections + ",\"blocks\":" + blocks
+            + ",\"folderBlocks\":0,\"networkBlocks\":0,\"audits\":0,\"others\":0,\"groups\":1,\"truncated\":false,\"recentHours\":72,\"recentDetections\":" + recentDetections
+            + ",\"recentBlocks\":" + recentBlocks + ",\"newest\":\"" + (newest.HasValue ? Iso(newest.Value) : "") + "\"" + (health.Length > 0 ? "," + health : "") + "}").DefenderCheck;
+
+    [Theory]
+    [InlineData(2, "Microsoft Defender blocked something today at 15:00. See the details.")]
+    [InlineData(30, "Microsoft Defender blocked something yesterday at 11:00. See the details.")]
+    [InlineData(71, "Microsoft Defender blocked something on Monday at 18:00. See the details.")]
+    public void The_status_of_a_block_of_the_last_hours_names_when_the_newest_was_in_local_time(int hoursAgo, string expected)
+    {
+        // Now is Thursday 17:00 in a zone of UTC+1.
+        var record = Recent("blocks", 0, 3, 0, 1, Now.AddHours(-hoursAgo));
+        Assert.Equal((expected, Tone.Warning), DefenderCheck.Status(record, Now, Cet));
+    }
+
+    [Fact]
+    public void A_detection_says_detected_and_both_say_blocked_or_detected()
+    {
+        Assert.Equal("Microsoft Defender detected something today at 16:00. See the details.", DefenderCheck.Status(Recent("detections", 1, 0, 1, 0, Now.AddHours(-1)), Now, Cet).Status);
+        Assert.Equal("Microsoft Defender blocked or detected something today at 16:00. See the details.", DefenderCheck.Status(Recent("detections", 1, 2, 1, 2, Now.AddHours(-1)), Now, Cet).Status);
+        // A health warning joins it, as before.
+        var off = Recent("blocks", 0, 1, 0, 1, Now.AddHours(-1), GoodHealth.Replace("\"offNow\":false", "\"offNow\":true"));
+        Assert.Equal("Microsoft Defender blocked something today at 16:00. Protection is switched off now.", DefenderCheck.Status(off, Now, Cet).Status);
+    }
+
+    [Fact]
+    public void Everything_older_than_the_last_hours_is_OK_with_the_earlier_count()
+    {
+        var record = Recent("earlier", 1, 1, 0, 0, Now.AddHours(-73));
+        Assert.Equal(("Nothing blocked or detected in the last 3 days · 2 earlier blocks or detections in the last 14 days in the details.", Tone.Success), DefenderCheck.Status(record, Now, Cet));
+        // The health facts of a good result follow, and a health warning still makes it a warning.
+        var healthy = Recent("earlier", 0, 2, 0, 0, Now.AddHours(-100), GoodHealth);
+        Assert.Equal(("Nothing blocked or detected in the last 3 days · 2 earlier blocks or detections in the last 14 days in the details. Last quick scan today 03:34. Protection was not switched off in the last 14 days.", Tone.Success),
+            DefenderCheck.Status(healthy, Now, Cet));
+        var failed = Recent("earlier", 0, 2, 0, 0, Now.AddHours(-100), GoodHealth.Replace("\"updateWarning\":false", "\"updateWarning\":true").Replace("\"updateFailures\":0", "\"updateFailures\":1"));
+        Assert.Equal(Tone.Warning, DefenderCheck.Status(failed, Now, Cet).Tone);
+        Assert.Equal("no recent Defender block; earlier ones logged", DefenderCheck.ResultWords("earlier"));
+    }
+
+    [Fact]
+    public void A_record_of_an_older_service_without_the_last_hours_still_warns_about_the_period()
+    {
+        var old = DefenderCheck.Of(Outcome("blocks", 2, blocks: 3));
+        Assert.False(old.HasRecent);
+        Assert.Null(old.RecentHours);
+        Assert.Equal(("Microsoft Defender blocked or detected something in the last 14 days. See the details.", Tone.Warning), DefenderCheck.Status(old, Now, Cet));
+        Assert.Null(DefenderCheck.Cards(new List<EngineRecord>(), old));
+        Assert.DoesNotContain("recent-hours", DefenderCheck.LogLine("ab12cd34", old));
+        Assert.DoesNotContain("last 3 days", DefenderCheck.TicketLine(Outcome("blocks", 2, blocks: 3)));
+        // A record whose new values are out of shape keeps the rest.
+        var bad = EngineRecord.Parse("{\"type\":\"defender-check\",\"run\":\"r\",\"verdict\":\"blocks\",\"recentHours\":-3,\"recentBlocks\":-1,\"newest\":\"soon\"}").DefenderCheck;
+        Assert.Null(bad.RecentHours);
+        Assert.Null(bad.RecentBlocks);
+        Assert.Equal("", bad.Newest);
+    }
+
+    private static EngineRecord Finding(string id, string severity, string title, string detail = "")
+        => EngineRecord.Parse("{\"type\":\"finding\",\"run\":\"ab12cd34\",\"severity\":\"" + severity + "\",\"id\":\"" + id + "\",\"title\":\"" + title + "\",\"detail\":\"" + detail + "\",\"next\":\"\",\"support\":\"\"}");
+
+    private static RunOutcome SplitOutcome(string verdict, int exit, int recentBlocks)
+    {
+        var outcome = new RunOutcome { Action = ToolbeltAction.CheckDefenderBlocks, RunId = "ab12cd34", Result = ResultCode.Completed, ExitCode = exit };
+        if (recentBlocks > 0)
+        {
+            outcome.Records.Add(Finding("DEFCHECK-BLOCK-1", "WARNING", "Blocked by Defender: rule A", "a.exe was blocked once, on [[t:2026-11-19T14:00:00Z;yyyy-MM-dd HH:mm]], in your session."));
+        }
+        else
+        {
+            outcome.Records.Add(Finding("DEFCHECK-RECENT-NONE", "OK", "No threat detection and no Defender block in the last 3 days"));
+        }
+        outcome.Records.Add(Finding("DEFCHECK-EARLIER-BLOCK-2", "INFO", "Blocked by Defender: rule B", "b.exe was blocked once, on [[t:2026-11-14T09:00:00Z;yyyy-MM-dd HH:mm]], in your session."));
+        outcome.Records.Add(Finding("DEFCHECK-EARLIER-BLOCK-3", "INFO", "Blocked by Defender: rule C", "c.exe was blocked once, on [[t:2026-11-08T09:00:00Z;yyyy-MM-dd HH:mm]], in your session."));
+        outcome.Records.Add(Finding("DEFCHECK-HEALTH-SCAN", "INFO", "Last quick scan"));
+        outcome.Records.Add(Finding("DEFCHECK-OTHER-USERS", "INFO", "1 event is not shown"));
+        outcome.Records.Add(EngineRecord.Parse("{\"type\":\"defender-check\",\"run\":\"ab12cd34\",\"verdict\":\"" + verdict + "\",\"days\":14,\"detections\":0,\"blocks\":" + (2 + recentBlocks)
+            + ",\"folderBlocks\":0,\"networkBlocks\":0,\"audits\":0,\"others\":1,\"groups\":3,\"truncated\":false,\"recentHours\":72,\"recentDetections\":0,\"recentBlocks\":" + recentBlocks
+            + ",\"newest\":\"" + (recentBlocks > 0 ? "2026-11-19T14:00:00Z" : "2026-11-14T09:00:00Z") + "\"}"));
+        outcome.Records.Add(EngineRecord.Parse("{\"type\":\"summary\",\"run\":\"ab12cd34\",\"exit\":" + exit + ",\"changes\":0,\"restart\":false}"));
+        return outcome;
+    }
+
+    [Fact]
+    public void The_details_show_the_last_hours_first_then_the_earlier_ones_each_with_its_time_and_heading()
+    {
+        var view = ResultPresenter.Final(SplitOutcome("blocks", 2, 1), zone: Cet);
+        var cards = view.Cards.Where(c => c.Kind != CardKind.Note).ToList();
+        Assert.Equal(new[] { "Blocked by Defender: rule A", "Blocked by Defender: rule B", "Blocked by Defender: rule C", "Last quick scan", "1 event is not shown" }, cards.Select(c => c.Title).ToArray());
+        Assert.Equal(new[] { "Last 3 days", "Earlier (up to 14 days)", "", DefenderCheck.MoreSection, "" }, cards.Select(c => c.Section).ToArray());
+        Assert.Equal(CardKind.Warning, cards[0].Kind);
+        Assert.Equal(CardKind.Info, cards[1].Kind);
+        // Each card keeps its time; the closing note stays after the findings.
+        Assert.Contains("on 2026-11-14 ", cards[1].Detail);
+        Assert.Equal(CardKind.Note, view.Cards.Last().Kind);
+        Assert.StartsWith("Last 3 days. WARNING: Blocked by Defender: rule A.", cards[0].AccessibleText);
+
+        // Nothing of the last hours: the answer for now heads that part, and the run is OK in the history.
+        var ok = ResultPresenter.Final(SplitOutcome("earlier", 0, 0), zone: Cet);
+        Assert.Equal(Tone.Success, ok.Tone);
+        Assert.Equal("No threat detection and no Defender block in the last 3 days", ok.Cards[0].Title);
+        Assert.Equal("Last 3 days", ok.Cards[0].Section);
+        Assert.Equal("Earlier (up to 14 days)", ok.Cards[1].Section);
+        Assert.Equal(RunVerdict.Ok, ToolRuns.Parse(new[] { "Ended     : 2026-11-19", "----- RESULT -----" }.Concat(ok.Cards.Select(c => "[" + c.Word + "] " + c.Title))));
+    }
+
+    [Fact]
+    public void The_run_log_keeps_the_parts_so_a_stored_result_shows_them_again()
+    {
+        var outcome = SplitOutcome("blocks", 2, 1);
+        var view = ResultPresenter.Final(outcome, zone: Cet);
+        var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "defender-split-" + Guid.NewGuid().ToString("N") + ".log");
+        try
+        {
+            var header = new RunLogHeader { Outcome = outcome, Zone = Cet, NowUtc = Now };
+            SupportPackage.WriteRunLog(header, view.LogLines, view.Cards, path);
+            var lines = System.IO.File.ReadAllLines(path);
+            Assert.Contains("== Last 3 days ==", lines);
+            Assert.Contains("== Earlier (up to 14 days) ==", lines);
+            var stored = ReportCheck.CardsFromLog(lines).Where(c => c.Word != "CHANGES").ToList();
+            Assert.Equal(new[] { "Last 3 days", "Earlier (up to 14 days)", "", DefenderCheck.MoreSection, "" }, stored.Select(c => c.Section).ToArray());
+            Assert.Equal(RunVerdict.Check, ToolRuns.Parse(lines));
+        }
+        finally
+        {
+            System.IO.File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void The_html_report_shows_every_event_of_the_period_under_its_part()
+    {
+        var view = ResultPresenter.Final(SplitOutcome("earlier", 0, 0), zone: Cet);
+        var check = ReportCheck.Ran(DefenderCheck.Name, view.Status, view.Tone, view.Cards, Now);
+        var page = HtmlReport.Build(new EndpointToolbelt.App.Core.DeviceFacts { ComputerName = "PC1" }, null, new List<HealthResult>(), Array.Empty<string>(), new DateTimeOffset(Now), "1.2.3", null, Cet, null, null, new List<ReportCheck> { check });
+        var recent = page.IndexOf("<h4>Last 3 days</h4>", StringComparison.Ordinal);
+        var earlier = page.IndexOf("<h4>Earlier (up to 14 days)</h4>", StringComparison.Ordinal);
+        Assert.True(recent > 0 && earlier > recent);
+        Assert.True(page.IndexOf("rule B", StringComparison.Ordinal) > earlier);
+        Assert.True(page.IndexOf("rule C", StringComparison.Ordinal) > page.IndexOf("rule B", StringComparison.Ordinal));
+        // The cards show their moments in the machine's own zone.
+        Assert.Contains("on " + TimeZoneInfo.ConvertTimeFromUtc(new DateTime(2026, 11, 8, 9, 0, 0, DateTimeKind.Utc), TimeZoneInfo.Local).ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture), page);
+        // OK: Check Defender blocks is not among what needs attention.
+        Assert.Contains("Nothing blocked or detected in the last 3 days · 2 earlier blocks or detections in the last 14 days in the details.", System.Net.WebUtility.HtmlDecode(page));
+        Assert.Contains("Nothing needs attention in these checks.", page);
+    }
+
+    [Fact]
+    public void The_log_line_and_the_ticket_line_say_the_last_hours_and_the_earlier_ones_apart()
+    {
+        var outcome = SplitOutcome("blocks", 2, 1);
+        var record = DefenderCheck.Of(outcome);
+        Assert.EndsWith("truncated=no recent-hours=72 recent-detections=0 recent-blocks=1 newest=2026-11-19T14:00:00Z defender=unknown", DefenderCheck.LogLine("ab12cd34", record));
+        Assert.Contains(" · audits 0 · last 3 days: detections 0, blocks 1 · earlier 2 · newest block or detection 2026-11-19 14:00 UTC · other users' events 1 (not shown) · ", DefenderCheck.TicketLine(outcome));
+    }
+
+    [Theory]
+    [InlineData(1, "today at 16:00")]
+    [InlineData(20, "yesterday at 21:00")]
+    [InlineData(48, "on Tuesday at 17:00")]
+    [InlineData(24 * 9, "on 10 Nov at 17:00")]
+    public void A_moment_of_the_last_days_is_said_with_its_day_in_local_time(int hoursAgo, string expected)
+        => Assert.Equal(expected, ToolRuns.AtWhen(Now.AddHours(-hoursAgo), Cet, Now));
+
+    [Fact]
+    public void A_block_of_exactly_72_hours_ago_still_counts_as_now()
+    {
+        _h.DefenderEvents.Oldest = Now.AddDays(-30);
+        Rule(DefenderBlocksCheck.RuleBlock, Now.AddHours(-DefenderBlocksCheck.RecentHours), LsassRule, @"C:\Program Files\Contoso\agent.exe", "");
+        var (exit, record) = Check();
+        Assert.Equal(EngineExitCode.Warnings, exit);
+        Assert.Equal("blocks", record.Str("verdict"));
+        Assert.Single(_h.Findings("DEFCHECK-BLOCK-1"));
+    }
+
+    [Fact]
+    public void Many_earlier_detections_never_push_out_a_block_of_the_last_hours()
+    {
+        _h.DefenderEvents.Oldest = Now.AddDays(-30);
+        for (var i = 0; i < 12; i++) { Detection(Now.AddDays(-4).AddHours(-i), "Virus:DOS/EICAR_Test_File_" + i, @"file:_C:\Tools\e" + i + ".com", @"NT AUTHORITY\SYSTEM"); }
+        Rule(DefenderBlocksCheck.RuleBlock, Now.AddHours(-1), LsassRule, @"C:\Program Files\Contoso\agent.exe", "");
+        var (exit, record) = Check();
+        Assert.Equal(EngineExitCode.Warnings, exit);
+        Assert.Equal("blocks", record.Str("verdict"));
+        Assert.Equal("13", record.Str("groups"));
+        // The block of the last hours is named, first; nine earlier detections follow, the rest are counted.
+        Assert.Single(_h.Findings("DEFCHECK-BLOCK-1"));
+        Assert.Single(_h.Findings("DEFCHECK-EARLIER-DETECTION-2"));
+        Assert.Single(_h.Findings("DEFCHECK-EARLIER-DETECTION-10"));
+        Assert.Empty(_h.Findings("DEFCHECK-EARLIER-DETECTION-11"));
+        Assert.Equal("3 more block or detections in the log", _h.Findings("DEFCHECK-MORE").Single().Str("title"));
+    }
+
+    [Fact]
+    public void A_moment_in_the_future_is_said_with_its_date_and_a_daylight_saving_change_keeps_the_calendar_day()
+    {
+        // A clock that runs behind: a newest time ahead of now is said with its date and year, never "today".
+        Assert.Equal("on 20 Nov 2026 at 09:00", ToolRuns.AtWhen(Now.AddHours(16), Cet, Now));
+        // Central European time ends summer time on the last Sunday of October at 03:00 local; the Monday after is "now".
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("W. Europe Standard Time");
+        var monday = new DateTime(2026, 10, 26, 12, 0, 0, DateTimeKind.Utc);
+        Assert.Equal("today at 00:30", ToolRuns.AtWhen(new DateTime(2026, 10, 25, 23, 30, 0, DateTimeKind.Utc), zone, monday));
+        Assert.Equal("yesterday at 00:30", ToolRuns.AtWhen(new DateTime(2026, 10, 24, 22, 30, 0, DateTimeKind.Utc), zone, monday));
+        Assert.Equal("on Friday at 14:00", ToolRuns.AtWhen(new DateTime(2026, 10, 23, 12, 0, 0, DateTimeKind.Utc), zone, monday));
     }
 }

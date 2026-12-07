@@ -28,6 +28,9 @@ public sealed class DiagnosisParts
     /// <summary>The MSIX line-of-business app installs the MDM stack holds (EnterpriseModernAppManagement, through the MDM WMI Bridge).</summary>
     public Func<RunContext, MsixAppReadout> Msix { get; set; } = MsixApps.Read;
 
+    /// <summary>Microsoft 365 Apps as the Office CSP installs it (its records, Click-to-Run and the MDM admin log).</summary>
+    public Func<RunContext, OfficeAppReadout> Office { get; set; } = OfficeApps.Read;
+
     /// <summary>The IME apps its log shows going through WinGet (Microsoft Store apps).</summary>
     public Func<RunContext, IEnumerable<string>, HashSet<string>> StoreIds { get; set; } = (run, ids) => LobApps.WinGetAppIds(run, ids);
 
@@ -97,8 +100,15 @@ public sealed class DiagnoseAppsHandler : IActionHandler
         var msixRows = msix.Rows.OrderBy(r => AppState.ListRank(r.Verdict)).ThenBy(r => r.Scope, StringComparer.Ordinal)
             .ThenBy(r => r.PackageFamilyName, StringComparer.OrdinalIgnoreCase).Take(MaxApps).ToList();
         if (msix.Present) { run.Log("MSIX line-of-business app installs (MDM): " + TextFormat.Count(msixRows.Count, "record") + "; other users' are not read."); }
-        var lobRows = msiRows.Count + msixRows.Count;
-        var lobAttention = msiRows.Count(r => AppState.VerdictOrder.Contains(r.Verdict)) + msixRows.Count(r => AppState.VerdictOrder.Contains(r.Verdict));
+        // Microsoft 365 Apps, which Intune installs through the Office CSP (not the IME): one row for the device, its
+        // installation records judged together.
+        var office = Safe(() => Parts.Office(run), new OfficeAppReadout());
+        var officeRows = office.Rows.OrderBy(r => AppState.ListRank(r.Verdict)).ThenBy(r => r.Id, StringComparer.OrdinalIgnoreCase).ToList();
+        var officeRecords = Math.Max(office.Records, officeRows.Count);
+        if (office.Present) { run.Log("Microsoft 365 Apps installations (Office CSP): " + TextFormat.Count(officeRecords, "record") + (officeRecords > 1 ? ", judged together as one app." : ".")); }
+        var lobRows = msiRows.Count + msixRows.Count + officeRows.Count;
+        var lobAttention = msiRows.Count(r => AppState.VerdictOrder.Contains(r.Verdict)) + msixRows.Count(r => AppState.VerdictOrder.Contains(r.Verdict))
+            + officeRows.Count(r => AppState.VerdictOrder.Contains(r.Verdict));
 
         if (!state.Present || state.Rows.Count == 0)
         {
@@ -113,9 +123,10 @@ public sealed class DiagnoseAppsHandler : IActionHandler
             }
             foreach (var row in msiRows) { WriteMsi(run, row); }
             foreach (var row in msixRows) { WriteMsix(run, row); }
-            AddClosingFinding(run, lobAttention, msiRows.Count, msixRows.Count, 0);
-            LogCounts(run, 0, 0, msiRows.Count, msixRows.Count, msiRows.Select(r => r.Verdict).Concat(msixRows.Select(r => r.Verdict)));
-            Close(run, state.Present, 0, 0, state.Scopes, state.OtherScopes, userScope, logEvidence: false, msiRows.Count, msi.OtherScopes, msixRows.Count);
+            foreach (var row in officeRows) { WriteOffice(run, row); }
+            AddClosingFinding(run, lobAttention, msiRows.Count, msixRows.Count, 0, officeRecords);
+            LogCounts(run, 0, 0, msiRows.Count, msixRows.Count, officeRows.Count, msiRows.Select(r => r.Verdict).Concat(msixRows.Select(r => r.Verdict)).Concat(officeRows.Select(r => r.Verdict)));
+            Close(run, state.Present, 0, 0, state.Scopes, state.OtherScopes, userScope, logEvidence: false, msiRows.Count, msi.OtherScopes, msixRows.Count, officeRows.Count);
             return EngineExitCode.Success;
         }
 
@@ -177,6 +188,7 @@ public sealed class DiagnoseAppsHandler : IActionHandler
         if (assignments != null) { ImeAssignments.Report(run, assignments, noLongerAssigned); }
         foreach (var row in msiRows) { WriteMsi(run, row); }
         foreach (var row in msixRows) { WriteMsix(run, row); }
+        foreach (var row in officeRows) { WriteOffice(run, row); }
 
         var attention = rows.Count(r => AppState.VerdictOrder.Contains(r.Verdict));
         run.Log(string.Format(CultureInfo.InvariantCulture, "Win32 app state now: {0} in {1}, {2} need attention.",
@@ -193,11 +205,11 @@ public sealed class DiagnoseAppsHandler : IActionHandler
         }
         else
         {
-            AddClosingFinding(run, attention + lobAttention, msiRows.Count, msixRows.Count, rows.Count);
+            AddClosingFinding(run, attention + lobAttention, msiRows.Count, msixRows.Count, rows.Count, officeRecords);
         }
-        LogCounts(run, rows.Count, listed.Count, msiRows.Count, msixRows.Count,
-            rows.Select(r => r.Verdict).Concat(msiRows.Select(r => r.Verdict)).Concat(msixRows.Select(r => r.Verdict)));
-        Close(run, true, rows.Count, listed.Count, state.Scopes, state.OtherScopes, userScope, evidence.Available, msiRows.Count, msi.OtherScopes, msixRows.Count);
+        LogCounts(run, rows.Count, listed.Count, msiRows.Count, msixRows.Count, officeRows.Count,
+            rows.Select(r => r.Verdict).Concat(msiRows.Select(r => r.Verdict)).Concat(msixRows.Select(r => r.Verdict)).Concat(officeRows.Select(r => r.Verdict)));
+        Close(run, true, rows.Count, listed.Count, state.Scopes, state.OtherScopes, userScope, evidence.Available, msiRows.Count, msi.OtherScopes, msixRows.Count, officeRows.Count);
         return EngineExitCode.Success;
     }
 
@@ -208,16 +220,82 @@ public sealed class DiagnoseAppsHandler : IActionHandler
         return entry == null ? "" : entry.Name + ": " + entry.Meaning;
     }
 
-    /// <summary>The closing finding when MSI (and MSIX) line-of-business apps were read too.</summary>
-    private static void AddClosingFinding(RunContext run, int attention, int msiCount, int msixCount, int win32Count)
-        => run.AddFinding(FindingLevel.Info, attention == 0 ? "DIAG-APPS-OK" : "DIAG-APPS-ATTENTION",
+    /// <summary>The closing finding when apps of the MDM stack (MSI, MSIX, Microsoft 365 Apps) were read too.</summary>
+    private static void AddClosingFinding(RunContext run, int attention, int msiCount, int msixCount, int win32Count, int officeCount = 0)
+    {
+        var parts = new List<string>
+        {
+            TextFormat.Count(win32Count, "Intune Management Extension app record"),
+            TextFormat.Count(msiCount, "MSI line-of-business app record"),
+        };
+        if (msixCount > 0) { parts.Add(TextFormat.Count(msixCount, "MSIX line-of-business app record")); }
+        if (officeCount > 0) { parts.Add(TextFormat.Count(officeCount, "Microsoft 365 Apps installation record")); }
+        var read = parts.Count == 2 ? parts[0] + " and " + parts[1] : string.Join(", ", parts.Take(parts.Count - 1)) + " and " + parts[parts.Count - 1];
+        run.AddFinding(FindingLevel.Info, attention == 0 ? "DIAG-APPS-OK" : "DIAG-APPS-ATTENTION",
             attention == 0 ? "No app needs attention" : TextFormat.Count(attention, "app") + " need attention",
-            msixCount == 0
-                ? string.Format(CultureInfo.InvariantCulture, "{0} and {1} read; nothing on this device was changed.",
-                    TextFormat.Count(win32Count, "Intune Management Extension app record"), TextFormat.Count(msiCount, "MSI line-of-business app record"))
-                : string.Format(CultureInfo.InvariantCulture, "{0}, {1} and {2} read; nothing on this device was changed.",
-                    TextFormat.Count(win32Count, "Intune Management Extension app record"), TextFormat.Count(msiCount, "MSI line-of-business app record"),
-                    TextFormat.Count(msixCount, "MSIX line-of-business app record")));
+            read + " read; nothing on this device was changed.");
+    }
+
+    /// <summary>
+    /// Microsoft 365 Apps on this device as one <c>app-diagnosis</c> record with <c>kind</c> "office": the installation
+    /// that decides it as the app, the Office CSP's status in words, the status with its meaning and step, the version
+    /// Click-to-Run reports when it has the products, when the record was last written, the failed commands on the
+    /// installation in the last 7 days (how many, the first and the newest) with whether that means Intune sends it again
+    /// and again, the Add commands answered "already exists" (not failures), and the device's other installation
+    /// records (each with its state, the newest that failed and whether one runs). The configuration itself is never written.
+    /// </summary>
+    private static void WriteOffice(RunContext run, OfficeAppRow row)
+    {
+        var observed = row.ObservedUtc is DateTime at && at.Year >= 2000 ? Iso(at) : "";
+        var code = row.Code.Length > 0 && OfficeApps.ParseCode(row.Code) is long value ? OfficeApps.Code(value) : null;
+        run.WriteRecord("app-diagnosis",
+            RunContext.Field("diagnosis", run.RunId),
+            RunContext.Field("app", row.Id),
+            RunContext.Field("name", OfficeApps.Name),
+            RunContext.Field("namesource", ""),
+            RunContext.Field("scope", "device"),
+            RunContext.Field("intent", row.Removal ? "uninstall" : ""),
+            RunContext.Field("revision", null),
+            RunContext.Field("verdict", row.Verdict),
+            RunContext.Field("state", row.State),
+            RunContext.Field("enforcement", null),
+            RunContext.Field("code", row.Code),
+            RunContext.Field("installed", row.ProductsInstalled ? "true" : ""),
+            RunContext.Field("observed", observed),
+            RunContext.Field("phase", ""),
+            RunContext.Field("attempt", ""),
+            RunContext.Field("attemptutc", ""),
+            RunContext.Field("attemptstart", ""),
+            RunContext.Field("nextretry", ""),
+            RunContext.Field("download", row.Download),
+            RunContext.Field("shared", false),
+            RunContext.Field("kind", "office"),
+            RunContext.Field("codemeaning", code == null || code.Meaning.Length == 0 ? "" : code.Name + ": " + code.Meaning),
+            RunContext.Field("codestep", code?.Step ?? ""),
+            RunContext.Field("codesupport", code?.Support ?? ""),
+            RunContext.Field("codenext", code?.Next ?? ""),
+            RunContext.Field("msistatus", null),
+            RunContext.Field("version", row.Version ?? ""),
+            RunContext.Field("downloadhost", ""),
+            RunContext.Field("retryindex", null),
+            RunContext.Field("retrycount", null),
+            RunContext.Field("failures", row.Failures),
+            RunContext.Field("failfirst", row.FirstFailureUtc is DateTime first ? Iso(first) : ""),
+            RunContext.Field("faillast", row.LastFailureUtc is DateTime last ? Iso(last) : ""),
+            RunContext.Field("repeats", row.Repeats),
+            RunContext.Field("exists", row.AlreadyExists),
+            RunContext.Field("others", row.Others),
+            RunContext.Field("otherstate", row.OtherState),
+            RunContext.Field("otherfailed", row.OtherFailed),
+            RunContext.Field("otherremoval", row.OtherFailedRemoval),
+            RunContext.Field("otherrunning", row.OtherRunning),
+            RunContext.Field("officeinstalled", row.OfficeInstalled),
+            RunContext.Field("officeversion", row.OfficeVersion ?? ""));
+        if (!LogsApp(row.Verdict, row.Download)) { return; }
+        run.PersistentLog(string.Format(CultureInfo.InvariantCulture, "EndpointToolbelt:APP-DIAGNOSIS Microsoft 365 Apps {0} [device] kind=office status={1} final={2} verdict={3} failures={4}",
+            row.Id, row.Status?.ToString(CultureInfo.InvariantCulture) ?? "none", row.FinalStatus?.ToString(CultureInfo.InvariantCulture) ?? "none", row.Verdict,
+            row.Failures.ToString(CultureInfo.InvariantCulture)));
+    }
 
     /// <summary>
     /// One MSIX line-of-business app install as an <c>app-diagnosis</c> record with <c>kind</c> "msix": its
@@ -246,6 +324,7 @@ public sealed class DiagnoseAppsHandler : IActionHandler
             RunContext.Field("phase", ""),
             RunContext.Field("attempt", ""),
             RunContext.Field("attemptutc", ""),
+            RunContext.Field("attemptstart", ""),
             RunContext.Field("nextretry", ""),
             RunContext.Field("download", row.Download),
             RunContext.Field("shared", false),
@@ -280,13 +359,13 @@ public sealed class DiagnoseAppsHandler : IActionHandler
     };
 
     /// <summary>One engine log line with the number of records per verdict, for the apps the log does not name one by one.</summary>
-    private static void LogCounts(RunContext run, int records, int listed, int msi, int msix, IEnumerable<string> verdicts)
+    private static void LogCounts(RunContext run, int records, int listed, int msi, int msix, int office, IEnumerable<string> verdicts)
     {
         var all = verdicts.ToList();
         var counts = CountFields.Select(f => f.Field + "=" + all.Count(v => v == f.Verdict).ToString(CultureInfo.InvariantCulture));
         var other = all.Count(v => !CountFields.Any(f => f.Verdict == v));
-        run.PersistentLog(string.Format(CultureInfo.InvariantCulture, "EndpointToolbelt:APPS-DIAGNOSIS records={0} listed={1} msi={2} msix={3} {4}{5}",
-            records, listed, msi, msix, string.Join(" ", counts), other > 0 ? " other=" + other.ToString(CultureInfo.InvariantCulture) : ""));
+        run.PersistentLog(string.Format(CultureInfo.InvariantCulture, "EndpointToolbelt:APPS-DIAGNOSIS records={0} listed={1} msi={2} msix={3} office={6} {4}{5}",
+            records, listed, msi, msix, string.Join(" ", counts), other > 0 ? " other=" + other.ToString(CultureInfo.InvariantCulture) : "", office));
     }
 
     /// <summary>
@@ -315,6 +394,7 @@ public sealed class DiagnoseAppsHandler : IActionHandler
             RunContext.Field("phase", ""),
             RunContext.Field("attempt", ""),
             RunContext.Field("attemptutc", ""),
+            RunContext.Field("attemptstart", ""),
             RunContext.Field("nextretry", ""),
             RunContext.Field("download", row.Download),
             RunContext.Field("shared", false),
@@ -406,6 +486,7 @@ public sealed class DiagnoseAppsHandler : IActionHandler
             RunContext.Field("phase", attempt?.Phase ?? ""),
             RunContext.Field("attempt", attempt == null ? "" : ImeLog.FormatPhase(attempt)),
             RunContext.Field("attemptutc", attempt == null ? "" : Iso(attempt.LastSeenUtc)),
+            RunContext.Field("attemptstart", attempt == null ? "" : Iso(attempt.StartUtc)),
             RunContext.Field("nextretry", retry == null ? "" : Iso(retry.NextUtc)),
             RunContext.Field("download", download),
             RunContext.Field("shared", shared),
@@ -444,7 +525,7 @@ public sealed class DiagnoseAppsHandler : IActionHandler
             label, Scope(row), row.Verdict, row.ErrorCode.Length > 0 ? row.ErrorCode : "none", observed.Length > 0 ? observed : "unknown"));
     }
 
-    private static void Close(RunContext run, bool present, int records, int listed, int scopes, int otherScopes, bool userScope, bool logEvidence, int msi = 0, int msiOtherScopes = 0, int msix = 0)
+    private static void Close(RunContext run, bool present, int records, int listed, int scopes, int otherScopes, bool userScope, bool logEvidence, int msi = 0, int msiOtherScopes = 0, int msix = 0, int office = 0)
     {
         run.WriteRecord("apps-diagnosis",
             RunContext.Field("diagnosis", run.RunId),
@@ -459,6 +540,8 @@ public sealed class DiagnoseAppsHandler : IActionHandler
             RunContext.Field("msi", msi),
             RunContext.Field("msiotherscopes", msiOtherScopes),
             // The MSIX line-of-business app installs listed (other users' are not read).
-            RunContext.Field("msix", msix));
+            RunContext.Field("msix", msix),
+            // The Microsoft 365 Apps installations listed (the Office CSP's records).
+            RunContext.Field("office", office));
     }
 }

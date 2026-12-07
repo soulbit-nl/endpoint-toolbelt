@@ -187,17 +187,22 @@ public static class ImeLog
     /// <summary>
     /// Applies one recognised record to an attempt. A line of an earlier phase never takes the
     /// attempt back, except a step that starts again: that is a new try, so what the earlier try
-    /// recorded after that step is cleared.
+    /// recorded after that step is cleared. False when the record says nothing about the attempt
+    /// (it is left as it was).
     /// </summary>
-    internal static void Update(ImeAppAttempt attempt, ImeAppRule rule, Match m, DateTime utc)
+    internal static bool Update(ImeAppAttempt attempt, ImeAppRule rule, Match m, DateTime utc)
     {
         var newRank = Rank(rule.Phase);
         var oldRank = Rank(attempt.Phase);
-        // The IME also runs detection before it installs; only a detection after an install counts.
-        if (rule.Phase == "Detection" && oldRank < Rank("Install")) { return; }
+        // The IME also runs detection before it installs, and again on its own between attempts:
+        // only a detection after an install tells how that install ended. After an install that
+        // failed, only a detection that finds the app does (the app is there after all); one that
+        // does not find it adds nothing to the failure.
+        if (rule.Phase == "Detection" && oldRank < Rank("Install")) { return false; }
+        if (rule.Phase == "Detection" && oldRank == Rank("Install") && attempt.Result == "Failed" && Group(m, "state") != "Detected") { return false; }
         var finished = attempt.Result == "Done" || attempt.Result == "Failed";
         var again = rule.Result == "Started" && (newRank < oldRank || (newRank == oldRank && finished));
-        if (newRank < oldRank && !again) { return; }
+        if (newRank < oldRank && !again) { return false; }
         if (again)
         {
             attempt.ExitCode = "";
@@ -240,6 +245,7 @@ public static class ImeLog
         }
         var total = Group(m, "total");
         if (total.Length > 0 && long.TryParse(total, NumberStyles.Integer, CultureInfo.InvariantCulture, out var totalValue)) { attempt.BytesTotal = totalValue; }
+        return true;
     }
 
     /// <summary>
@@ -314,16 +320,26 @@ public static class ImeLog
                 if (id.Length == 0 || !wanted.Contains(id)) { break; }
                 if (pending.TryGetValue(id, out var fresh))
                 {
-                    // The new block recorded a step: from now on it is the newest attempt.
-                    result.Attempts[id] = fresh;
-                    pending.Remove(id);
+                    // The new block recorded a step: from now on it is the newest attempt. A line
+                    // that records no step (the detection pass the IME runs on its own for an app
+                    // it does not install now) makes no new attempt, and it belongs to the new
+                    // block, not to the attempt before it.
+                    if (Update(fresh, rule, m, record.Utc))
+                    {
+                        result.Attempts[id] = fresh;
+                        pending.Remove(id);
+                    }
+                    break;
                 }
-                else if (!result.Attempts.ContainsKey(id))
+                if (!result.Attempts.TryGetValue(id, out var attempt))
                 {
-                    // The start of this attempt is older than the part of the log that was read.
-                    result.Attempts[id] = new ImeAppAttempt { AppId = id, StartUtc = record.Utc, LastSeenUtc = record.Utc };
+                    // The start of this attempt is older than the part of the log that was read; a
+                    // line that records no step (a detection pass alone) is no attempt.
+                    attempt = new ImeAppAttempt { AppId = id, StartUtc = record.Utc, LastSeenUtc = record.Utc };
+                    if (Update(attempt, rule, m, record.Utc)) { result.Attempts[id] = attempt; }
+                    break;
                 }
-                Update(result.Attempts[id], rule, m, record.Utc);
+                Update(attempt, rule, m, record.Utc);
                 break;
             }
         }

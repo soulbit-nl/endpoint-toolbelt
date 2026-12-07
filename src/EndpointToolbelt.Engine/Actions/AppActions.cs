@@ -39,7 +39,7 @@ public sealed class RetryAppsAndPoliciesHandler : IActionHandler
         var ime = Parts.Refresh(run, RefreshDepth.RetryTimers, true);
         // Cleared timers mean the IME tries now; otherwise say when it tries by itself.
         if (ime.Skipped) { AppState.AddNextRetryFinding(run, retries, "The retry timers were not cleared, because other people are signed in."); }
-        else if (ime.Ok && !ime.TimersCleared) { AppState.AddNextRetryFinding(run, retries, "The retry timers could not be cleared."); }
+        else if (ime.Ok && !ime.TimersCleared) { AppState.AddTimersNotClearedFinding(run, retries); }
 
         run.StepHeader(5, 5, "Ask Intune to check this device (sync)");
         var sync = Parts.Sync(run);
@@ -103,7 +103,16 @@ public sealed class ClearAppCacheHandler : IActionHandler
                 "A folder left behind means an install did not finish. The app is downloaded and unpacked again at its next attempt.",
                 "Use Retry work apps and settings to make the IME try the app now.");
         }
-        if (content.Skipped > 0)
+        if (content.Skipped > 0 && content.Skipped > content.Removed)
+        {
+            // More folders stayed than were removed: the run did not do what it is for, so a warning.
+            run.AddFinding(FindingLevel.Warning, "APPCACHE-IN-USE", content.Skipped == 1
+                    ? "1 content folder not removed: an install is running from it"
+                    : TextFormat.Count(content.Skipped, "content folder") + " not removed: installs are running from them",
+                "Removing it would pull the files out from under a running installer." + (content.Removed > 0 ? " " + TextFormat.Count(content.Removed, "other folder was", "other folders were") + " removed." : ""),
+                "Run this again when the install has finished.");
+        }
+        else if (content.Skipped > 0)
         {
             run.AddFinding(FindingLevel.Info, "APPCACHE-IN-USE", TextFormat.Count(content.Skipped, "content folder") + " left alone: an install is running from it",
                 "Removing it would pull the files out from under a running installer.", "Run this again when the install has finished.");
@@ -142,8 +151,14 @@ public sealed class FullResetHandler : IActionHandler
         // The reset removes this state; this readout is the only record of it afterwards.
         run.StepHeader(1, 5, "Check which apps need attention");
         var retries = Parts.Readout(run, "before the full reset (the reset removes this state; this log is the only record of it)");
-        // Stamped before the reset, so a run stopped halfway still starts the cooldown.
-        var previousStamp = run.State.StampProvisionally("LastFullReset");
+        // Stamped before the reset, so a run stopped halfway still starts the cooldown. Checked
+        // again with the stamp as one step: another engine may have stamped since the check above.
+        string previousStamp;
+        using (run.State.CooldownLock())
+        {
+            if (!run.State.CooldownAllows("LastFullReset", run.Config.FullResetCooldownHours, "Full IME reset")) { return EngineExitCode.CooldownActive; }
+            previousStamp = run.State.StampProvisionally("LastFullReset");
+        }
         RefreshResult ime = null;
         try
         {

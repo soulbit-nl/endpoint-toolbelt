@@ -553,6 +553,17 @@ public class EngineWuDiagnosisTests
     }
 
     [Fact]
+    public void An_aborted_operation_has_its_meaning_and_a_calm_next_step()
+    {
+        new WindowsUpdateRepair(WuTest.Run(_h)).AddCodeFindings(new[] { "0x80004004" });
+        var finding = _h.Findings("WU-CODE-0x80004004")[0];
+        Assert.Equal("Update failure 0x80004004: E_ABORT", finding.Str("title"));
+        Assert.Contains("the operation was aborted", finding.Str("detail"), StringComparison.Ordinal);
+        Assert.Equal("Nothing to do when Windows is up to date. If it keeps appearing, check again later.", finding.Str("next"));
+        Assert.Equal("E_ABORT", CodeKnowledge.Get("-2147467260").Name);
+    }
+
+    [Fact]
     public void Finds_stale_baseline_packages_only_below_the_newest_installed_one()
     {
         const string root = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\Packages\";

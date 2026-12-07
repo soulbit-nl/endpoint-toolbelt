@@ -13,10 +13,15 @@ using EndpointToolbelt.Service.State;
 namespace EndpointToolbelt.Service.Pipe;
 
 /// <summary>Dispatches one request per connection.</summary>
-public sealed class RequestHandler : IRequestHandler
+public sealed partial class RequestHandler : IRequestHandler
 {
     private const int StatusRequestsPerMinute = 60;
-    private const int LastResultRequestsPerMinute = 20;
+    // A stored result is asked for each run the app follows without its connection (every few
+    // seconds), so the budget grows with the runs a user may have at once.
+    public const int LastResultRequestsPerMinute = 20 * ActionConflicts.RunsPerCaller;
+
+    // Stopping a run has its own budget, so asking for results never uses up the stop button.
+    public const int CancelRequestsPerMinute = 20;
     private const int ClientEventsPerHour = 30;
     private const int MaxClientEventText = 500;
 
@@ -30,6 +35,7 @@ public sealed class RequestHandler : IRequestHandler
     private readonly DeviceReadoutReader _readouts;
     private readonly RateLimiter _statusLimiter = new(TimeSpan.FromMinutes(1));
     private readonly RateLimiter _lastResultLimiter = new(TimeSpan.FromMinutes(1));
+    private readonly RateLimiter _cancelLimiter = new(TimeSpan.FromMinutes(1));
     private readonly RateLimiter _eventLimiter = new(TimeSpan.FromHours(1));
 
     public RequestHandler(ActionCoordinator coordinator, ISessionCounter sessions, DeviceStateReader deviceState,
@@ -44,6 +50,9 @@ public sealed class RequestHandler : IRequestHandler
         _config = config;
         _events = events;
         _serviceVersion = serviceVersion;
+        _diagnoses = new DiagnosisStore(serviceVersion, () => DateTime.UtcNow);
+        if (_coordinator != null) _coordinator.RetryStarted += (caller, request, id, started) =>
+            _diagnoses.TrackRetry(caller.Sid, caller.ScopeSid, request, id, started);
     }
 
     public void Handle(Request request, CallerContext caller, PipeConnection connection)
@@ -61,6 +70,11 @@ public sealed class RequestHandler : IRequestHandler
 
         switch (request.Type)
         {
+            case RequestType.StartDiagnosis:
+            case RequestType.GetDiagnosis:
+            case RequestType.GetEvidence:
+                HandleDiagnosis(request, caller, connection);
+                return;
             case RequestType.GetStatus:
                 if (!_statusLimiter.TryAcquire(caller.Sid, StatusRequestsPerMinute))
                 {
@@ -74,13 +88,22 @@ public sealed class RequestHandler : IRequestHandler
                 _coordinator.RunAction(request, caller, _sessions.CountOtherUserSessions(caller.SessionId), connection);
                 return;
 
+            case RequestType.CancelRun:
+                if (!_cancelLimiter.TryAcquire(caller.Sid, CancelRequestsPerMinute))
+                {
+                    connection.Send(new Response { Type = ResponseType.Rejected, Result = ResultCode.RateLimited, Message = "Too many requests." });
+                    return;
+                }
+                _coordinator.CancelRun(request, caller, connection);
+                return;
+
             case RequestType.GetLastResult:
                 if (!_lastResultLimiter.TryAcquire(caller.Sid, LastResultRequestsPerMinute))
                 {
                     connection.Send(new Response { Type = ResponseType.Rejected, Result = ResultCode.RateLimited, Message = "Too many requests." });
                     return;
                 }
-                SendLastResult(caller, connection);
+                SendLastResult(caller, request.RunId, connection);
                 return;
 
             case RequestType.ReportClientEvent:
@@ -102,7 +125,8 @@ public sealed class RequestHandler : IRequestHandler
     internal StatusInfo BuildStatus(CallerContext caller)
     {
         var config = _config();
-        var (running, since) = _coordinator.GetRunning();
+        // One snapshot, so the three fields agree with each other.
+        var (running, since, runningActions, diagnosisRunning) = _coordinator.GetRunningSnapshot();
         var (restartSince, restartBy) = _deviceState.GetRestartRequired();
         bool? enrolled;
         try { enrolled = _deviceState.IsEnrolled(); } catch (Exception) { enrolled = null; }
@@ -123,9 +147,15 @@ public sealed class RequestHandler : IRequestHandler
         return new StatusInfo
         {
             ProtocolVersion = ProtocolInfo.Version,
+            DiagnosisSchemaVersion = DiagnosisContract.SchemaVersion,
             ServiceVersion = _serviceVersion,
             RunningAction = running,
             RunningSinceUtc = since?.ToString("o", CultureInfo.InvariantCulture),
+            RunningActions = runningActions,
+            DeviceDiagnosisRunning = diagnosisRunning,
+            // The caller's own runs only, so the app can follow each and tell them from others' runs.
+            OwnRuns = _coordinator.GetOwnRuns(caller.Sid),
+            EndedRuns = EndedRuns(caller.Sid),
             OtherSessions = _sessions.CountOtherUserSessions(caller.SessionId),
             AllowMachineWideOnMultiSession = config.AllowMachineWideOnMultiSession,
             SupportText = config.SupportText,
@@ -159,13 +189,29 @@ public sealed class RequestHandler : IRequestHandler
         };
     }
 
+    private System.Collections.Generic.List<OwnRunInfo> EndedRuns(string sid)
+    {
+        try { return _coordinator.GetEndedRuns(sid); }
+        catch (Exception) { return null; }
+    }
+
     /// <summary>
     /// The LastResult message carries the summary; the records follow as separate Record
     /// messages, so no single message exceeds the size limit. The package follows last.
     /// </summary>
-    private void SendLastResult(CallerContext caller, PipeConnection connection)
+    /// <param name="runId">The caller's own run that is meant; null: the run that started last.</param>
+    private void SendLastResult(CallerContext caller, string runId, PipeConnection connection)
     {
-        var last = _coordinator.GetLastResult(caller.Sid);
+        var last = _coordinator.GetLastResult(caller.Sid, runId);
+        // The user keeps one produced file, that of their last run that made one: an older run whose
+        // file was replaced since has no result to send (never the newer run's file under its name).
+        string file = null;
+        if (last != null && !last.InProgress && last.FileName != null)
+        {
+            // Asked by run ID, the file must be that run's; the run that started last is the one that made the stored file.
+            file = _coordinator.GetStoredFile(caller.Sid, last.FileName, runId);
+            if (file == null && runId != null) { last = null; }
+        }
         if (last == null)
         {
             connection.Send(new Response { Type = ResponseType.LastResult, Result = ResultCode.NoResult });
@@ -181,7 +227,7 @@ public sealed class RequestHandler : IRequestHandler
         }
         if (!last.InProgress && last.FileName != null)
         {
-            ActionCoordinator.SendFile(connection, _coordinator.GetStoredFile(caller.Sid, last.FileName), last.FileName, last.RunId, last.FileSha256);
+            ActionCoordinator.SendFile(connection, file, last.FileName, last.RunId, last.FileSha256);
         }
     }
 
