@@ -49,11 +49,11 @@ internal static class ReportPage
         + "--side:#2f2f2f;--side-text:#e6e6e6;--side-muted:#a6a6a6;--side-hover:#3d3d3d;"
         + "--accent:#ff914d;--link:#a14b0d;--grey-dark:#4e4e4e;--grey-light:#a6a6a6;--bar:#e3e3e3;"
         + "--warn:#8a5000;--warn-soft:#fff4e0;--ok:#19703a;--ok-soft:#e3f2e7;--bad:#b42828;--bad-soft:#fbe9e9;--info:#245f8f;--info-soft:#e6f0f8;"
-        + "--tab:#ebebeb;--tab-hover:#dcdcdc;--mark-grey:#4e4e4e;--mark-soft:#a6a6a6;--jump:60px}"
+        + "--tab:#ebebeb;--tab-hover:#dcdcdc;--jump:60px}"
         + "@media (prefers-color-scheme:dark){:root{--text:#e6e6e6;--muted:#b3b3b3;--line:#555555;--page:#1a1a1a;--card:#262626;--head:#303030;"
         + "--side:#111111;--side-text:#e6e6e6;--side-muted:#a6a6a6;--side-hover:#2a2a2a;"
         + "--link:#ff914d;--grey-dark:#6e6e6e;--grey-light:#a6a6a6;--bar:#3a3a3a;"
-        + "--warn:#f0b45a;--warn-soft:#3d3320;--ok:#6ccb8a;--ok-soft:#1c3324;--bad:#f08a86;--bad-soft:#3a2120;--info:#7fb4f0;--info-soft:#1d2a3b;--tab:#333333;--tab-hover:#404040;--mark-grey:#a6a6a6;--mark-soft:#6b6b6b}}"
+        + "--warn:#f0b45a;--warn-soft:#3d3320;--ok:#6ccb8a;--ok-soft:#1c3324;--bad:#f08a86;--bad-soft:#3a2120;--info:#7fb4f0;--info-soft:#1d2a3b;--tab:#333333;--tab-hover:#404040}}"
         + "*{box-sizing:border-box}body{margin:0;font:14px/1.5 'Segoe UI',system-ui,sans-serif;color:var(--text);background:var(--page)}"
         + "a{color:var(--link);text-decoration:underline;text-underline-offset:2px}"
         // Keyboard focus shows as a ring in the link colour, which holds 3:1 against every surface in both schemes.
@@ -95,8 +95,8 @@ internal static class ReportPage
         + ".panel h2{margin-bottom:6px}.note{color:var(--muted);font-size:13px;margin:0 0 10px}"
         + ".tag{color:var(--warn);font-size:12px;margin-left:8px}.muted{color:var(--muted)}"
         + ".about h3{margin-top:16px}.about p{margin:6px 0}"
-        // The publisher's mark at the top of the panel about the page, with room above it for Bit's hops and below it for "Software".
-        + ".about p.by{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:34px 0 22px}"
+        // The publisher's logo at the top of the panel about the page, beside the product's name.
+        + ".about p.by{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:16px 0}"
         + ".about details{background:var(--page);border:1px solid var(--line);margin:8px 0;padding:8px 12px}.about summary{cursor:pointer;font-weight:600}"
         + ".license{font:12px/1.5 Consolas,'Cascadia Mono',monospace;white-space:pre-wrap;margin:8px 0 0}"
         // The foot of the side bar: the link to the panel about the page and the version.
@@ -108,7 +108,7 @@ internal static class ReportPage
         // A narrow window can wrap the tabs on two or three rows; what a link jumps to keeps clear of all of them.
         + "@media (max-width:640px){:root{--jump:104px}}@media (max-width:420px){:root{--jump:148px}}"
         // Paper is white: printed, the page takes the light colours whatever the screen uses.
-        + "@media print{:root{color-scheme:light;--text:#2f2f2f;--muted:#616161;--line:#d9d9d9;--page:#ffffff;--card:#f4f4f4;--head:#e8e8e8;--link:#a14b0d;--grey-dark:#4e4e4e;--mark-grey:#4e4e4e;--mark-soft:#a6a6a6;--bar:#e3e3e3;"
+        + "@media print{:root{color-scheme:light;--text:#2f2f2f;--muted:#616161;--line:#d9d9d9;--page:#ffffff;--card:#f4f4f4;--head:#e8e8e8;--link:#a14b0d;--grey-dark:#4e4e4e;--bar:#e3e3e3;"
         + "--warn:#8a5000;--warn-soft:#fff4e0;--ok:#19703a;--ok-soft:#e3f2e7;--bad:#b42828;--bad-soft:#fbe9e9;--info:#245f8f;--info-soft:#e6f0f8}}"
         + "@media print{aside,.tabs{display:none}.layout{display:block}main{max-width:none}.panel{display:block!important;margin-top:16px;break-inside:auto}"
         + ".card{break-inside:avoid}.about details>*{display:revert}a{color:inherit}}"
@@ -219,7 +219,7 @@ internal static class ReportPage
     internal static void End(StringBuilder html, string version)
     {
         html.Append("<section class=\"panel about\" id=\"about\">\r\n<h2>About this page</h2>\r\n")
-            .Append("<p class=\"by\"><b>").Append(HtmlReport.E(ProductInfo.DisplayName)).Append("</b> by ").Append(PublisherMark.Html(30, live: true)).Append("</p>\r\n<p>")
+            .Append("<p class=\"by\"><b>").Append(HtmlReport.E(ProductInfo.DisplayName)).Append("</b> by ").Append(PublisherMark.Html(60)).Append("</p>\r\n<p>")
             .Append(HtmlReport.E("Made by " + ProductInfo.DisplayName + " " + version + ". " + ProductInfo.Description + "."))
             .Append("</p>\r\n<p>The page is one file: it runs no script and loads nothing from elsewhere.</p>\r\n")
             .Append("<h3 id=\"licences\">Licences and trademarks</h3>\r\n<p>").Append(HtmlReport.E(CopyrightLine)).Append("</p>\r\n")

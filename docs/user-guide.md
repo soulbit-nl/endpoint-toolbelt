@@ -31,8 +31,8 @@ The window has three tabs at the top:
 - **For IT support**: every tool in one place. The few that are for IT support only say "Use it
   when IT support asks." on their line.
 
-At the bottom of the window you find the version, **About** and **Close**. If your
-organization set one, **Home** shows how to reach your IT support, as a text or a link, under
+At the bottom of the window you find the version and **About** (with the publisher's logo). To close the window, use the
+close button at the top right. If your organization set one, **Home** shows how to reach your IT support, as a text or a link, under
 **Need a person?**.
 
 When a newer version of Endpoint Toolbelt exists, a small notice at start-up says it once per new
@@ -138,16 +138,36 @@ that passes a junction or symbolic link is not scanned: type the folder's own pa
   soon as the pointer leaves it.
 - **Largest files** lists the 1,000 largest files with their folders. A long folder path is
   shortened in the middle (the drive, "…" and the last folders); point at a row for the full
-  path. In a narrow window the folder is the line below the file's name.
+  path. In a narrow window the folder is the line below the file's name. Select a file and the
+  treemap shows the folder it is in, with the file's block in a darker grey and outlined; the
+  keyboard focus stays in the list.
 - **File types** groups the files by extension, with their count and share of the used space.
+  Select a type and the treemap shows the blocks of the largest files of that type in a darker
+  grey, outlined, and dims every other block. Only the 1,000 largest files can be matched to a
+  type: the block of a folder's smaller files holds files of several types and cannot be split,
+  so it is dimmed too. Screen readers say "chosen" or "not this type" with a block's name. In
+  high contrast the blocks have no fill: the blocks of the chosen type have a thick border, the
+  others a thin one. Selecting no type, going to Folders or Largest files, or selecting a file's
+  block on the treemap brings back the normal colours (a selected file's block is then the one outlined, and
+  File types lets go of its type, so you can select it again).
 - **Treemap** shows each folder as a block in proportion to its size; select a block (or press
-  Tab to reach it and Enter) to go into that folder and **Up** to go back. Each folder directly
-  below the drive or the scanned folder has a colour of its own, which its folders keep when
-  you go into it; the files of a folder are grey. Folders you cannot open and the space the
+  Tab to reach it and Enter) to go into that folder and **Up** to go back. The folders shown
+  take the map's colours from the largest down, in every folder you go into, so the folders next
+  to each other always differ. Each file of a folder that is among the 1,000 largest files is a
+  grey block of its own with its name and size; the folder's other files are one grey block,
+  such as **120 smaller files**. Select a file's block and it is outlined, and **Open in File
+  Explorer** shows that file, as in Largest files; while Largest files is shown beside the map,
+  the list selects the same file. Going to another folder on the map, or to Folders, removes the
+  outline. While the scan runs, a folder's files are one block (**N files**): the largest files
+  are known when the scan ends. In a narrow window the treemap is a tab of its own: opened from
+  Largest files or File types, it keeps the file or type you selected there, until you go to
+  another of those tabs. Folders you cannot open and the space the
   scan could not put in a folder (Windows' own space, and folders not measured yet) are grey
   stripes; while the scan runs, the drive's used space not counted yet is one striped tile,
   **Not counted yet**, that shrinks as the folders' blocks grow. Sizes the service measures
-  appear in the tree and the map as they come in.
+  appear in the tree and the map as they come in. **Folders** and **Treemap** show one folder:
+  the treemap opens at the folder you chose in Folders, and a folder you go into on the treemap is
+  the one chosen in Folders.
 
 The scan reads as fast as the drive allows, which can make the PC slow while it runs. Turn on
 **Light scan: slower, keeps the PC responsive** before or during a scan: the scan then reads at
@@ -264,7 +284,8 @@ installed but Intune sent its installation again and your PC answered with an er
 so and asks you to copy the details for IT: nothing on your PC fixes that.
 
 After you took a step, the app shows the app as "awaiting evidence". Wait a few minutes, then
-select **Check this app again**. The app only says "App detected" when there is new proof that
+select **Check this app again**. An app that installs but is not found afterwards stays as it was:
+no step on your PC fixes it, only a fix of the app in Intune by your IT support. The app only says "App detected" when there is new proof that
 the app is installed. It never takes "no error" as success.
 
 Under the title the page says when it checked and how free disk space and a pending restart are
@@ -530,7 +551,7 @@ You can use the whole app with the keyboard. Press **Tab** to move between butto
 | Ctrl+F | Search apps, on the app page when the search is shown |
 | Enter | In a search box: open or select the first result |
 | Esc | Clear the search box |
-| Alt+C | Close the app |
+| Alt+F4 | Close the app (Windows closes the window) |
 
 Underlined letters on buttons show more Alt keys. Hold **Alt** to see them.
 
@@ -542,7 +563,8 @@ The app follows your Windows settings:
 - **High contrast**: the app uses your high contrast colours. The small figure in the top right
   is hidden then.
 - **Animations**: when Windows animation effects are off, nothing in the app moves. A click on
-  the mascot then changes its pose for a moment, without movement.
+  the mascot then changes its pose for a moment, without movement (a smile, a wink, a heart or a
+  look aside).
 
 ![Home in dark mode](images/home-dark.png)
 
@@ -551,6 +573,10 @@ but all information is always in the text. While **Analyze disk space** scans a 
 its page, the figure sweeps a magnifying glass over a drive and small bits fly into it (more slowly
 with **Light scan**); when the scan ends with its results it hops once. A tool that runs in the
 window at the same time comes first.
+
+Click the figure and it answers with one of about ten small moves, such as a spin, a wink or a
+little heart. When you leave the app alone for a minute it starts to look impatient, and after
+three minutes it gets sleepy; anything you do in the window wakes it.
 
 ## Frequently asked questions
 

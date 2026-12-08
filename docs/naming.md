@@ -15,7 +15,7 @@ Intune is mentioned and which installed names are spelled without a space.
 | Trademark notice | Microsoft, Intune and Windows are trademarks of the Microsoft group of companies. |
 
 The window has no header of its own: its title bar names the product. The About dialog (title
-"Endpoint Toolbelt - About") carries the publisher line, the description, the statement that the
+"Endpoint Toolbelt - About") opens with the publisher's logo and carries the publisher line, the description, the statement that the
 product is not affiliated with or endorsed by Microsoft, and the trademark notice. Beside its OK
 button it links to the publisher's site, "soulbit.app" (`https://soulbit.app/go/endpoint-toolbelt`, a
 redirect to the start page with all products, with no version or device data in the address),
@@ -26,10 +26,11 @@ for. The MSI's summary and its Programs and Features comment say "Endpoint Toolb
 self-service repair for Intune-managed Windows devices". The README starts with the name.
 The exported web pages (the device report and the disk space report) end their side bar with a
 link About and the version; their panel About this page starts with "Endpoint Toolbelt by" and the
-publisher's logo (SoulBit with "Software" under the word) and carries the copyright, the licence,
+publisher's logo (SoulBit with "SOFTWARE" under the word, Bit on the t and his grey block as the dot on the i) and carries the copyright, the licence,
 the same statement about Microsoft, the trademark notice and the publisher's trademark notice:
 "The SoulBit name and logo are trademarks of SoulBit Software B.V. and are not covered by the MIT
-License." The About dialog and the README carry that sentence too.
+License." The About dialog shows the same logo above its heading and, with the README, carries that
+sentence too.
 
 "for Microsoft Intune" never follows the name in a title, a header or a subtitle: the product's
 own name is the title, and which devices it is for is said by the description and in the text.

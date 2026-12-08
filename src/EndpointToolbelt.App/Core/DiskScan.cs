@@ -536,6 +536,14 @@ internal sealed class DiskFileType
     public string Extension { get; set; }
     public long Count { get; set; }
     public long Allocated { get; set; }
+
+    /// <summary>The extension a file is counted under: from the last dot, 2 to 16 characters with the dot; otherwise none ("").</summary>
+    public static string ExtensionOf(string name)
+    {
+        var dot = name?.LastIndexOf('.') ?? -1;
+        var extension = dot <= 0 ? "" : name.Substring(dot);
+        return extension.Length < 2 || extension.Length > 16 ? "" : extension;
+    }
 }
 
 /// <summary>What the scan has done so far, for the progress line.</summary>
@@ -691,9 +699,7 @@ internal sealed class DiskScan
         public void Keep(string folder, DiskWalkEntry entry)
         {
             _changed = true;
-            var dot = entry.Name.LastIndexOf('.');
-            var extension = dot <= 0 ? "" : entry.Name.Substring(dot);
-            if (extension.Length < 2 || extension.Length > 16) { extension = ""; }
+            var extension = DiskFileType.ExtensionOf(entry.Name);
             if (!Types.TryGetValue(extension, out var type)) { Types[extension] = type = new DiskFileType { Extension = extension }; }
             type.Count++;
             type.Allocated += entry.Allocated;

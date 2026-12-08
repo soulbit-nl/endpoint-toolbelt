@@ -372,6 +372,8 @@ internal sealed class EngineHarness
             ModernApps = ModernApps,
             RunAndWait = (file, args, ms) => { Started.Add(file + " " + args); return RunAndWaitResult(file, args); },
             TurnOnRedirectionGuard = () => false,
+            // Never this machine's registry, files or Windows Installer.
+            DetectionProbe = DetectionProbe,
             // Nothing here points at this machine's IME: every key and folder is the test's own.
             ImePaths = new EndpointToolbelt.Engine.Ime.ImePaths
             {
@@ -403,6 +405,7 @@ internal sealed class EngineHarness
     public DateTime? CertificateExpiryUtc { get; set; }
 
     public FakeClock Clock { get; } = new();
+    public FakeDetectionProbe DetectionProbe { get; } = new();
     public FakeRegistry Registry { get; } = new();
     public FakeProcessRunner Processes { get; } = new();
     public FakeServiceControl ServiceControl { get; } = new();
@@ -453,4 +456,108 @@ internal sealed class EngineHarness
 internal static class JsonNodeExtensions
 {
     public static string Str(this JsonNode node, string name) => node.Get(name)?.Text;
+}
+
+/// <summary>
+/// The detection rule reads of a test device: HKLM keys and values per registry view, files and
+/// folders (with links), file versions and Windows Installer products. Counts every listing.
+/// </summary>
+internal sealed class FakeDetectionProbe : EndpointToolbelt.Engine.Ime.IDetectionProbe
+{
+    private readonly Dictionary<string, Dictionary<string, EndpointToolbelt.Engine.Ime.DetectionValue>> _keys64 = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Dictionary<string, EndpointToolbelt.Engine.Ime.DetectionValue>> _keys32 = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, EndpointToolbelt.Engine.Ime.DetectionPathKind> _paths = new(StringComparer.OrdinalIgnoreCase);
+
+    public bool Is64BitWindows { get; set; } = true;
+    public Dictionary<string, Version> Versions { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, EndpointToolbelt.Engine.Ime.DetectionMsiProduct> Products { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public int Listings { get; private set; }
+
+    /// <summary>Runs on every listing (a test moves its clock here).</summary>
+    public Action OnList { get; set; }
+
+    private Dictionary<string, Dictionary<string, EndpointToolbelt.Engine.Ime.DetectionValue>> View(bool view32) => view32 ? _keys32 : _keys64;
+
+    /// <summary>A key (and every key above it) in one view.</summary>
+    public FakeDetectionProbe Key(string path, bool view32 = false)
+    {
+        var parts = path.Split('\\');
+        for (var i = 1; i <= parts.Length; i++)
+        {
+            var key = string.Join("\\", parts.Take(i));
+            if (!View(view32).ContainsKey(key)) { View(view32)[key] = new Dictionary<string, EndpointToolbelt.Engine.Ime.DetectionValue>(StringComparer.OrdinalIgnoreCase); }
+        }
+        return this;
+    }
+
+    public FakeDetectionProbe Value(string path, string name, string kind, object data, bool view32 = false)
+    {
+        Key(path, view32);
+        View(view32)[path][name] = new EndpointToolbelt.Engine.Ime.DetectionValue { Kind = kind, Data = data };
+        return this;
+    }
+
+    /// <summary>A file, folder or link at a full path, with its parent folders.</summary>
+    public FakeDetectionProbe Path(string path, EndpointToolbelt.Engine.Ime.DetectionPathKind kind)
+    {
+        var parts = path.TrimEnd('\\').Split('\\');
+        for (var i = 2; i < parts.Length; i++)
+        {
+            var folder = string.Join("\\", parts.Take(i));
+            if (!_paths.ContainsKey(folder)) { _paths[folder] = EndpointToolbelt.Engine.Ime.DetectionPathKind.Folder; }
+        }
+        _paths[path.TrimEnd('\\')] = kind;
+        return this;
+    }
+
+    public HashSet<string> UnreadableKeys { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public bool? KeyExists(bool view32, string path) => UnreadableKeys.Contains(path) ? null : path.Length == 0 || View(view32).ContainsKey(path);
+
+    public IReadOnlyList<string> SubKeyNames(bool view32, string path)
+    {
+        Listings++;
+        OnList?.Invoke();
+        if (path.Length > 0 && !View(view32).ContainsKey(path)) { return null; }
+        var prefix = path.Length == 0 ? "" : path + "\\";
+        return View(view32).Keys.Where(k => k.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && k.Length > prefix.Length && k.IndexOf('\\', prefix.Length) < 0)
+            .Select(k => k.Substring(prefix.Length)).ToList();
+    }
+
+    public IReadOnlyList<string> ValueNames(bool view32, string path) => View(view32).TryGetValue(path, out var values) ? values.Keys.ToList() : null;
+
+    public EndpointToolbelt.Engine.Ime.DetectionValue Value(bool view32, string path, string name)
+        => View(view32).TryGetValue(path, out var values) && values.TryGetValue(name ?? "", out var value) ? value : null;
+
+    public EndpointToolbelt.Engine.Ime.DetectionPathKind PathKind(string path)
+    {
+        var parts = path.TrimEnd('\\').Split('\\');
+        for (var i = 2; i < parts.Length; i++)
+        {
+            if (_paths.TryGetValue(string.Join("\\", parts.Take(i)), out var above) && above == EndpointToolbelt.Engine.Ime.DetectionPathKind.Link) { return above; }
+        }
+        return _paths.TryGetValue(path.TrimEnd('\\'), out var kind) ? kind : EndpointToolbelt.Engine.Ime.DetectionPathKind.Missing;
+    }
+
+    public IReadOnlyList<EndpointToolbelt.Engine.Ime.DetectionFolderEntry> List(string folder)
+    {
+        Listings++;
+        OnList?.Invoke();
+        var root = folder.TrimEnd('\\');
+        if (root.Length > 2 && (!_paths.TryGetValue(root, out var kind) || kind != EndpointToolbelt.Engine.Ime.DetectionPathKind.Folder)) { return null; }
+        var prefix = root + "\\";
+        return _paths.Where(p => p.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && p.Key.IndexOf('\\', prefix.Length) < 0)
+            .Select(p => new EndpointToolbelt.Engine.Ime.DetectionFolderEntry
+            {
+                Name = p.Key.Substring(prefix.Length),
+                IsFolder = p.Value == EndpointToolbelt.Engine.Ime.DetectionPathKind.Folder,
+                IsLink = p.Value == EndpointToolbelt.Engine.Ime.DetectionPathKind.Link,
+            }).ToList();
+    }
+
+    public Version FileVersion(string path) => Versions.TryGetValue(path, out var version) ? version : null;
+
+    public EndpointToolbelt.Engine.Ime.DetectionMsiProduct MsiProduct(string productCode)
+        => !Guid.TryParse(productCode ?? "", out _) ? new EndpointToolbelt.Engine.Ime.DetectionMsiProduct { State = -2 }
+            : Products.TryGetValue(productCode, out var product) ? product : new EndpointToolbelt.Engine.Ime.DetectionMsiProduct { State = -1 };
 }

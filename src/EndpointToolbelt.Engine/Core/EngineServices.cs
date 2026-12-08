@@ -198,6 +198,9 @@ public sealed class EngineServices
     /// <summary>The IME's registry keys and folders (tests point them at their own).</summary>
     public Ime.ImePaths ImePaths { get; set; } = Ime.ImePaths.ForDevice();
 
+    /// <summary>The read-only registry, file and Windows Installer reads of the detection rule check.</summary>
+    public Ime.IDetectionProbe DetectionProbe { get; set; } = new Ime.MachineDetectionProbe();
+
     /// <summary>Whether a folder is the SYSTEM-only working folder the app name cache may be written in (tests accept their own).</summary>
     public Func<string, bool> TrustedStateFolder { get; set; } = EndpointToolbelt.Platform.AppNameCache.IsSystemOnlyFolder;
 

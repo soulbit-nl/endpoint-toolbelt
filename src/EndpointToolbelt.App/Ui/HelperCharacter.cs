@@ -19,7 +19,9 @@ namespace EndpointToolbelt.App.Ui;
 /// still find it by its automation ID; the window hides it in high contrast.
 /// It lives calmly through <see cref="MascotBrain"/>: it breathes, blinks and now and then makes one
 /// small action (WPF storyboards on its transforms, never a timer that redraws; a one-shot timer only
-/// starts the next storyboard when it is due), and reacts to the app's state. It moves only while
+/// starts the next storyboard when it is due), and reacts to the app's state. A mouse click gets one of
+/// about ten short answers; at rest it shows, through the same timer, that nobody has used the window for
+/// a while (impatient, then sleepy), and input wakes it. It moves only while
 /// Windows' animation effects are on, outside high contrast and while it is shown; otherwise every
 /// mood is a still pose and nothing is scheduled.
 /// </summary>
@@ -49,6 +51,21 @@ public sealed class HelperCharacter : Viewbox
     // The idle eyes, and the happy eyes that replace them for a moment (an idle action).
     private UIElement _idleEyes;
     private UIElement _smileEyes;
+
+    // The answers to a click and the signs of waiting: the whole figure turns, one eye winks, the idle
+    // eyes look aside or nod, their lids half close while it is bored, a heart rises, it yawns, a "z" floats up.
+    private readonly ScaleTransform _turn = new(1, 1, 60, 0);
+    private readonly ScaleTransform _wink = new(1, 1, 6, 8);
+    private readonly ScaleTransform _lids = new(1, 1, 0, 62);
+    private TranslateTransform _idleLook;
+    private UIElement _idleMouth;
+    private UIElement _yawnMouth;
+    private readonly ScaleTransform _yawn = new(1, 1, 6, 7);
+    private UIElement _heart;
+    private readonly ScaleTransform _heartPop = new(1, 1, 30, 16);
+    private readonly TranslateTransform _heartRise = new();
+    private UIElement _snooze;
+    private readonly TranslateTransform _snoozeRise = new();
     private readonly List<Rectangle> _dots = new();
     private readonly ScaleTransform _pop = new(1, 1, 69, 17);
     private readonly TranslateTransform _fall = new();
@@ -86,7 +103,7 @@ public sealed class HelperCharacter : Viewbox
         _brain = new MascotBrain(random);
         Stretch = Stretch.Uniform;
         Focusable = false;
-        // A mouse click makes it hop (a small play); it is still decorative: no focus, no name,
+        // A mouse click gets a short answer (a small play); it is still decorative: no focus, no name,
         // nothing a keyboard or screen reader user misses.
         IsHitTestVisible = true;
         Cursor = System.Windows.Input.Cursors.Hand;
@@ -96,7 +113,7 @@ public sealed class HelperCharacter : Viewbox
             e.Handled = true;
         };
         SnapsToDevicePixels = false;
-        var box = new Canvas { Width = 120, Height = 120, RenderTransform = _hop };
+        var box = new Canvas { Width = 120, Height = 120, RenderTransform = new TransformGroup { Children = { _turn, _hop } } };
 
         // The body breathes and tilts as a whole (eyes included); the bit moves on its own.
         var body = new Canvas { Width = 120, Height = 120, RenderTransform = new TransformGroup { Children = { _breath, _squash, _tilt } } };
@@ -108,6 +125,16 @@ public sealed class HelperCharacter : Viewbox
         smileEyes.Visibility = Visibility.Collapsed;
         _idleEyes = idleEyes;
         _smileEyes = smileEyes;
+        _idleLook = _looks[_looks.Count - 1];
+        // The idle eyes' lids (half closed while it is bored) and the right eye's wink.
+        ((TransformGroup)idleEyes.RenderTransform).Children.Insert(0, _lids);
+        idleEyes.Children[1].RenderTransform = _wink;
+        _idleMouth = idleMouth;
+        // A yawn: the small smile gives way to an open mouth for a moment.
+        var yawnMouth = Shape(new Ellipse { Width = 12, Height = 14, RenderTransform = _yawn }, 54, 74, "HelperEye");
+        yawnMouth.Visibility = Visibility.Collapsed;
+        _yawnMouth = yawnMouth;
+        body.Children.Add(yawnMouth);
         var workingEyes = Eyes(34, 44, 62);
         var doneEyes = Stroke(new Path { Data = Geometry.Parse("M36,58 Q42,49 48,58 M66,58 Q72,49 78,58") }, "HelperEye", 5);
         var attentionEyes = Eyes(38, 46, 66);
@@ -152,7 +179,17 @@ public sealed class HelperCharacter : Viewbox
 
         var scanGear = ScanGear();
 
-        foreach (var part in new UIElement[] { idleBitHolder, dots, doneBit, askBit, fallenBit, scanGear }) { box.Children.Add(part); }
+        // A small heart beside the head (an answer to a click) and a "z" above it (dozing): unseen until they play.
+        var heart = Shape(new Path { Data = Geometry.Parse("M30,12 C30,7 22,6 22,12 C22,17 28,20 30,23 C32,20 38,17 38,12 C38,6 30,7 30,12 Z") }, 0, 0, "HelperBit");
+        heart.Opacity = 0;
+        heart.RenderTransform = new TransformGroup { Children = { _heartPop, _heartRise } };
+        _heart = heart;
+        var snooze = Stroke(new Path { Data = Geometry.Parse("M100,22 L108,22 L100,30 L108,30") }, "HelperEye", 3);
+        snooze.Opacity = 0;
+        snooze.RenderTransform = _snoozeRise;
+        _snooze = snooze;
+
+        foreach (var part in new UIElement[] { idleBitHolder, dots, doneBit, askBit, fallenBit, scanGear, heart, snooze }) { box.Children.Add(part); }
         Child = box;
 
         _poses[HelperMood.Idle] = new UIElement[] { idleEyes, idleMouth, idleBitHolder };
@@ -236,39 +273,88 @@ public sealed class HelperCharacter : Viewbox
     internal void Tick(DateTime nowUtc)
     {
         var (blink, start) = _brain.Tick(nowUtc);
+        ApplyStage();
         if (_action != null && _brain.Action == MascotAction.None) { StopAction(); }
         if (blink) { Begin(BlinkStoryboard()); }
         if (start != MascotAction.None) { StartAction(start); }
         Schedule(nowUtc);
     }
 
-    /// <summary>
-    /// A click: a hop (a puzzled tilt while something is wrong) when it may move and no other action runs.
-    /// With Windows animations off it shows a still pose for a moment instead (no movement); while it works or scans, nothing.
-    /// </summary>
-    internal void Poke()
+    /// <summary>The lids' opening while it is bored (half closed), a still change without movement.</summary>
+    internal const double DrowsyLids = 0.5;
+
+    /// <summary>The idle eyes' lids: half closed while it is bored, open otherwise.</summary>
+    private void ApplyStage()
     {
-        var now = DateTime.UtcNow;
-        var start = _brain.Poke(now);
+        var lids = _brain.Stage == MascotIdleStage.Bored ? DrowsyLids : 1;
+        if (_lids.ScaleY != lids) { _lids.ScaleY = lids; }
+    }
+
+    /// <summary>
+    /// Input in the window (a key, the mouse): the waiting starts over, and an impatient or bored mascot
+    /// wakes at once. Cheap enough for every mouse move: it only notes the time unless it was waiting.
+    /// </summary>
+    internal void NoteInput() => NoteInput(DateTime.UtcNow);
+
+    internal void NoteInput(DateTime nowUtc)
+    {
+        if (!_brain.Input(nowUtc)) { return; }
+        ApplyStage();
+        if (_action != null && _brain.Action == MascotAction.None) { StopAction(); }
+        Schedule(nowUtc);
+    }
+
+    /// <summary>
+    /// A click: one of its answers (never the same twice in a row) when it may move and no other action
+    /// runs; a click during one is ignored, so clicks never stack. With Windows animations off it shows a
+    /// still pose for a moment instead (no movement; a click while one shows is ignored); while it works
+    /// or scans, nothing.
+    /// </summary>
+    internal void Poke() => Poke(DateTime.UtcNow);
+
+    internal void Poke(DateTime nowUtc)
+    {
+        NoteInput(nowUtc);
+        var start = _brain.Poke(nowUtc);
         if (start == MascotAction.None)
         {
             // Windows animations off (a remote session turns them off by default): a still pose instead.
-            if (!_animationsEnabled && !_highContrast && !_paused && Mood is not (HelperMood.Working or HelperMood.Scanning)) { ShowStillPose(); }
+            if (!_animationsEnabled && !_highContrast && !_paused && !StillPoseShown)
+            {
+                var pose = _brain.StillPoke();
+                if (pose != MascotAction.None) { ShowStillPose(pose); }
+            }
             return;
         }
         StartAction(start);
-        Schedule(now);
+        Schedule(nowUtc);
     }
 
-    /// <summary>The still pose a click shows for a moment, without movement: a smile at rest, a puzzled tilt otherwise.</summary>
-    private void ShowStillPose()
+    /// <summary>
+    /// The still pose a click shows for a moment, without movement: at rest happy eyes, a wink, a heart
+    /// or a look aside; a puzzled tilt in the other moods.
+    /// </summary>
+    private void ShowStillPose(MascotAction pose)
     {
-        if (Mood == HelperMood.Idle)
+        switch (pose)
         {
-            _idleEyes.Visibility = Visibility.Collapsed;
-            _smileEyes.Visibility = Visibility.Visible;
+            case MascotAction.HappyHop:
+                _idleEyes.Visibility = Visibility.Collapsed;
+                _smileEyes.Visibility = Visibility.Visible;
+                break;
+            case MascotAction.Wink:
+                _wink.ScaleY = WinkClosed;
+                break;
+            case MascotAction.Heart:
+                _heart.Opacity = 1;
+                break;
+            case MascotAction.LookAround:
+                _idleLook.X = -LookIdle;
+                break;
+            default:
+                _tilt.Angle = -8;
+                break;
         }
-        else { _tilt.Angle = -8; }
         _stillTimer ??= new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = StillPoseLength };
         _stillTimer.Tick -= OnStillPoseEnd;
         _stillTimer.Tick += OnStillPoseEnd;
@@ -278,12 +364,17 @@ public sealed class HelperCharacter : Viewbox
 
     private void OnStillPoseEnd(object sender, EventArgs e) => EndStillPose();
 
-    /// <summary>Back to the mood's own pose, upright.</summary>
+    /// <summary>
+    /// Back to the mood's own pose, upright: every change a still pose made is undone. These are base
+    /// values, so a storyboard that runs on the same parts keeps showing its own values until it ends.
+    /// </summary>
     internal void EndStillPose()
     {
         _stillTimer?.Stop();
-        if (_tilt.HasAnimatedProperties) { return; }
         _tilt.Angle = 0;
+        _wink.ScaleY = 1;
+        _heart.Opacity = 0;
+        _idleLook.X = 0;
         _smileEyes.Visibility = Visibility.Collapsed;
         ShowPose();
     }
@@ -294,12 +385,59 @@ public sealed class HelperCharacter : Viewbox
     /// <summary>The body's tilt now, for tests.</summary>
     internal double TiltAngle => _tilt.Angle;
 
+    /// <summary>The body's tilt transform, for tests.</summary>
+    internal RotateTransform TiltTransform => _tilt;
+
+    /// <summary>The still parts a click may change, for tests: the happy eyes shown, the wink, the heart, the idle eyes' look; and the lids.</summary>
+    internal bool SmileShown => _smileEyes.Visibility == Visibility.Visible;
+    internal double WinkScale => _wink.ScaleY;
+    internal double HeartOpacity => _heart.Opacity;
+    internal double IdleLookX => _idleLook.X;
+    internal double LidsScale => _lids.ScaleY;
+
+    /// <summary>
+    /// The parts an action moves that are not at rest now, by name, for tests: a part is at rest when no
+    /// animation runs on it and its own value is its rest value (the turn, the hop, the squash, the tilt,
+    /// the wink, the idle eyes' look, the bit's hop, the heart, the "z", the mouths, the eyes and the
+    /// blinks). The lids follow the stage and are not part of this.
+    /// </summary>
+    internal IReadOnlyList<string> NotAtRest
+    {
+        get
+        {
+            var moved = new List<string>();
+            void Check(string name, bool rest, params System.Windows.Media.Animation.IAnimatable[] parts)
+            {
+                if (!rest || Array.Exists(parts, p => p.HasAnimatedProperties)) { moved.Add(name); }
+            }
+            Check("turn", _turn.ScaleX == 1, _turn);
+            Check("hop", _hop.Y == 0, _hop);
+            Check("squash", _squash.ScaleX == 1 && _squash.ScaleY == 1, _squash);
+            Check("tilt", _tilt.Angle == 0, _tilt);
+            Check("wink", _wink.ScaleY == 1, _wink);
+            Check("look", _idleLook.X == 0 && _idleLook.Y == 0, _idleLook);
+            Check("bit", _bitHop.X == 0 && _bitHop.Y == 0, _bitHop);
+            Check("heart", _heart.Opacity == 0 && _heartRise.Y == 0 && _heartPop.ScaleX == 1, _heart, _heartRise, _heartPop);
+            Check("snooze", _snooze.Opacity == 0 && _snoozeRise.Y == 0, _snooze, _snoozeRise);
+            Check("mouth", _yawnMouth.Visibility == Visibility.Collapsed && _yawn.ScaleY == 1, _yawnMouth, _yawn, _idleMouth);
+            Check("eyes", _smileEyes.Visibility == Visibility.Collapsed, _smileEyes, _idleEyes);
+            Check("blink", _blinks.TrueForAll(b => b.ScaleY == 1), _blinks.ToArray());
+            return moved;
+        }
+    }
+
+    internal bool AtRest => NotAtRest.Count == 0;
+
+    /// <summary>Starts <paramref name="action"/>'s storyboard as the one action, for tests (the brain does not know it).</summary>
+    internal void StartActionForTest(MascotAction action) => StartAction(action);
+
     private void OnMood()
     {
         if (StillPoseShown) { EndStillPose(); }
         ShowPose();
         var now = DateTime.UtcNow;
         var start = _brain.SetMood(Mood, now);
+        ApplyStage();
         if (!_brain.Moving) { return; }
         // A reaction stops the idle action that runs (never two actions at a time).
         if (_brain.Action == MascotAction.None) { StopAction(); }
@@ -314,6 +452,7 @@ public sealed class HelperCharacter : Viewbox
         var now = DateTime.UtcNow;
         if (!_brain.SetConditions(_animationsEnabled, _highContrast, !_paused, now)) { return; }
         StopAll();
+        ApplyStage();
         if (!_brain.Moving) { return; }
         Begin(Breathing());
         StartMoodStoryboards();
@@ -510,6 +649,9 @@ public sealed class HelperCharacter : Viewbox
     internal const double TiltCalm = 10;
     internal const double HopIdle = -28;
 
+    /// <summary>The right eye's height while it winks (as a blink at its closest).</summary>
+    internal const double WinkClosed = 0.12;
+
     /// <summary>One action's storyboard: it ends where it started, so a stopped action leaves the still pose.</summary>
     internal Storyboard ActionStoryboard(MascotAction action)
     {
@@ -532,6 +674,13 @@ public sealed class HelperCharacter : Viewbox
                 keys.KeyFrames.Add(new DiscreteObjectKeyFrame(value, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(seconds))));
             }
             return keys;
+        }
+        // Happy eyes for a moment while it rests (done has them already).
+        void HappyEyes(double until)
+        {
+            if (Mood != HelperMood.Idle) { return; }
+            Add(board, _idleEyes, VisibilityProperty, Show((0, Visibility.Collapsed), (until, Visibility.Visible)));
+            Add(board, _smileEyes, VisibilityProperty, Show((0, Visibility.Visible), (until, Visibility.Collapsed)));
         }
         // Big enough to see at 48 of its 120 units while the user reads elsewhere, and quick to
         // start (0.2 s in); while it asks for attention or shows an error its look and tilt are about
@@ -571,18 +720,90 @@ public sealed class HelperCharacter : Viewbox
                 Add(board, _idleEyes, VisibilityProperty, Show((0, Visibility.Collapsed), (1.3, Visibility.Visible)));
                 Add(board, _smileEyes, VisibilityProperty, Show((0, Visibility.Visible), (1.3, Visibility.Collapsed)));
                 break;
-            case MascotAction.Poke when Mood is HelperMood.Attention or HelperMood.Error:
-                // A click while something is wrong: a puzzled tilt the other way, no hop and no happy eyes.
-                Add(board, _tilt, RotateTransform.AngleProperty, Keys((0.3, -8), (1.0, -8), (1.4, 0)));
+            case MascotAction.Tap:
+                // Impatient: the bit taps on its head three times (2.5 a second), the eyes up at it.
+                Add(board, _bitHop, TranslateTransform.YProperty, Keys((0.2, 8), (0.4, 0), (0.6, 8), (0.8, 0), (1.0, 8), (1.2, 0), (1.6, 0)));
+                Add(board, _idleLook, TranslateTransform.XProperty, Keys((0.2, 6), (1.2, 6), (1.6, 0)));
+                Add(board, _idleLook, TranslateTransform.YProperty, Keys((0.2, -4), (1.2, -4), (1.6, 0)));
                 break;
-            case MascotAction.Poke:
+            case MascotAction.CheckWatch:
+                // Impatient: a look down at its wrist, the head tilted, as if at a watch.
+                Add(board, _idleLook, TranslateTransform.XProperty, Keys((0.25, -12), (1.1, -12), (1.5, 0), (1.6, 0)));
+                Add(board, _idleLook, TranslateTransform.YProperty, Keys((0.25, 9), (1.1, 9), (1.5, 0), (1.6, 0)));
+                Add(board, _tilt, RotateTransform.AngleProperty, Keys((0.25, -6), (1.1, -6), (1.5, 0), (1.6, 0)));
+                break;
+            case MascotAction.Yawn:
+                // Bored: the eyes close, the mouth opens wide and the body stretches up a little.
+                Add(board, _idleMouth, VisibilityProperty, Show((0, Visibility.Collapsed), (1.5, Visibility.Visible)));
+                Add(board, _yawnMouth, VisibilityProperty, Show((0, Visibility.Visible), (1.5, Visibility.Collapsed)));
+                Add(board, _yawn, ScaleTransform.ScaleYProperty, Keys((0, 0.3), (0.5, 1), (1.1, 1), (1.5, 0.3), (1.6, 1)));
+                foreach (var blink in _blinks) { Add(board, blink, ScaleTransform.ScaleYProperty, Keys((0.4, 0.2), (1.2, 0.2), (1.5, 1), (1.6, 1))); }
+                Add(board, _squash, ScaleTransform.ScaleYProperty, Keys((0.5, 1.05), (1.1, 1.05), (1.5, 1), (1.6, 1)));
+                break;
+            case MascotAction.Doze:
+                // Bored: the eyes close and a small "z" floats up and fades.
+                foreach (var blink in _blinks) { Add(board, blink, ScaleTransform.ScaleYProperty, Keys((0.2, 0.12), (1.3, 0.12), (1.6, 1))); }
+                Add(board, _snooze, OpacityProperty, Keys((0.3, 1), (1.0, 1), (1.4, 0), (1.6, 0)));
+                Add(board, _snoozeRise, TranslateTransform.YProperty, Keys((0.3, -2), (1.4, -14), (1.6, 0)));
+                Add(board, _snoozeRise, TranslateTransform.XProperty, Keys((0.3, 0), (1.4, 4), (1.6, 0)));
+                break;
+            case MascotAction.HappyHop:
                 // A click: a hop, with happy eyes while it rests (done has them already).
                 Add(board, _hop, TranslateTransform.YProperty, Keys((0.2, HopIdle), (0.45, 0), (0.65, -12), (0.9, 0), (1.6, 0)));
-                if (Mood == HelperMood.Idle)
-                {
-                    Add(board, _idleEyes, VisibilityProperty, Show((0, Visibility.Collapsed), (1.3, Visibility.Visible)));
-                    Add(board, _smileEyes, VisibilityProperty, Show((0, Visibility.Visible), (1.3, Visibility.Collapsed)));
-                }
+                HappyEyes(1.3);
+                break;
+            case MascotAction.Spin:
+                // A click: it turns around once (narrowing to its side and back, mirrored on the way), with a small hop.
+                Add(board, _turn, ScaleTransform.ScaleXProperty, Keys((0.55, -1), (1.1, 1), (1.6, 1)));
+                Add(board, _hop, TranslateTransform.YProperty, Keys((0.3, -10), (0.6, 0), (1.6, 0)));
+                break;
+            case MascotAction.Wink:
+                // A click: the right eye closes for a moment, the head tilted a little.
+                Add(board, _wink, ScaleTransform.ScaleYProperty, Keys((0.15, WinkClosed), (0.9, WinkClosed), (1.1, 1), (1.6, 1)));
+                Add(board, _tilt, RotateTransform.AngleProperty, Keys((0.2, 6), (1.0, 6), (1.4, 0), (1.6, 0)));
+                break;
+            case MascotAction.BitBounce:
+                // A click: the bit drops onto its head, bounces up twice, lower each time, and settles.
+                Add(board, _bitHop, TranslateTransform.YProperty, Keys((0.15, -8), (0.35, 8), (0.6, -20), (0.85, 8), (1.05, -8), (1.25, 0), (1.6, 0)));
+                break;
+            case MascotAction.Stretch:
+                // A click: a happy squash and stretch in place, from its feet.
+                Add(board, _squash, ScaleTransform.ScaleXProperty, Keys((0.25, 1.12), (0.6, 0.92), (0.95, 1.04), (1.2, 1.0), (1.6, 1.0)));
+                Add(board, _squash, ScaleTransform.ScaleYProperty, Keys((0.25, 0.86), (0.6, 1.12), (0.95, 0.97), (1.2, 1.0), (1.6, 1.0)));
+                HappyEyes(1.3);
+                break;
+            case MascotAction.LookAround:
+                // A click: a look to one side, then the other, and back (smaller while something is wrong).
+                var around = calm ? LookCalm : LookIdle;
+                foreach (var look in _looks) { Add(board, look, TranslateTransform.XProperty, Keys((0.2, -around), (0.6, -around), (0.9, around), (1.3, around), (1.6, 0))); }
+                break;
+            case MascotAction.Heart:
+                // A click: a small heart pops in beside its head, rises and fades, with happy eyes.
+                Add(board, _heart, OpacityProperty, Keys((0.25, 1), (1.1, 1), (1.4, 0), (1.6, 0)));
+                Add(board, _heartPop, ScaleTransform.ScaleXProperty, Keys((0, 0.4), (0.3, 1), (1.6, 1)));
+                Add(board, _heartPop, ScaleTransform.ScaleYProperty, Keys((0, 0.4), (0.3, 1), (1.6, 1)));
+                Add(board, _heartRise, TranslateTransform.YProperty, Keys((0.25, -2), (1.4, -10), (1.6, 0)));
+                HappyEyes(1.3);
+                break;
+            case MascotAction.Sneeze:
+                // A click: the eyes squeeze, the head leans back and jerks forward, and the bit jumps.
+                foreach (var blink in _blinks) { Add(board, blink, ScaleTransform.ScaleYProperty, Keys((0.3, 0.12), (0.75, 0.12), (0.95, 1), (1.6, 1))); }
+                Add(board, _tilt, RotateTransform.AngleProperty, Keys((0.45, -6), (0.65, 9), (0.95, 0), (1.6, 0)));
+                Add(board, _bitHop, TranslateTransform.YProperty, Keys((0.6, 0), (0.8, -18), (1.1, 0), (1.6, 0)));
+                break;
+            case MascotAction.Nod:
+                // A click: the eyes nod twice (2 a second).
+                Add(board, _idleLook, TranslateTransform.YProperty, Keys((0.2, 7), (0.45, 0), (0.7, 7), (0.95, 0), (1.6, 0)));
+                break;
+            case MascotAction.Juggle:
+                // A click: the bit goes up to the left, over to the right and back, the eyes following it.
+                Add(board, _bitHop, TranslateTransform.XProperty, Keys((0.45, -14), (0.9, 10), (1.3, 0), (1.6, 0)));
+                Add(board, _bitHop, TranslateTransform.YProperty, Keys((0.22, -24), (0.45, 0), (0.68, -24), (0.9, 0), (1.1, -12), (1.3, 0), (1.6, 0)));
+                Add(board, _idleLook, TranslateTransform.XProperty, Keys((0.45, -8), (0.9, 6), (1.3, 0), (1.6, 0)));
+                break;
+            case MascotAction.PuzzledTilt:
+                // A click while something is wrong: a puzzled tilt the other way, no hop and no happy eyes.
+                Add(board, _tilt, RotateTransform.AngleProperty, Keys((0.3, -8), (1.0, -8), (1.4, 0), (1.6, 0)));
                 break;
         }
         return board;

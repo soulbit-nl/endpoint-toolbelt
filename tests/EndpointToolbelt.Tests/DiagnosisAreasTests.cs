@@ -85,9 +85,9 @@ public class DiagnosisAreasTests : IDisposable
     // --- Schema -----------------------------------------------------------------------------------
 
     [Fact]
-    public void Schema_1_1_is_additive_and_a_1_0_reader_still_reads_it()
+    public void The_schema_is_additive_and_a_1_0_reader_still_reads_it()
     {
-        Assert.Equal("1.1", DiagnosisContract.SchemaVersion);
+        Assert.Equal("1.2", DiagnosisContract.SchemaVersion);
         Assert.True(DiagnosisContract.SupportsSchema(DiagnosisContract.SchemaVersion));
         var analysis = new DiagnosisAnalysis
         {
@@ -106,7 +106,7 @@ public class DiagnosisAreasTests : IDisposable
         };
         var json = DiagnosisJson.Serialize(analysis);
         var old = (SchemaOneZeroAnalysis)new DataContractJsonSerializer(typeof(SchemaOneZeroAnalysis)).ReadObject(new MemoryStream(json));
-        Assert.Equal("1.1", old.Header.SchemaVersion);
+        Assert.Equal(DiagnosisContract.SchemaVersion, old.Header.SchemaVersion);
         Assert.Equal("complete", old.Header.Status);
         Assert.Equal("Contoso Viewer", Assert.Single(old.Issues).Name);
         Assert.Equal("support", old.Issues[0].Next.Kind);
@@ -589,7 +589,7 @@ public class DiagnosisAreasTests : IDisposable
         var (package, zipPath) = PackageWithFailures();
         Assert.Equal(EngineExitCode.Warnings, package.CollectDiag());
         var analysis = AnalysisIn(zipPath);
-        Assert.Equal("1.1", analysis.Header.SchemaVersion);
+        Assert.Equal(DiagnosisContract.SchemaVersion, analysis.Header.SchemaVersion);
         var app = Assert.Single(analysis.Issues, i => i.Type == "win32Install");
         Assert.Equal("Contoso Viewer", app.Name);
         Assert.Contains(analysis.Issues, i => i.Type == "msiInstall");
@@ -734,7 +734,7 @@ public class DiagnosisAreasTests : IDisposable
         var user = UserDiagnosis.Build(UserDsreg(), rows, Now.AddMinutes(-1), "1.2.0", Now);
         Assert.Equal("user", user.Header.Scope);
         Assert.Equal("complete", user.Header.Status);
-        Assert.Equal("1.1", user.Header.SchemaVersion);
+        Assert.Equal(DiagnosisContract.SchemaVersion, user.Header.SchemaVersion);
         Assert.Null(user.Issues);
         Assert.Equal(new[] { "signInToken", "windowsHello", "connectivity" }, user.Areas.Select(a => a.Area));
         var token = user.Areas[0];

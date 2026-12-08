@@ -154,11 +154,20 @@ public partial class MessageDialog : Window
     /// <summary>
     /// As above, with a link beside the action's answer when <paramref name="linkShown"/> says so after
     /// the action (About: Release notes once Check now found a newer version); it opens the browser.
+    /// With <paramref name="publisherLogo"/> the publisher's logo stands above the heading (About).
     /// </summary>
     public static bool Show(Window owner, string heading, string body, IReadOnlyList<WebLink> links, string option, bool optionChecked,
-        string actionText, string runningText, Func<System.Threading.Tasks.Task<string>> action, string linkText, string linkUrl, Func<bool> linkShown)
+        string actionText, string runningText, Func<System.Threading.Tasks.Task<string>> action, string linkText, string linkUrl, Func<bool> linkShown,
+        bool publisherLogo = false)
     {
         var dialog = new MessageDialog(owner, ProductInfo.ShortDisplayName + " - " + heading, heading, body, null, "_OK", null, false);
+        if (publisherLogo)
+        {
+            dialog.PublisherLogo.Source = new System.Windows.Media.Imaging.BitmapImage(new Uri(
+                "pack://application:,,,/EndpointToolbelt;component/Assets/SoulBit/" + PublisherLogoFile(LogoOnDarkGround()), UriKind.Absolute));
+            AutomationProperties.SetName(dialog.PublisherLogo, ProductInfo.Publisher + " Software");
+            dialog.PublisherLogo.Visibility = Visibility.Visible;
+        }
         if (!string.IsNullOrEmpty(actionText) && action != null)
         {
             dialog.ActionButton.Content = actionText;
@@ -196,6 +205,17 @@ public partial class MessageDialog : Window
         dialog.LinksPanel.Visibility = dialog.LinksPanel.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         dialog.ShowDialog();
         return dialog.OptionCheck.Visibility == Visibility.Visible ? dialog.OptionCheck.IsChecked == true : optionChecked;
+    }
+
+    /// <summary>The picture of the publisher's logo for a dark ground or a light one (exact copies of the logo files).</summary>
+    internal static string PublisherLogoFile(bool darkGround) => darkGround ? "soulbit-logo-light-800.png" : "soulbit-logo-800.png";
+
+    /// <summary>Whether the window's ground is dark: the dark theme, or a high contrast theme with a dark window colour.</summary>
+    private static bool LogoOnDarkGround()
+    {
+        if (!SystemParameters.HighContrast) { return ThemeManager.IsDark; }
+        var c = SystemColors.WindowColor;
+        return 0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B < 128;
     }
 }
 

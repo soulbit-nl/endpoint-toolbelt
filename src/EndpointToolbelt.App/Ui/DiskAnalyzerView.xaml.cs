@@ -411,7 +411,12 @@ public partial class DiskAnalyzerView : UserControl
     private DiskNode _mapFolder;
     private object _selected;
     private Button _view;
-    private DiskMapHues _hues = new();
+    private DiskKeptFiles _kept;
+
+    // The file chosen in Largest files (or on the map), outlined on the map; the extension chosen in
+    // File types, whose files the map shows and whose other tiles it dims. Null when none is chosen.
+    private DiskFile _mapFile;
+    private string _mapType;
     private bool _measuring;
     private DispatcherTimer _measuredTimer;
     private DiskLive _live;
@@ -461,6 +466,9 @@ public partial class DiskAnalyzerView : UserControl
     /// <summary>How often the lists and the treemap showed the running scan, for tests.</summary>
     internal int LiveListRefreshes { get; private set; }
     internal int LiveMapDraws { get; private set; }
+
+    /// <summary>How often the treemap was drawn anew (not counting marks restyled in place), for tests.</summary>
+    internal int MapDraws { get; private set; }
 
     /// <summary>The list views are narrow: Largest files shows the folder below the name.</summary>
     private const double NarrowLists = 560;
@@ -764,8 +772,11 @@ public partial class DiskAnalyzerView : UserControl
         _scan = null;
         _rootRow = null;
         _mapFolder = null;
+        _rowToShow = null;
         _selected = null;
-        _hues = new DiskMapHues();
+        _kept = null;
+        _mapFile = null;
+        _mapType = null;
         _measuring = false;
         _measuredTimer?.Stop();
         StopLive();
@@ -943,7 +954,11 @@ public partial class DiskAnalyzerView : UserControl
                 StopLive();
                 _rootRow = null;
                 _mapFolder = null;
+                _rowToShow = null;
                 _selected = null;
+                _kept = null;
+                _mapFile = null;
+                _mapType = null;
                 Tree.ItemsSource = null;
                 FilesList.ItemsSource = null;
                 TypesList.ItemsSource = null;
@@ -1009,6 +1024,8 @@ public partial class DiskAnalyzerView : UserControl
         // The rows shown while it ran stay (with the one that is chosen) and take the result's order and numbers.
         SyncFiles(scan.Largest);
         SyncTypes(scan.Types, used);
+        // The largest files by folder, once: the map gives each of them a tile of its own.
+        _kept = new DiskKeptFiles(scan.Largest);
         _mapFolder ??= scan.Root;
         ExportButton.IsEnabled = true;
         ShowView(_view);
@@ -1219,7 +1236,18 @@ public partial class DiskAnalyzerView : UserControl
         TypesView.Visibility = shown && ReferenceEquals(view, TypesTab) ? Visibility.Visible : Visibility.Collapsed;
         MapView.Visibility = (_wide ? shown || _live != null : shown && ReferenceEquals(view, MapTab)) ? Visibility.Visible : Visibility.Collapsed;
         if (!shown && _live != null) { ShowLiveViews(); }
-        _selected = ReferenceEquals(view, FoldersTab) ? Tree.SelectedItem : ReferenceEquals(view, FilesTab) ? FilesList.SelectedItem : ReferenceEquals(view, MapTab) ? _mapFolder : null;
+        // What the map marks follows the list shown: the file chosen in Largest files, or the type chosen
+        // in File types. The Treemap tab (a narrow view) keeps the mark of the list it was opened from.
+        if (!ReferenceEquals(view, MapTab))
+        {
+            _mapFile = ReferenceEquals(view, FilesTab) ? ChosenFile() : null;
+            _mapType = ReferenceEquals(view, TypesTab) ? ChosenType() : null;
+            // The list keeps its choice, so no new selection moves the map: back in Largest files (or at
+            // the end of the scan) the map goes to the chosen file's folder itself.
+            if (_mapFile != null && _scan != null && DiskKeptFiles.FolderOf(_scan.Root, _mapFile) is DiskNode fileFolder) { _mapFolder = fileFolder; }
+        }
+        // On the Treemap tab Open acts on the file the map outlines, otherwise on the folder it shows.
+        _selected = ReferenceEquals(view, FoldersTab) ? Tree.SelectedItem : ReferenceEquals(view, FilesTab) ? FilesList.SelectedItem : ReferenceEquals(view, MapTab) ? (object)_mapFile ?? _mapFolder : null;
         UpdateOpen();
         if (_scan == null && _live != null)
         {
@@ -1235,6 +1263,7 @@ public partial class DiskAnalyzerView : UserControl
             return;
         }
         if (ReferenceEquals(view, MapTab) || _wide) { DrawMap(); }
+        if (FoldersView.Visibility == Visibility.Visible) { ShowChosenRow(); }
     }
 
     /// <summary>
@@ -1281,8 +1310,9 @@ public partial class DiskAnalyzerView : UserControl
             _selected = e.NewValue;
             UpdateOpen();
         }
-        // Beside the tree, the treemap shows the folder chosen (or the folder it is in, when it holds no folders to show).
-        if (_wide && e.NewValue is DiskRow row)
+        // The treemap shows the folder chosen (or the folder it is in, when it holds no folders to show): beside the
+        // tree at once, and on its own tab when that tab is opened (DrawMap draws only a map that is shown).
+        if (e.NewValue is DiskRow row)
         {
             var node = row.Node;
             // A folder that holds folders to show is shown itself; the files row shows its own folder; any other
@@ -1292,7 +1322,9 @@ public partial class DiskAnalyzerView : UserControl
             if (!ReferenceEquals(folder, _mapFolder))
             {
                 _mapFolder = folder;
-                DrawMap();
+                _mapFile = null;
+                // A hidden map (its own tab, not shown) is drawn when it is shown, not now.
+                if (MapView.Visibility == Visibility.Visible) { DrawMap(); }
             }
         }
     }
@@ -1315,12 +1347,14 @@ public partial class DiskAnalyzerView : UserControl
     }
 
     /// <summary>
-    /// A tile chosen on the treemap beside the tree: the tree chooses the same folder, opening the
-    /// folders above it, so both show one selection. The keyboard focus stays on the treemap.
+    /// A tile chosen on the treemap: the tree chooses the same folder, opening the folders above it,
+    /// so the tree and the treemap show one selection, beside each other or each on its own tab. The
+    /// keyboard focus stays on the treemap. With <paramref name="files"/> the folder's files row is
+    /// chosen, so a folder without folders to show stays on the map.
     /// </summary>
-    private void SelectInTree(DiskNode node)
+    private void SelectInTree(DiskNode node, bool files = false)
     {
-        if (!_wide || _rootRow == null || node == null) { return; }
+        if (_rootRow == null || node == null) { return; }
         var path = new List<DiskNode>();
         for (var current = node; current != null && !ReferenceEquals(current, _rootRow.Node); current = current.Parent) { path.Add(current); }
         path.Reverse();
@@ -1332,9 +1366,25 @@ public partial class DiskAnalyzerView : UserControl
             if (next == null) { break; }
             row = next;
         }
+        if (files && ReferenceEquals(row.Node, node))
+        {
+            row.IsExpanded = true;
+            row = row.Children.FirstOrDefault(r => r.IsFiles) ?? row;
+        }
         row.IsSelected = true;
-        // The row in view in the tree, once the folders above it are laid out open.
-        Dispatcher.BeginInvoke(new Action(() => BringRowIntoView(row)), DispatcherPriority.Loaded);
+        // The row in view in the tree, once the folders above it are laid out open; on its own tab, when Folders is shown.
+        _rowToShow = row;
+        if (FoldersView.Visibility == Visibility.Visible) { ShowChosenRow(); }
+    }
+
+    /// <summary>The tree row the treemap chose, still to be brought into view once Folders is shown.</summary>
+    private DiskRow _rowToShow;
+
+    private void ShowChosenRow()
+    {
+        var row = _rowToShow;
+        _rowToShow = null;
+        if (row != null) { Dispatcher.BeginInvoke(new Action(() => BringRowIntoView(row)), DispatcherPriority.Loaded); }
     }
 
     /// <summary>Scrolls the tree to a row: each level's container is made (the tree is virtualized) and the last one brought into view.</summary>
@@ -1394,7 +1444,39 @@ public partial class DiskAnalyzerView : UserControl
     {
         _selected = FilesList.SelectedItem;
         UpdateOpen();
+        if (!ReferenceEquals(_view, FilesTab)) { return; }
+        // The map shows the chosen file's folder with the file's tile outlined (once the scan is done:
+        // until then the map has no file tiles). The keyboard focus stays in the list.
+        var before = _mapFolder;
+        _mapFile = ChosenFile();
+        if (_mapFile != null && _scan != null && DiskKeptFiles.FolderOf(_scan.Root, _mapFile) is DiskNode folder) { _mapFolder = folder; }
+        if (MapView.Visibility != Visibility.Visible) { return; }
+        // Going through the list with the arrow keys within one folder changes two tiles, not the map.
+        if (!ReferenceEquals(before, _mapFolder) || !RestyleMarks()) { DrawMap(); }
     }
+
+    /// <summary>A file type chosen: the map shows that type's files among the largest files and dims every other tile.</summary>
+    private void OnTypeSelection(object sender, SelectionChangedEventArgs e)
+    {
+        if (!ReferenceEquals(_view, TypesTab)) { return; }
+        _mapType = ChosenType();
+        // The type takes the selection over from a file chosen on the map before: its outline goes, and
+        // Open acts on nothing again, as in File types without a file chosen.
+        if (_mapFile != null)
+        {
+            _mapFile = null;
+            _selected = null;
+            UpdateOpen();
+        }
+        if (MapView.Visibility == Visibility.Visible && !RestyleMarks()) { DrawMap(); }
+    }
+
+    private DiskFile ChosenFile() => (FilesList.SelectedItem as DiskListRow)?.Key as DiskFile;
+
+    /// <summary>The same file: by its path, as the list and the map may hold different objects for it.</summary>
+    private static bool SameFile(DiskFile a, DiskFile b) => a != null && b != null && string.Equals(a.Path, b.Path, StringComparison.OrdinalIgnoreCase);
+
+    private string ChosenType() => (TypesList.SelectedItem as DiskListRow)?.Key as string;
 
     /// <summary>The folder or file Open in File Explorer would show; null when the selection cannot be opened.</summary>
     private string SelectedPath()
@@ -1404,6 +1486,7 @@ public partial class DiskAnalyzerView : UserControl
             DiskRow row when row.IsFiles => row.Node.Path,
             DiskRow row when row.Node.Access is DiskAccess.Open or DiskAccess.Partial => row.Node.Path,
             DiskListRow file => file.Path,
+            DiskFile file => file.Path,
             DiskNode node when node.Access is DiskAccess.Open or DiskAccess.Partial => node.Path,
             _ => null,
         };
@@ -1432,7 +1515,7 @@ public partial class DiskAnalyzerView : UserControl
         var path = SelectedPath();
         if (path == null) { return; }
         var explorer = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
-        var file = _selected is DiskListRow;
+        var file = _selected is DiskListRow or DiskFile;
         try { Process.Start(new ProcessStartInfo(explorer, (file ? "/select,\"" : "\"") + path + "\"") { UseShellExecute = false })?.Dispose(); }
         catch (Win32Exception ex) { Status.Text = "File Explorer could not be opened: " + ex.Message; }
     }
@@ -1483,6 +1566,7 @@ public partial class DiskAnalyzerView : UserControl
     {
         if (_mapFolder?.Parent == null) { return; }
         _mapFolder = _mapFolder.Parent;
+        _mapFile = null;
         if (MapActsOnOpen)
         {
             _selected = _mapFolder;
@@ -1505,7 +1589,8 @@ public partial class DiskAnalyzerView : UserControl
     {
         if (_scan != null)
         {
-            DrawMap(_scan.Root, DiskMap.Tiles(_scan, _mapFolder, _measuring), live: false);
+            _kept ??= new DiskKeptFiles(_scan.Largest);
+            DrawMap(_scan.Root, DiskMap.Tiles(_scan, _mapFolder, _measuring, _kept), live: false);
             return;
         }
         var live = _live;
@@ -1518,7 +1603,11 @@ public partial class DiskAnalyzerView : UserControl
         live.TryLook(DrawLiveMap);
     }
 
-    /// <summary>The treemap of the running scan: the folders' sizes so far, and the drive's used space not counted yet striped.</summary>
+    /// <summary>
+    /// The treemap of the running scan: the folders' sizes so far, each folder's files as one tile
+    /// (the largest files are known only when the scan is done), and the drive's used space not
+    /// counted yet striped.
+    /// </summary>
     private void DrawLiveMap(DiskNode root)
     {
         _sinceLiveMap.Restart();
@@ -1527,10 +1616,21 @@ public partial class DiskAnalyzerView : UserControl
         DrawMap(root, DiskMap.Tiles(root, _mapFolder, notCounted, DiskMap.NotCountedYet), live: true);
     }
 
+    /// <summary>How a tile is marked: as chosen (a file chosen in Largest files, or a file of the type chosen in File types), left out by the type chosen, or neither.</summary>
+    private DiskTileMark MarkOf(DiskTile tile)
+    {
+        if (_mapType != null)
+        {
+            return tile.Kind == DiskTileKind.File && string.Equals(DiskFileType.ExtensionOf(tile.File.Name), _mapType, StringComparison.OrdinalIgnoreCase) ? DiskTileMark.Chosen : DiskTileMark.Dimmed;
+        }
+        return tile.Kind == DiskTileKind.File && SameFile(tile.File, _mapFile) ? DiskTileMark.Chosen : DiskTileMark.None;
+    }
+
     /// <summary>
-    /// Draws the folder shown as tiles whose areas follow their sizes. Each folder below the top
-    /// keeps its colour as the map goes into it; files are grey, and what is closed or not reached
-    /// is striped. The tiles take the keyboard focus in size order.
+    /// Draws the folder shown as tiles whose areas follow their sizes. The folders shown take the
+    /// theme's colours in size order, at every level; files are grey, and what is closed or not
+    /// reached is striped. A chosen file is darker and outlined; while a file type is chosen every
+    /// other tile is dimmed. The tiles take the keyboard focus in size order.
     /// </summary>
     private void DrawMap(DiskNode root, List<DiskTile> tiles, bool live)
     {
@@ -1539,6 +1639,7 @@ public partial class DiskAnalyzerView : UserControl
         var focused = (Keyboard.FocusedElement as Button)?.Tag as DiskTile;
         Map.Children.Clear();
         if (_mapFolder == null || MapView.Visibility != Visibility.Visible || Map.ActualWidth < 20 || Map.ActualHeight < 20) { return; }
+        MapDraws++;
         var folder = _mapFolder;
         MapPath.Text = DiskText.ShortFolder(folder.Path, MapPathChars());
         MapPath.ToolTip = folder.Path;
@@ -1549,24 +1650,30 @@ public partial class DiskAnalyzerView : UserControl
         MapUp.IsEnabled = folder.Parent != null;
         if (tiles.Count == 0) { return; }
         var rects = Treemap.Layout(tiles.Select(t => (double)t.Bytes).ToList(), new Rect(0, 0, Map.ActualWidth, Map.ActualHeight), DiskMap.Whole(folderSize, tiles));
-        if (ReferenceEquals(folder, root)) { _hues.Assign(tiles.Where(t => t.Kind is DiskTileKind.Folder or DiskTileKind.Closed).Select(t => t.Node)); }
         var palette = DiskMapPalette.From(key => Map.TryFindResource(key), SystemParameters.HighContrast);
         var focus = Map.TryFindResource("FocusOutline") as Style;
+        var template = TileTemplate();
         Brush hatched = null;
         Button first = null;
         Button again = null;
+        var folders = 0;
         for (var i = 0; i < tiles.Count && i < rects.Count; i++)
         {
             var tile = tiles[i];
             var rect = rects[i];
+            // Every folder tile counts for the colours, also one too small to draw: the colours stay in size order.
+            var order = tile.Kind == DiskTileKind.Folder ? folders++ : -1;
             if (rect.Width < 2 || rect.Height < 2) { continue; }
-            var fill = tile.Kind switch
+            // While the scan runs the map has no file tiles yet: nothing to mark.
+            tile.Mark = live ? DiskTileMark.None : MarkOf(tile);
+            tile.Fill = tile.Kind switch
             {
-                DiskTileKind.Folder => Frozen(palette.Fill(_hues.Of(DiskMap.TopOf(tile.Node, root)), DiskMap.Depth(tile.Node, root), i)),
-                DiskTileKind.Files => Frozen(palette.Neutral),
+                DiskTileKind.Folder => Frozen(palette.Fill(order)),
+                DiskTileKind.File or DiskTileKind.Files => Frozen(palette.Neutral),
                 _ => hatched ??= palette.Hatched(),
             };
             var size = DiskSize.Text(tile.Bytes);
+            tile.Tip = TileTip(tile, folder, size, live);
             var node = tile.Node;
             var canOpen = tile.Kind == DiskTileKind.Folder && node.Access is DiskAccess.Open or DiskAccess.Partial && node.Folders.Count > 0;
             var button = new Button
@@ -1577,51 +1684,132 @@ public partial class DiskAnalyzerView : UserControl
                 TabIndex = i,
                 Tag = tile,
                 FocusVisualStyle = focus,
-                ToolTip = TileTip(tile, folder, size, live),
-                Template = TileTemplate(fill, palette.Plain),
-                Content = rect.Width > 60 && rect.Height > 30 ? TileText(tile.Name + Environment.NewLine + size) : null,
+                Template = template,
+                Content = rect.Width > 60 && rect.Height > 30 ? new TextBlock { Text = tile.Name + Environment.NewLine + size, FontSize = 11, Margin = new Thickness(6, 4, 6, 4), TextTrimming = TextTrimming.CharacterEllipsis } : null,
             };
-            System.Windows.Automation.AutomationProperties.SetName(button, tile.Name + ", " + size);
+            ApplyLook(button, tile, palette);
             System.Windows.Automation.AutomationProperties.SetHelpText(button, tile.Kind switch
             {
                 DiskTileKind.Rest when live => "Used space the scan has not counted yet. It cannot be opened.",
                 DiskTileKind.Rest => "Space the scan could not put in a folder. It cannot be opened.",
                 DiskTileKind.Closed => "A folder you cannot open: its size only.",
-                DiskTileKind.Files => "The files directly in this folder. Selects the folder for Open in File Explorer.",
+                DiskTileKind.File => "One of the largest files. Selects the file for Open in File Explorer.",
+                DiskTileKind.Files => "The other files directly in this folder. Selects the folder for Open in File Explorer.",
                 _ when canOpen => "Shows the folders in this folder.",
                 _ => "Selects this folder for Open in File Explorer.",
             });
             if (tile.Kind != DiskTileKind.Rest)
             {
-                button.Click += (_, _) =>
-                {
-                    // Beside another view the treemap leaves what Open acts on to that view (and to the tree below).
-                    if (MapActsOnOpen)
-                    {
-                        _selected = node;
-                        UpdateOpen();
-                    }
-                    if (canOpen)
-                    {
-                        _mapFolder = node;
-                        DrawMap();
-                    }
-                    SelectInTree(node);
-                };
+                button.Click += (_, _) => OnTile(tile, canOpen);
             }
             Canvas.SetLeft(button, rect.X + 1);
             Canvas.SetTop(button, rect.Y + 1);
             Map.Children.Add(button);
             first ??= button;
-            if (focused != null && ReferenceEquals(focused.Node, node) && focused.Kind == tile.Kind) { again = button; }
+            if (focused != null && ReferenceEquals(focused.Node, node) && focused.Kind == tile.Kind && ReferenceEquals(focused.File, tile.File)) { again = button; }
         }
+        _palette = palette;
+        _drawnFolder = folder;
         // Going into a folder with the keyboard keeps the focus on the map.
         if (hadFocus) { (again ?? first)?.Focus(); }
     }
 
+    /// <summary>The palette of the map drawn last, for marks changed without drawing the map again.</summary>
+    private DiskMapPalette _palette;
+
+    /// <summary>The folder the drawn map shows.</summary>
+    private DiskNode _drawnFolder;
+
+    /// <summary>
+    /// The marks changed but the folder shown did not: only the tiles whose mark changed take their new
+    /// look, without drawing the map again (a list gone through with the arrow keys stays quick).
+    /// False when there is no drawn map of a finished scan of the folder to show.
+    /// </summary>
+    private bool RestyleMarks()
+    {
+        if (_scan == null || _palette == null || Map.Children.Count == 0 || !ReferenceEquals(_drawnFolder, _mapFolder)) { return false; }
+        foreach (var button in Map.Children.OfType<Button>())
+        {
+            if (button.Tag is not DiskTile tile) { continue; }
+            var mark = MarkOf(tile);
+            if (mark == tile.Mark) { continue; }
+            tile.Mark = mark;
+            ApplyLook(button, tile, _palette);
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// A tile's look for its mark: a chosen tile darker with a thick outline (in high contrast, where
+    /// tiles have no fill, the outline alone tells it apart), a dimmed one faint under muted text, any
+    /// other its own fill; screen readers hear the mark with the name.
+    /// </summary>
+    internal static void ApplyLook(Button button, DiskTile tile, DiskMapPalette palette)
+    {
+        var chosen = tile.Mark == DiskTileMark.Chosen;
+        var dimmed = tile.Mark == DiskTileMark.Dimmed;
+        button.Background = chosen ? Frozen(palette.Highlight) : dimmed ? Frozen(palette.Dimmed) : tile.Fill;
+        button.BorderThickness = new Thickness(chosen ? 3 : palette.Plain ? 1 : 0);
+        button.SetResourceReference(Control.BorderBrushProperty, dimmed ? "TextMuted" : "TextPrimary");
+        if (button.Content is TextBlock text) { text.SetResourceReference(TextBlock.ForegroundProperty, dimmed ? "TextMuted" : "TextPrimary"); }
+        button.ToolTip = tile.Tip + (dimmed && tile.Kind == DiskTileKind.Files ? Environment.NewLine + "Only the largest files are matched to a file type; these files are not told apart." : "");
+        System.Windows.Automation.AutomationProperties.SetName(button, tile.Name + ", " + DiskSize.Text(tile.Bytes) + (chosen ? ", chosen" : dimmed ? ", not this type" : ""));
+    }
+
+    /// <summary>
+    /// A tile chosen: the tree chooses the same folder (for a file, or the folder's other files: that
+    /// folder's files row, so the map stays on it). A folder with folders is shown. A file is outlined
+    /// and is what Open in File Explorer acts on, as in Largest files; beside Largest files the list
+    /// chooses the same file (brought into view, the focus stays on the map), so there is one selection.
+    /// </summary>
+    private void OnTile(DiskTile tile, bool canOpen)
+    {
+        var node = tile.Node;
+        var file = tile.Kind == DiskTileKind.File ? tile.File : null;
+        if (canOpen)
+        {
+            _mapFolder = node;
+            _mapFile = null;
+        }
+        SelectInTree(node, file != null || tile.Kind == DiskTileKind.Files);
+        if (file != null)
+        {
+            // The file chosen on the map is the one selection shown: a file type marked before gives way,
+            // so the outline is on the file Open acts on. Beside File types the list lets its type go too,
+            // so choosing that type again marks it (clearing it runs the list's handler before the file is set).
+            if (ReferenceEquals(_view, TypesTab) && TypesList.SelectedItem != null) { TypesList.SelectedItem = null; }
+            _mapType = null;
+            _mapFile = file;
+            if (ReferenceEquals(_view, FilesTab) && _fileRows?.FirstOrDefault(r => SameFile(r.Key as DiskFile, file)) is DiskListRow row)
+            {
+                // The list's choice marks the tile (see OnListSelection).
+                FilesList.SelectedItem = row;
+                FilesList.ScrollIntoView(row);
+                if (!RestyleMarks()) { DrawMap(); }
+                return;
+            }
+            _selected = file;
+            UpdateOpen();
+            if (!RestyleMarks()) { DrawMap(); }
+            return;
+        }
+        // Beside another view the treemap leaves what Open acts on to that view (and to the tree, chosen above).
+        if (MapActsOnOpen)
+        {
+            // A folder or the smaller-files tile takes the selection over: the file chosen before loses its outline.
+            var hadFile = _mapFile != null;
+            _mapFile = null;
+            _selected = node;
+            UpdateOpen();
+            if (!canOpen && hadFile && !RestyleMarks()) { DrawMap(); }
+        }
+        if (canOpen) { DrawMap(); }
+    }
+
     private static string TileTip(DiskTile tile, DiskNode folder, string size, bool live) => tile.Kind switch
     {
-        DiskTileKind.Files => folder.Path + " (files in this folder)" + Environment.NewLine + size,
+        DiskTileKind.File => tile.File.Path + Environment.NewLine + size,
+        DiskTileKind.Files => folder.Path + (tile.Count < folder.OwnFileCount ? " (the other, smaller files in this folder)" : " (files in this folder)") + Environment.NewLine + size,
         DiskTileKind.Rest when live => tile.Name + Environment.NewLine + size + Environment.NewLine
             + "The drive's used space the scan has not counted yet. It shrinks as the scan goes on; what is left at the end is Windows' own space and folders you cannot open.",
         DiskTileKind.Rest => tile.Name + Environment.NewLine + size + Environment.NewLine
@@ -1630,24 +1818,14 @@ public partial class DiskAnalyzerView : UserControl
             + (live && tile.Kind == DiskTileKind.Folder && !tile.Node.Finished ? Environment.NewLine + "Still counting." : ""),
     };
 
-    /// <summary>A tile's name and size, in the theme's text colour (also after a change of theme).</summary>
-    private static TextBlock TileText(string text)
-    {
-        var block = new TextBlock { Text = text, FontSize = 11, Margin = new Thickness(6, 4, 6, 4), TextTrimming = TextTrimming.CharacterEllipsis };
-        block.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
-        return block;
-    }
-
-    private static ControlTemplate TileTemplate(Brush fill, bool border)
+    /// <summary>The look of a tile: its fill and border come from the tile's button.</summary>
+    private static ControlTemplate TileTemplate()
     {
         var chrome = new FrameworkElementFactory(typeof(Border));
-        chrome.SetValue(Border.BackgroundProperty, fill);
+        chrome.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+        chrome.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
+        chrome.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
         chrome.SetValue(Border.CornerRadiusProperty, new CornerRadius(3));
-        if (border)
-        {
-            chrome.SetResourceReference(Border.BorderBrushProperty, "TextPrimary");
-            chrome.SetValue(Border.BorderThicknessProperty, new Thickness(1));
-        }
         var content = new FrameworkElementFactory(typeof(ContentPresenter));
         content.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Left);
         content.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Top);

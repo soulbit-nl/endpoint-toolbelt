@@ -136,40 +136,10 @@ public class DiskViewTests
 
     // --- Treemap ------------------------------------------------------------------------------------
 
-    [Fact]
-    public void A_subtree_keeps_the_colour_of_its_top_folder_when_the_map_goes_into_it()
-    {
-        var drive = new CountingDrive()
-            .Folder(@"C:\", Dir("Big"), Dir("Small"))
-            .Folder(@"C:\Big", File("a", 900, 1), Dir("Inner"))
-            .Folder(@"C:\Big\Inner", File("b", 500, 2), Dir("Deeper"))
-            .Folder(@"C:\Big\Inner\Deeper", File("c", 100, 3))
-            .Folder(@"C:\Small", File("d", 50, 4));
-        var scan = DiskScan.Read(@"C:\", null, null, CancellationToken.None, drive);
-        var big = scan.Root.Folders.Single(f => f.Name == "Big");
-        var small = scan.Root.Folders.Single(f => f.Name == "Small");
-        var inner = big.Folders.Single();
-        var deeper = inner.Folders.Single();
-
-        var hues = new DiskMapHues();
-        hues.Assign(scan.Root.Folders);
-        Assert.Equal(0, hues.Of(big));
-        Assert.Equal(1, hues.Of(small));
-        Assert.Same(big, DiskMap.TopOf(deeper, scan.Root));
-        Assert.Same(big, DiskMap.TopOf(big, scan.Root));
-        Assert.Null(DiskMap.TopOf(scan.Root, scan.Root));
-        Assert.Equal(hues.Of(big), hues.Of(DiskMap.TopOf(deeper, scan.Root)));
-        Assert.Equal(new[] { 0, 1, 2 }, new[] { big, inner, deeper }.Select(n => DiskMap.Depth(n, scan.Root)).ToArray());
-
-        // Sizes that change later (a measured folder grows) do not move a colour that was given.
-        hues.Assign(new[] { small, big });
-        Assert.Equal(0, hues.Of(big));
-    }
-
     [Theory]
     [InlineData("Dark")]
     [InlineData("Light")]
-    public void Each_top_folder_has_a_colour_of_its_own_and_the_text_on_every_tile_stays_readable(string name)
+    public void The_folders_shown_have_colours_of_their_own_and_the_text_on_every_tile_stays_readable(string name)
     {
         MainWindowPagesTests.OnSta(() =>
         {
@@ -178,24 +148,21 @@ public class DiskViewTests
             var palette = DiskMapPalette.From(key => theme.Contains(key) ? theme[key] : null, highContrast: false);
             var colours = DiskMapPalette.Keys.Select(k => ((SolidColorBrush)theme[k]).Color).ToList();
             Assert.Equal(DiskMapPalette.Hues, colours.Distinct().Count());
-            var fills = Enumerable.Range(0, DiskMapPalette.Hues).Select(h => palette.Fill(h, 0, 0)).ToList();
-            Assert.Equal(DiskMapPalette.Hues, fills.Distinct().Count());
-            for (var hue = 0; hue < DiskMapPalette.Hues; hue++)
+            // Twice the eight colours: the second round a little lighter, so no two folders shown share a fill.
+            var fills = Enumerable.Range(0, 2 * DiskMapPalette.Hues).Select(palette.Fill).ToList();
+            Assert.Equal(fills.Count, fills.Distinct().Count());
+            foreach (var fill in fills.Concat(new[] { palette.Neutral, palette.Highlight }))
             {
-                for (var depth = 0; depth < 6; depth++)
-                {
-                    for (var sibling = 0; sibling < 3; sibling++)
-                    {
-                        var ratio = DiskMapPalette.Contrast(palette.Fill(hue, depth, sibling), palette.Text);
-                        Assert.True(ratio >= 4.5, name + " hue " + hue + " depth " + depth + ": " + ratio.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + ":1");
-                    }
-                }
-                // Deeper folders are lighter: closer to the card than their top folder.
-                Assert.True(Distance(palette.Fill(hue, 2, 0), palette.Surface) < Distance(palette.Fill(hue, 0, 0), palette.Surface));
+                var ratio = DiskMapPalette.Contrast(fill, palette.Text);
+                Assert.True(ratio >= 4.5, name + " " + fill + ": " + ratio.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + ":1");
             }
-            Assert.True(DiskMapPalette.Contrast(palette.Neutral, palette.Text) >= 4.5);
-            // Files are grey, apart from every folder colour.
+            // A dimmed tile carries muted text, still readable.
+            Assert.True(DiskMapPalette.Contrast(palette.Dimmed, palette.Muted) >= 4.5);
+            // Files are grey, apart from every folder colour; a chosen file is a clearly darker grey.
             Assert.DoesNotContain(palette.Neutral, fills);
+            Assert.DoesNotContain(palette.Highlight, fills);
+            Assert.True(Distance(palette.Highlight, palette.Neutral) >= 90, name + ": chosen " + palette.Highlight + " against " + palette.Neutral);
+            Assert.True(Distance(palette.Dimmed, palette.Surface) < Distance(palette.Neutral, palette.Surface));
             Assert.IsType<LinearGradientBrush>(palette.Hatched());
         });
     }
@@ -209,8 +176,13 @@ public class DiskViewTests
             var theme = new ResourceDictionary { Source = new Uri("pack://application:,,,/EndpointToolbelt;component/Ui/Themes/HighContrast.xaml", UriKind.Absolute) };
             var palette = DiskMapPalette.From(key => theme.Contains(key) ? theme[key] : null, highContrast: true);
             Assert.True(palette.Plain);
-            Assert.Equal(SystemColors.WindowColor, palette.Fill(3, 1, 1));
+            Assert.Equal(SystemColors.WindowColor, palette.Fill(3));
             Assert.Equal(SystemColors.WindowColor, palette.Neutral);
+            Assert.Equal(SystemColors.WindowColor, palette.Highlight);
+            Assert.Equal(SystemColors.WindowColor, palette.Dimmed);
+            // Readable in high contrast too: the text on a chosen tile, the muted text on a dimmed one.
+            Assert.True(DiskMapPalette.Contrast(palette.Highlight, palette.Text) >= 4.5);
+            Assert.True(DiskMapPalette.Contrast(palette.Dimmed, palette.Muted) >= 4.5);
             Assert.All(DiskMapPalette.Keys, k => Assert.Equal(SystemColors.WindowTextColor, ((SolidColorBrush)theme[k]).Color));
         });
     }
@@ -229,7 +201,7 @@ public class DiskViewTests
         Assert.Equal(4000, scan.NotReached);
 
         var tiles = DiskMap.Tiles(scan, scan.Root, measuring: true);
-        Assert.Equal(new[] { DiskTileKind.Rest, DiskTileKind.Folder, DiskTileKind.Files }, tiles.Select(t => t.Kind).ToArray());
+        Assert.Equal(new[] { DiskTileKind.Rest, DiskTileKind.Folder, DiskTileKind.File }, tiles.Select(t => t.Kind).ToArray());
         Assert.Equal(4000, tiles[0].Bytes);
         Assert.StartsWith("Not measured yet", tiles[0].Name);
         Assert.StartsWith("Used by Windows", DiskMap.Tiles(scan, scan.Root, measuring: false)[0].Name);

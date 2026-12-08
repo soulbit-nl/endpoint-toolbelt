@@ -489,6 +489,19 @@ public partial class MainWindow : Window
         AddHandler(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, new RoutedEventHandler(OnAnyButtonClick), handledEventsToo: true);
         PreviewMouseDown += (_, _) => _keyboardCues = false;
         PreviewStylusDown += (_, _) => _keyboardCues = false;
+        // Any input in the window (handled or not) tells the mascot someone is there: while nothing happens
+        // it grows impatient and then sleepy at rest, and input wakes it.
+        // WPF also raises a move without one after a layout change: only a new position counts.
+        AddHandler(PreviewMouseMoveEvent, new MouseEventHandler((_, e) =>
+        {
+            var at = e.GetPosition(this);
+            if (at == _lastMousePoint) { return; }
+            _lastMousePoint = at;
+            Mascot.NoteInput();
+        }), handledEventsToo: true);
+        AddHandler(PreviewMouseDownEvent, new MouseButtonEventHandler((_, _) => Mascot.NoteInput()), handledEventsToo: true);
+        AddHandler(PreviewMouseWheelEvent, new MouseWheelEventHandler((_, _) => Mascot.NoteInput()), handledEventsToo: true);
+        AddHandler(PreviewKeyDownEvent, new KeyEventHandler((_, _) => Mascot.NoteInput()), handledEventsToo: true);
         _remediesPath = UserFiles.RemediesFile();
         _remedies = RemedyStore.Load(_remediesPath, _remedyUser, DateTime.UtcNow);
         foreach (var button in _actionButtons.Keys) { _helpTexts[button] = AutomationProperties.GetHelpText(button); }
@@ -4985,6 +4998,9 @@ public partial class MainWindow : Window
 
     private bool HelpersAllowed => HelperRules.Visible(_highContrast);
 
+    // Where the mouse last moved in the window: a move to the same place is no input for the mascot.
+    private Point _lastMousePoint = new(double.NaN, double.NaN);
+
     // The window is shown, as a test sets it (a test's window is never shown); null reads IsVisible.
     internal bool? WindowShownOverride { get; set; }
 
@@ -5673,8 +5689,6 @@ public partial class MainWindow : Window
     // By full path: a bare name would also be looked up in the current folder.
     private static readonly string ExplorerPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
 
-    private void OnClose(object sender, RoutedEventArgs e) => Close();
-
     /// <summary>About: the version, a newer one when the feed named it, and the check box for the start-up notice.</summary>
     private void OnAbout(object sender, RoutedEventArgs e)
     {
@@ -5687,7 +5701,7 @@ public partial class MainWindow : Window
         // policy switched the check off. The same request as at start-up; its answer is kept as one.
         var chosen = MessageDialog.Show(this, AboutHeading, AboutBody(_version, on ? _update : null), AboutLinks, option, on,
             locked ? null : UpdateCheck.CheckNowButton, UpdateCheck.CheckingNow, locked ? null : CheckNowAsync,
-            "Release notes", UpdateCheck.ReleaseNotesUrl, () => _update != null);
+            "Release notes", UpdateCheck.ReleaseNotesUrl, () => _update != null, publisherLogo: true);
         if (option == null || chosen == on) { return; }
         _settings.UpdateCheckOn = chosen;
         _settings.Save(SettingsPath);

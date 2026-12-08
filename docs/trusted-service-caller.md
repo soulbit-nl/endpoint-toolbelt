@@ -211,7 +211,14 @@ ID (a local or Active Directory account) gets the device scope only (`userscope`
   `0x8A15xxxx` or the IME log's WinGet lines), `msi`, `msix` or `office`; a caller that ignores it
   reads the record as before. For `store` and `msi`, `codemeaning` (the code in words from the shared table),
   `codestep`, `codesupport` and, for `store`, `codenext` (`connectivity`, `retry`, `it`,
-  `restart`, `wait` or `none`).
+  `restart`, `wait` or `none`). For a `PACKAGING` app it adds `rules` (each detection rule
+  checked on the device in one sentence, one per line, at most 10, each at most 300 characters),
+  `rulesresult` (each rule's result in the same order: `pass`, `fail` or `notChecked`, comma-separated),
+  `rulesutc` (when the IME logged the rule list, UTC), `rulestotal` (the app's number of rules),
+  `rulesproblem` (why no rule was checked; empty when they were) and `quickstop` (the seconds from
+  the install's start to its success when that was at most 5 and nothing any rule looks for
+  exists, not even the key or folder of a registry or file rule; null otherwise). These go to the caller of this action only, never into the device
+  diagnosis.
 - `app-diagnosis` with `kind` `msi`, one per MSI line-of-business app the MDM stack recorded
   (EnterpriseDesktopAppManagement) for the device or the caller (other users only counted), after
   the IME's apps: `app` (the MSI product code, lower case, without braces; not an Intune app ID),

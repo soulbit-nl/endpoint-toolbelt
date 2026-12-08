@@ -36,7 +36,10 @@ internal enum DiskTileKind
     /// <summary>A folder that was read.</summary>
     Folder,
 
-    /// <summary>The files directly in the folder shown.</summary>
+    /// <summary>One of the scan's largest files, directly in the folder shown.</summary>
+    File,
+
+    /// <summary>The files directly in the folder shown that have no tile of their own (all of them while the scan runs).</summary>
     Files,
 
     /// <summary>A folder the user cannot open: its size only, its contents unknown.</summary>
@@ -53,6 +56,78 @@ internal sealed class DiskTile
     public DiskTileKind Kind { get; set; }
     public long Bytes { get; set; }
     public string Name { get; set; }
+
+    /// <summary>The file of a <see cref="DiskTileKind.File"/> tile; null for any other.</summary>
+    public DiskFile File { get; set; }
+
+    /// <summary>How many files the tile stands for: 1 for a file, the folder's other files for the files tile, 0 otherwise.</summary>
+    public long Count { get; set; }
+
+    /// <summary>How the map marks the tile when it is drawn: chosen, dimmed, or neither.</summary>
+    public DiskTileMark Mark { get; set; }
+
+    /// <summary>The tile's own fill, when it is not marked; set when it is drawn.</summary>
+    public Brush Fill { get; set; }
+
+    /// <summary>The tile's tooltip, without what a mark adds; set when it is drawn.</summary>
+    public string Tip { get; set; }
+}
+
+/// <summary>How a tile is marked by what is chosen in Largest files or File types.</summary>
+internal enum DiskTileMark
+{
+    /// <summary>Drawn in its own colour.</summary>
+    None,
+
+    /// <summary>The file chosen in Largest files, or a file of the type chosen in File types: darker, with an outline.</summary>
+    Chosen,
+
+    /// <summary>Left out by the file type chosen: a faint fill and muted text.</summary>
+    Dimmed,
+}
+
+/// <summary>
+/// The scan's largest files by the folder they are in, so the treemap can give each of them a tile
+/// of its own. Made from the list the scan keeps anyway: no file is kept for this alone.
+/// </summary>
+internal sealed class DiskKeptFiles
+{
+    private static readonly IReadOnlyList<DiskFile> None = Array.Empty<DiskFile>();
+    private readonly Dictionary<string, List<DiskFile>> _byFolder = new(StringComparer.OrdinalIgnoreCase);
+
+    public DiskKeptFiles(IEnumerable<DiskFile> files)
+    {
+        foreach (var file in files ?? Enumerable.Empty<DiskFile>())
+        {
+            if (file?.Path == null) { continue; }
+            var key = Key(file.Folder);
+            if (!_byFolder.TryGetValue(key, out var list)) { _byFolder[key] = list = new List<DiskFile>(); }
+            list.Add(file);
+        }
+    }
+
+    /// <summary>The kept files directly in <paramref name="folder"/>.</summary>
+    public IReadOnlyList<DiskFile> In(DiskNode folder) => folder != null && _byFolder.TryGetValue(Key(folder.Path), out var list) ? list : None;
+
+    /// <summary>The folder of the tree below <paramref name="root"/> that holds <paramref name="file"/>; null when the tree has no such folder.</summary>
+    public static DiskNode FolderOf(DiskNode root, DiskFile file)
+    {
+        if (root == null || file?.Path == null) { return null; }
+        var top = Key(root.Path);
+        var folder = Key(file.Folder);
+        if (string.Equals(folder, top, StringComparison.OrdinalIgnoreCase)) { return root; }
+        if (!folder.StartsWith(top + "\\", StringComparison.OrdinalIgnoreCase)) { return null; }
+        var node = root;
+        foreach (var name in folder.Substring(top.Length + 1).Split('\\'))
+        {
+            node = node.Folders.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (node == null) { return null; }
+        }
+        return node;
+    }
+
+    // A drive's top ends in a backslash, any other folder does not: compared without it.
+    private static string Key(string path) => (path ?? "").TrimEnd('\\');
 }
 
 /// <summary>The treemap's tiles and colours, apart from drawing them.</summary>
@@ -62,19 +137,24 @@ internal static class DiskMap
     public const string NotCountedYet = "Not counted yet";
 
     /// <summary>
-    /// The tiles of one folder, the largest first: its folders with a size, its own files as one
-    /// tile, and at the top of a drive scan the used space the scan did not reach, so a drive whose
-    /// closed folders are not measured yet is not drawn as if one folder filled it.
+    /// The tiles of one folder of a finished scan, the largest first: its folders with a size, each
+    /// of its files among the scan's largest files, its other files as one tile, and at the top of a
+    /// drive scan the used space the scan did not reach, so a drive whose closed folders are not
+    /// measured yet is not drawn as if one folder filled it. <paramref name="kept"/> is the scan's
+    /// largest files by folder, made once per scan; null makes it from the scan.
     /// </summary>
-    public static List<DiskTile> Tiles(DiskScan scan, DiskNode folder, bool measuring) =>
-        scan == null ? new List<DiskTile>() : Tiles(scan.Root, folder, scan.NotReached, measuring ? "Not measured yet, or used by Windows" : "Used by Windows or not reached");
+    public static List<DiskTile> Tiles(DiskScan scan, DiskNode folder, bool measuring, DiskKeptFiles kept = null) =>
+        scan == null ? new List<DiskTile>() : Tiles(scan.Root, folder, scan.NotReached, measuring ? "Not measured yet, or used by Windows" : "Used by Windows or not reached",
+            (kept ?? new DiskKeptFiles(scan.Largest)).In(folder));
 
     /// <summary>
     /// The tiles of one folder of a tree (also of one that is still being counted: each size is
     /// read once), the largest first; at the top, <paramref name="rest"/> bytes as a striped tile
-    /// named <paramref name="restName"/>.
+    /// named <paramref name="restName"/>. Each of <paramref name="files"/> (files directly in the
+    /// folder) gets a tile of its own and the folder's other files share one, so the file tiles
+    /// add up to the folder's own files in count and size; without them all its files share one.
     /// </summary>
-    public static List<DiskTile> Tiles(DiskNode root, DiskNode folder, long rest, string restName)
+    public static List<DiskTile> Tiles(DiskNode root, DiskNode folder, long rest, string restName, IReadOnlyList<DiskFile> files = null)
     {
         var tiles = new List<DiskTile>();
         if (root == null || folder == null) { return tiles; }
@@ -87,8 +167,22 @@ internal static class DiskMap
         // A folder's own files count once its own list is read (until then they are 0).
         if (folder.Listed || folder.Finished)
         {
-            var files = folder.OwnFilesAllocated;
-            if (files > 0) { tiles.Add(new DiskTile { Node = folder, Bytes = files, Name = Words.Count(folder.OwnFileCount, "file"), Kind = DiskTileKind.Files }); }
+            var bytes = folder.OwnFilesAllocated;
+            long count = folder.OwnFileCount;
+            var own = 0;
+            foreach (var file in files ?? Array.Empty<DiskFile>())
+            {
+                // Never more than the folder holds: a tile of its own takes its size and count from the folder's files.
+                if (file.Allocated <= 0 || file.Allocated > bytes || count <= 0) { continue; }
+                tiles.Add(new DiskTile { Node = folder, File = file, Bytes = file.Allocated, Count = 1, Name = file.Name, Kind = DiskTileKind.File });
+                bytes -= file.Allocated;
+                count--;
+                own++;
+            }
+            if (bytes > 0 && count > 0)
+            {
+                tiles.Add(new DiskTile { Node = folder, Bytes = bytes, Count = count, Name = own > 0 ? Words.Count(count, "smaller file") : Words.Count(count, "file"), Kind = DiskTileKind.Files });
+            }
         }
         if (ReferenceEquals(folder, root) && rest > 0)
         {
@@ -105,57 +199,14 @@ internal static class DiskMap
     /// the size grows, so it is not read again after the tiles were made.
     /// </summary>
     public static double Whole(long folderSize, IEnumerable<DiskTile> tiles) => Math.Max(tiles.Sum(t => (double)t.Bytes), folderSize);
-
-    /// <summary>The folder directly below the scan's top that holds <paramref name="node"/>; the node itself when it is one; null for the top.</summary>
-    public static DiskNode TopOf(DiskNode node, DiskNode root)
-    {
-        if (node == null || ReferenceEquals(node, root)) { return null; }
-        while (node.Parent != null && !ReferenceEquals(node.Parent, root)) { node = node.Parent; }
-        return ReferenceEquals(node.Parent, root) ? node : null;
-    }
-
-    /// <summary>How many folders <paramref name="node"/> lies below the scan's top folder that holds it (0 for that folder).</summary>
-    public static int Depth(DiskNode node, DiskNode root)
-    {
-        var depth = 0;
-        for (var up = node; up?.Parent != null && !ReferenceEquals(up.Parent, root); up = up.Parent) { depth++; }
-        return depth;
-    }
 }
 
 /// <summary>
-/// Each folder directly below the scan's top keeps one colour for the whole scan, so its folders
-/// keep that colour when the map goes into them. The largest folders take the first colours.
-/// </summary>
-internal sealed class DiskMapHues
-{
-    private readonly Dictionary<DiskNode, int> _hues = new();
-    private int _next;
-
-    /// <summary>Gives the folders their colours in this order, those that have none yet.</summary>
-    public void Assign(IEnumerable<DiskNode> tops)
-    {
-        foreach (var top in tops) { Of(top); }
-    }
-
-    /// <summary>The colour number (0 to <see cref="DiskMapPalette.Hues"/> - 1) of a folder below the top.</summary>
-    public int Of(DiskNode top)
-    {
-        if (top == null) { return 0; }
-        if (!_hues.TryGetValue(top, out var hue))
-        {
-            hue = _next++ % DiskMapPalette.Hues;
-            _hues[top] = hue;
-        }
-        return hue;
-    }
-}
-
-/// <summary>
-/// The treemap's colours from the theme: one of eight colours per folder below the top, mixed into
-/// the card's colour just enough that the text on the tile stays readable (4.5:1), a little lighter
-/// for each level deeper; grey for files, grey stripes for what is closed or not reached. High
-/// contrast draws borders only, in the system's colours.
+/// The treemap's colours from the theme: the folders shown take the eight colours in size order
+/// (again a little lighter from the ninth on), at every level, mixed into the card's colour just
+/// enough that the text on the tile stays readable (4.5:1); grey for files, a darker grey for the
+/// files chosen, grey stripes for what is closed or not reached, and a faint fill for what a chosen
+/// file type leaves out. High contrast draws borders only, in the system's colours.
 /// </summary>
 internal sealed class DiskMapPalette
 {
@@ -195,17 +246,24 @@ internal sealed class DiskMapPalette
         return new DiskMapPalette(hues, surface, text, muted, highContrast);
     }
 
-    /// <summary>The fill of a folder's tile: its top folder's colour, lighter for each level deeper and a shade apart from its neighbour.</summary>
-    public Color Fill(int hue, int depth, int sibling)
+    /// <summary>The fill of the folder tile at <paramref name="order"/> (0 for the largest) among the folders shown.</summary>
+    public Color Fill(int order)
     {
         if (Plain) { return Surface; }
-        hue = ((hue % Hues) + Hues) % Hues;
-        var strength = _strength[hue] * (1 - 0.14 * Math.Min(Math.Max(depth, 0), 4)) * (1 - 0.12 * (Math.Max(sibling, 0) % 2));
+        order = Math.Max(order, 0);
+        var hue = order % Hues;
+        var strength = _strength[hue] * (1 - 0.18 * ((order / Hues) % 2));
         return Mix(Surface, _hues[hue], strength);
     }
 
     /// <summary>The fill of a files tile: a quiet grey.</summary>
     public Color Neutral => Plain ? Surface : Mix(Surface, Muted, 0.22);
+
+    /// <summary>The fill of a file chosen in Largest files or of the chosen file type: a darker grey than the other files, with the text still at 4.5:1.</summary>
+    public Color Highlight => Plain ? Surface : Mix(Surface, Text, Strongest(Text, Surface, Text));
+
+    /// <summary>The fill of a tile a chosen file type leaves out: almost the card itself, under muted text.</summary>
+    public Color Dimmed => Plain ? Surface : Mix(Surface, Muted, 0.06);
 
     /// <summary>The fill of a closed or not reached tile: grey stripes, so it reads as unknown, not as a folder.</summary>
     public Brush Hatched()

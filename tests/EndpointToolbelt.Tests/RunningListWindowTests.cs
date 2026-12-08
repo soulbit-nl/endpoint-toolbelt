@@ -233,10 +233,9 @@ public class RunningListWindowTests
             Assert.Null(window.FindName("RunningPanel"));
             Assert.Null(window.FindName("RunningHeading"));
             var runs = MainWindowPagesTests.Get<Button>(window, "RunsButton");
-            // In the footer line, before About and Close, hidden while the list is empty.
+            // In the footer line, before About, hidden while the list is empty.
             var line = (Grid)runs.Parent;
             Assert.Same(line, MainWindowPagesTests.Get<Button>(window, "AboutButton").Parent);
-            Assert.Same(line, MainWindowPagesTests.Get<Button>(window, "CloseButton").Parent);
             Assert.True(line.Children.IndexOf(runs) < line.Children.IndexOf(MainWindowPagesTests.Get<Button>(window, "AboutButton")));
             Assert.Equal(Visibility.Collapsed, runs.Visibility);
             Assert.Equal(System.Windows.Automation.AutomationLiveSetting.Polite, System.Windows.Automation.AutomationProperties.GetLiveSetting(runs));

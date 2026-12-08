@@ -394,7 +394,7 @@ public static class HtmlReport
     }
 
     /// <summary>The state shown for an app: after a remedy what the check after it found, else the observed state.</summary>
-    private static string StatusWord(AppFinding finding) => finding.AfterRemedy is PostCheckState state ? PostCheck.Word(state) : AppDecisions.Word(finding);
+    private static string StatusWord(AppFinding finding) => PostCheck.Word(finding);
 
     private static string Where(AppFinding finding)
     {

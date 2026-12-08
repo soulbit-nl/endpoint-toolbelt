@@ -387,7 +387,8 @@
                         <TextBlock Grid.Column="2" Text="Size on disk" Style="{StaticResource ColumnHeader}" HorizontalAlignment="Right" />
                         <TextBlock Grid.Column="3" Text="Share" ToolTip="Share of the used space" Style="{StaticResource ColumnHeader}" Margin="10,0,0,0" />
                     </Grid>
-                    <ListBox x:Name="TypesList" Grid.Row="1" Style="{StaticResource DiskList}" ItemTemplate="{StaticResource TypeRow}" AutomationProperties.Name="File types" />
+                    <ListBox x:Name="TypesList" Grid.Row="1" Style="{StaticResource DiskList}" ItemTemplate="{StaticResource TypeRow}"
+                             SelectionChanged="OnTypeSelection" AutomationProperties.Name="File types" />
                 </Grid>
                 <Grid x:Name="MapView" Visibility="Collapsed">
                     <Grid.RowDefinitions>

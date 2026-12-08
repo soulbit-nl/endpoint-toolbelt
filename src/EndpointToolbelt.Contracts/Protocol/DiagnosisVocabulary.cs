@@ -127,6 +127,77 @@ public static class DiagnosisIssueStates
     public static readonly IReadOnlyList<string> All = new[] { Failing, LastFailedStateUnknown, Waiting, InProgress, Resolved, ResolvedAfterStep };
 }
 
+/// <summary>The closed list of detection rule kinds (schema 1.2). Adding a kind is a minor schema change.</summary>
+public static class DiagnosisDetectionRuleKinds
+{
+    public const string Registry = "registry";
+    public const string File = "file";
+    public const string Msi = "msi";
+    public const string Script = "script";
+
+    /// <summary>A rule type this version does not know.</summary>
+    public const string Other = "other";
+
+    public static readonly IReadOnlyList<string> All = new[] { Registry, File, Msi, Script, Other };
+}
+
+/// <summary>The closed list of detection rule results (schema 1.2). Adding a result is a minor schema change.</summary>
+public static class DiagnosisDetectionRuleResults
+{
+    public const string Pass = "pass";
+    public const string Fail = "fail";
+    public const string NotChecked = "notChecked";
+
+    public static readonly IReadOnlyList<string> All = new[] { Pass, Fail, NotChecked };
+}
+
+/// <summary>The bounds of an issue's detection rules, and the cleaning they go through.</summary>
+public static class DiagnosisDetectionRuleBounds
+{
+    public const int MaxRules = 10;
+    public const int MaxNearMisses = 5;
+    public const int MaxText = DiagnosisAreaBounds.MaxText;
+
+    /// <summary>
+    /// The rules within bounds: at most <see cref="MaxRules"/>, kinds and results from the closed
+    /// lists (an unknown kind becomes other, a rule with an unknown result or an index outside 1 to
+    /// <see cref="MaxRules"/> is left out), every text
+    /// cleaned and cut to <see cref="MaxText"/> characters; null when none is left.
+    /// </summary>
+    public static List<DiagnosisDetectionRule> Clean(IEnumerable<DiagnosisDetectionRule> rules)
+    {
+        var clean = new List<DiagnosisDetectionRule>();
+        foreach (var rule in rules ?? Array.Empty<DiagnosisDetectionRule>())
+        {
+            if (clean.Count >= MaxRules) break;
+            if (rule == null || rule.Index < 1 || rule.Index > MaxRules || !Contains(DiagnosisDetectionRuleResults.All, rule.Result)) continue;
+            var near = new List<string>();
+            foreach (var name in rule.NearMisses ?? new List<string>())
+            {
+                if (near.Count >= MaxNearMisses) break;
+                var text = DiagnosisAreaBounds.Clean(name);
+                if (text.Length > 0) near.Add(text);
+            }
+            clean.Add(new DiagnosisDetectionRule
+            {
+                Index = rule.Index,
+                Kind = Contains(DiagnosisDetectionRuleKinds.All, rule.Kind) ? rule.Kind : DiagnosisDetectionRuleKinds.Other,
+                What = DiagnosisAreaBounds.Clean(rule.What),
+                Result = rule.Result,
+                Found = DiagnosisAreaBounds.Clean(rule.Found),
+                NearMisses = near,
+            });
+        }
+        return clean.Count == 0 ? null : clean;
+    }
+
+    private static bool Contains(IReadOnlyList<string> list, string value)
+    {
+        foreach (var item in list) { if (string.Equals(item, value, StringComparison.Ordinal)) return true; }
+        return false;
+    }
+}
+
 /// <summary>The kinds of a next step. Adding a kind is a minor schema change.</summary>
 public static class DiagnosisNextKinds
 {

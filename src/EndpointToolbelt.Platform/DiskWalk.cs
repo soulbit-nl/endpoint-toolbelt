@@ -102,6 +102,22 @@ namespace EndpointToolbelt.Platform
 
         private const int FileAttributeTagInfoClass = 9;
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct FileStandardInfo
+        {
+            public long AllocationSize;
+            public long EndOfFile;
+            public uint NumberOfLinks;
+            [MarshalAs(UnmanagedType.U1)] public bool DeletePending;
+            [MarshalAs(UnmanagedType.U1)] public bool Directory;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int infoClass, out FileStandardInfo info, uint size);
+
+        private const int FileStandardInfoClass = 1;
+
         private const uint FileListDirectory = 0x1;
         private const uint FileReadAttributes = 0x80;
         private const uint ReadControl = 0x20000;
@@ -112,6 +128,8 @@ namespace EndpointToolbelt.Platform
         private const uint FlagBackupSemantics = 0x02000000;
         private const uint FlagOpenReparsePoint = 0x00200000;
         private const uint FileDirectoryFile = 0x1;
+        private const uint FileNonDirectoryFile = 0x40;
+        private const uint FileReadData = 0x1;
         private const uint FileSynchronousIoNonAlert = 0x20;
         private const uint FileOpenReparsePoint = 0x00200000;
         private const uint ObjCaseInsensitive = 0x40;
@@ -165,6 +183,32 @@ namespace EndpointToolbelt.Platform
         /// reason when it cannot be opened (no right to list it, gone, or a link after all).
         /// </summary>
         public static SafeFileHandle OpenChild(SafeFileHandle parent, string name, bool readSecurity, out DiskWalkRefusal refusal)
+            => Open(parent, name, Access(readSecurity), FileDirectoryFile | FileSynchronousIoNonAlert | FileOpenReparsePoint, out refusal);
+
+        /// <summary>
+        /// Opens a file (not a folder) relative to its parent folder's handle for reading its data,
+        /// never through a link: the name is not reparsed, a reparse point is opened as itself and then
+        /// refused, so a file swapped for a link after the parent was listed is never followed. A file
+        /// with more than one hard link is refused too. Null
+        /// with the reason when it cannot be opened.
+        /// </summary>
+        public static SafeFileHandle OpenChildFile(SafeFileHandle parent, string name, out DiskWalkRefusal refusal)
+        {
+            var handle = Open(parent, name, FileReadData | FileReadAttributes | Synchronize, FileNonDirectoryFile | FileSynchronousIoNonAlert | FileOpenReparsePoint, out refusal);
+            if (handle == null) { return null; }
+            if (!GetFileInformationByHandleEx(handle, FileAttributeTagInfoClass, out FileAttributeTagInfo info, (uint)Marshal.SizeOf<FileAttributeTagInfo>())
+                || (info.FileAttributes & (AttributeDirectory | AttributeReparsePoint)) != 0
+                || !GetFileInformationByHandleEx(handle, FileStandardInfoClass, out FileStandardInfo standard, (uint)Marshal.SizeOf<FileStandardInfo>())
+                || standard.NumberOfLinks != 1)
+            {
+                handle.Dispose();
+                refusal = DiskWalkRefusal.Link;
+                return null;
+            }
+            return handle;
+        }
+
+        private static SafeFileHandle Open(SafeFileHandle parent, string name, uint access, uint options, out DiskWalkRefusal refusal)
         {
             if (parent == null || parent.IsInvalid) { throw new ArgumentException("The parent folder is not open.", nameof(parent)); }
             if (string.IsNullOrEmpty(name) || name.IndexOf('\\') >= 0 || name.IndexOf('/') >= 0 || name == "." || name == "..")
@@ -184,8 +228,8 @@ namespace EndpointToolbelt.Platform
                     ObjectName = unicodePointer,
                     Attributes = ObjCaseInsensitive | ObjDontReparse,
                 };
-                var status = NtCreateFile(out var raw, Access(readSecurity), ref attributes, out _, IntPtr.Zero, 0, ShareAll, FileOpen,
-                    FileDirectoryFile | FileSynchronousIoNonAlert | FileOpenReparsePoint, IntPtr.Zero, 0);
+                var status = NtCreateFile(out var raw, access, ref attributes, out _, IntPtr.Zero, 0, ShareAll, FileOpen,
+                    options, IntPtr.Zero, 0);
                 GC.KeepAlive(parent);
                 if (status >= 0)
                 {
@@ -269,7 +313,7 @@ namespace EndpointToolbelt.Platform
         /// </summary>
         public static bool IsPlainFolder(SafeFileHandle folder)
         {
-            if (folder == null || folder.IsInvalid || !GetFileInformationByHandleEx(folder, FileAttributeTagInfoClass, out var info, (uint)Marshal.SizeOf<FileAttributeTagInfo>()))
+            if (folder == null || folder.IsInvalid || !GetFileInformationByHandleEx(folder, FileAttributeTagInfoClass, out FileAttributeTagInfo info, (uint)Marshal.SizeOf<FileAttributeTagInfo>()))
             {
                 return false;
             }

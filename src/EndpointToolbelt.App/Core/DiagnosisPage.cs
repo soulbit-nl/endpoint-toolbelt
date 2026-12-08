@@ -159,6 +159,7 @@ public static class DiagnosisPage
                     .Append("</span></td><td>").Append(HtmlReport.E(Subject(issue))).Append("<span class=\"sup\">").Append(HtmlReport.E(IssueType(issue.Type))).Append("</span></td><td>");
                 var details = IssueDetails(issue);
                 html.Append(HtmlReport.E(details.Length == 0 ? "-" : details));
+                foreach (var rule in RuleLines(issue, zone)) { html.Append("<span class=\"sup\">").Append(HtmlReport.E(rule)).Append("</span>"); }
                 var next = NextStep(issue.Next);
                 if (next.Length > 0) { html.Append("<span class=\"sup\">Next step: ").Append(HtmlReport.E(next)).Append("</span>"); }
                 html.Append("</td><td>").Append(HtmlReport.E(string.IsNullOrEmpty(issue.FirstFailureUtc) ? "-" : When(issue.FirstFailureUtc, zone)))
@@ -241,6 +242,7 @@ public static class DiagnosisPage
             text.Append('[').Append(StateWord(issue.State)).Append("] ").Append(IssueType(issue.Type)).Append(": ").Append(Subject(issue)).Append("\r\n");
             var details = IssueDetails(issue);
             if (details.Length > 0) { text.Append("  ").Append(details).Append("\r\n"); }
+            foreach (var rule in RuleLines(issue, zone)) { text.Append("  ").Append(rule).Append("\r\n"); }
             if (!string.IsNullOrEmpty(issue.FirstFailureUtc) || !string.IsNullOrEmpty(issue.LastFailureUtc))
             {
                 text.Append("  First seen: ").Append(string.IsNullOrEmpty(issue.FirstFailureUtc) ? "-" : When(issue.FirstFailureUtc, zone))
@@ -421,6 +423,26 @@ public static class DiagnosisPage
         if (Clean(issue.PackageFamilyName) is { Length: > 0 } family) { parts.Add("Package family name: " + family); }
         if (issue.ExitCode.HasValue) { parts.Add("Exit code: " + issue.ExitCode.Value.ToString(CultureInfo.InvariantCulture)); }
         return string.Join("; ", parts);
+    }
+
+    /// <summary>
+    /// An app's checked detection rules, one line each ("Rule 2 fails (registry): ...: the key does
+    /// not exist; similar: ..."), bounded and cleaned again, after a line with the time of the rule list.
+    /// </summary>
+    internal static List<string> RuleLines(DiagnosisIssue issue, TimeZoneInfo zone)
+    {
+        var lines = new List<string>();
+        var rules = DiagnosisDetectionRuleBounds.Clean(issue?.DetectionRules);
+        if (rules == null) { return lines; }
+        lines.Add("Detection rules checked on this device" + (string.IsNullOrEmpty(issue.DetectionRulesUtc) ? "" : ", rule list of " + When(issue.DetectionRulesUtc, zone)) + ":");
+        foreach (var rule in rules)
+        {
+            var result = rule.Result switch { DiagnosisDetectionRuleResults.Pass => "passes", DiagnosisDetectionRuleResults.Fail => "fails", _ => "not checked" };
+            var line = "Rule " + rule.Index.ToString(CultureInfo.InvariantCulture) + " " + result + " (" + rule.Kind + "): " + Dash(rule.What) + ": " + Dash(rule.Found);
+            if (rule.NearMisses.Count > 0) { line += "; similar: " + string.Join(", ", rule.NearMisses); }
+            lines.Add(line);
+        }
+        return lines;
     }
 
     private static string Evidence(DiagnosisArea area) =>

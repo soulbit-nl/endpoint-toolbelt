@@ -18,6 +18,9 @@
         </DockPanel>
         <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
             <StackPanel>
+                <!-- The publisher's logo, in About only, in the version for the window's ground. -->
+                <Image x:Name="PublisherLogo" Visibility="Collapsed" Width="150" HorizontalAlignment="Left" Margin="0,0,0,14"
+                       RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.AutomationId="PublisherLogo" />
                 <TextBlock x:Name="HeadingText" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,10" />
                 <TextBlock x:Name="BodyText" TextWrapping="Wrap" />
                 <!-- One option of the dialog's own (About: the check for new versions at start-up). WPF's own

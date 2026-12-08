@@ -914,7 +914,7 @@ public class SupportPackage
         try
         {
             var notes = new DiagnosisReadNotes();
-            var analysis = DeviceDiagnosis.Read(Run, _appState, Guid.NewGuid().ToString("N"), notes: notes, forPackage: true);
+            var analysis = DeviceDiagnosis.Read(Run, _appState, Guid.NewGuid().ToString("N"), notes: notes, forPackage: true, ruleChecks: RuleChecks());
             // Each part on its own: a part that fails is left out and named, and the rest stays.
             var known = (missingSoFar ?? Array.Empty<string>()).ToList();
             if (_tablesRead)
@@ -952,6 +952,27 @@ public class SupportPackage
             missing.Add("diagnosis/analysis.json");
         }
         return missing;
+    }
+
+    /// <summary>
+    /// The detection rules of each app that installed but is not detected, checked read-only on this
+    /// device; empty when there is none or the check fails (the analysis is written without them).
+    /// </summary>
+    protected virtual IReadOnlyDictionary<string, DetectionCheck> RuleChecks()
+    {
+        try
+        {
+            var packaging = (_appState?.Rows ?? new List<AppStateRow>()).Where(r => r.Verdict == "PACKAGING")
+                .Select(r => (r.AppId, r.Revision)).Distinct().ToList();
+            if (packaging.Count == 0) return null;
+            var scripts = ImeLog.DetectionRuns(Run, packaging.Select(p => p.AppId).Distinct(StringComparer.Ordinal));
+            return DetectionRules.CheckApps(Run, packaging, scripts);
+        }
+        catch (Exception ex)
+        {
+            Run.Log("The detection rules could not be checked: " + ex.Message, LogSeverity.Warning);
+            return null;
+        }
     }
 
     /// <summary>The state tables whose failures become issues of the analysis, each with the part's name in "missing".</summary>

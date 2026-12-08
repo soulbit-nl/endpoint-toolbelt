@@ -70,7 +70,7 @@ public class ReportPageTests
         Assert.DoesNotContain(ProductInfo.NameWithPublisher, page);
         // The panel about the page: what made it, copyright, the licence folded with its full text, the third-party note and the trademarks.
         // It opens with the product's name and the publisher's mark ("Endpoint Toolbelt by" and the logo), then what made the page.
-        Assert.Contains("<section class=\"panel about\" id=\"about\">\r\n<h2>About this page</h2>\r\n<p class=\"by\"><b>Endpoint Toolbelt</b> by " + PublisherMark.Html(30, live: true) + "</p>\r\n"
+        Assert.Contains("<section class=\"panel about\" id=\"about\">\r\n<h2>About this page</h2>\r\n<p class=\"by\"><b>Endpoint Toolbelt</b> by " + PublisherMark.Html(60) + "</p>\r\n"
             + "<p>Made by Endpoint Toolbelt 1.2.3. " + ProductInfo.Description + ".</p>", page);
         Assert.Contains("<p>The page is one file: it runs no script and loads nothing from elsewhere.</p>", page);
         Assert.Contains("<h3 id=\"licences\">Licences and trademarks</h3>\r\n<p>Copyright (c) 2026 SoulBit Software B.V.</p>\r\n<p>Licensed under the MIT License.</p>", page);
@@ -107,22 +107,20 @@ public class ReportPageTests
         aside = aside.Substring(0, aside.IndexOf("</aside>", StringComparison.Ordinal));
         // The product's name is at the top of the side bar already: its foot holds only the About link and the version.
         Assert.EndsWith("</ul></nav>\r\n<div class=\"made\"><a href=\"#about\">About</a><p class=\"ver\">Version 1.2.3</p></div>", aside);
-        Assert.DoesNotContain("bit-logo", aside);
+        Assert.DoesNotContain("class=\"mark\"", aside);
         Assert.DoesNotContain(" by", aside);
-        // The publisher's mark is once on the page, in the panel about the page.
-        Assert.Single(Regex.Matches(page, "<svg class=\"bit-logo", RegexOptions.None, Limit).Cast<Match>());
+        // The publisher's logo is once on the page, in the panel about the page: the drawing for a light ground and the one for a dark ground.
+        Assert.Single(Regex.Matches(page, "<span class=\"mark\">", RegexOptions.None, Limit).Cast<Match>());
         var about = page.Substring(page.IndexOf("<section class=\"panel about\"", StringComparison.Ordinal));
-        Assert.Contains("<p class=\"by\"><b>Endpoint Toolbelt</b> by <span class=\"mark\"><svg class=\"bit-logo live\"", about);
-        // The mark names the publisher for a screen reader; it is the wordmark, Bit and the square, and links nowhere.
-        var mark = PublisherMark.Html(30, live: true);
-        Assert.StartsWith("<span class=\"mark\"><svg class=\"bit-logo live\" viewBox=\"37 39.5 338.5 95.7\" height=\"30\" role=\"img\" aria-label=\"SoulBit Software\" focusable=\"false\">", mark);
-        Assert.Contains("<path class=\"bit-wm\" fill-rule=\"evenodd\" d=\"M66.92 134.67C", mark);
-        Assert.Contains("<rect x=\"16\" y=\"36\" width=\"88\" height=\"74\" rx=\"18\" fill=\"#ff914d\"/>", mark);
-        Assert.Contains("<g class=\"bit-hop\"><rect class=\"bit-grey\" x=\"-9\" y=\"-9\" width=\"18\" height=\"18\" rx=\"3.6\"/>", mark);
-        // Under the word, "Software" in small spaced capitals, right-aligned, in the quiet text colour; part of the picture's name, so hidden from a screen reader.
-        Assert.EndsWith("</svg><span class=\"software\" aria-hidden=\"true\">Software</span></span>", mark);
-        Assert.Contains(".mark .software{position:absolute;right:.15em;top:calc(100% + 3px);font-size:10px;font-weight:600;line-height:1;letter-spacing:.2em;margin-right:-.2em;text-transform:uppercase;color:var(--muted);", Style(page));
-        // Not a link and not a stop for the keyboard: the mark only plays again under the pointer.
+        Assert.Contains("<p class=\"by\"><b>Endpoint Toolbelt</b> by <span class=\"mark\"><svg class=\"on-light\"", about);
+        var mark = PublisherMark.Html(60);
+        Assert.StartsWith("<span class=\"mark\"><svg class=\"on-light\" viewBox=\"35.3 -18.2 350.9 190.8\" role=\"img\" aria-label=\"SoulBit Software\" height=\"60\" focusable=\"false\">", mark);
+        Assert.Contains("<svg class=\"on-dark\" viewBox=\"35.3 -18.2 350.9 190.8\" role=\"img\" aria-label=\"SoulBit Software\" height=\"60\" focusable=\"false\">", mark);
+        Assert.Equal(2, Regex.Matches(mark, "<svg ", RegexOptions.None, Limit).Count);
+        Assert.EndsWith("</svg></span>", mark);
+        // The light-ground drawing shows unless the browser uses dark colours; on paper always the light one.
+        Assert.Contains(PublisherMark.Style, Style(page));
+        // Not a link and not a stop for the keyboard.
         Assert.DoesNotContain("href", mark);
         Assert.DoesNotContain("tabindex", mark);
         // At the foot in a wide window; in a narrow one the side bar stands above the page and the block follows the section links, so it stays reachable.
@@ -176,65 +174,44 @@ public class ReportPageTests
         // The moving part is the logo's orange dot.
         Assert.Contains("fill=\"#FF914D\"", ReportPage.LogoShapes);
         Assert.Contains(".logo.live [fill='#FF914D']{animation:", page);
-        // The publisher's mark plays its story; never under reduced motion or on paper.
+        // The publisher's logo stands still: the page carries no movement for it.
         Assert.Contains(PublisherMark.Style, page);
-        Assert.Contains("@media (prefers-reduced-motion:reduce){.bit-logo,.bit-logo *{animation:none!important}}", page);
-        Assert.Contains("@media print{.bit-logo,.bit-logo *{animation:none!important}}", page);
+        Assert.DoesNotContain("bit-logo", page);
     }
 
     [Fact]
-    public void The_mark_plays_one_story_of_twenty_seconds_once_and_again_under_the_pointer_and_ends_at_rest()
+    public void The_logo_files_are_carried_unchanged_and_are_still_drawings_with_happy_eyes()
     {
-        var style = PublisherMark.Style;
-        var parts = PublisherMark.Story.Select(s => s.Part).ToList();
-        // The whole story: the thinking squares, the hop, the question mark, the check mark, the smile, the wink, the content end.
-        Assert.Equal(new[] { "hop", "body", "eyes", "look", "blink", "wink", "happy", "smile", "think1", "think2", "think3", "ask", "done" }, parts);
-        foreach (var (part, easing, frames) in PublisherMark.Story)
+        var folder = Path.Combine(EngineHarness.RepositoryRoot(), "src", "EndpointToolbelt.App", "Assets", "SoulBit");
+        foreach (var file in new[] { PublisherMark.OnLightFile, PublisherMark.OnDarkFile })
         {
-            // Two identical sets of keyframes: the first play, and the play under the pointer.
-            Assert.Contains("@keyframes bit-" + part + "{" + frames + "}", style);
-            Assert.Contains("@keyframes bit-" + part + "-again{" + frames + "}", style);
-            // Once, not over and over: played when the mark is shown, held at its end.
-            var once = "bit-" + part + " 20s " + easing + " both";
-            Assert.Contains(".bit-logo.live .bit-" + part + "{animation:" + once + "}", style);
-            // The pointer adds the second play, which starts from the beginning; the first stays in the list, so leaving the mark does not start it again.
-            Assert.Contains(".mark:hover .bit-logo.live .bit-" + part + "{animation:" + once + ",bit-" + part + "-again 20s " + easing + " both}", style);
-            Assert.StartsWith("0%", frames);
-            Assert.Contains("100%{", frames);
+            // The app carries the file byte for byte (the repository keeps it as binary, so no line ending changes it).
+            Assert.Equal(File.ReadAllBytes(Path.Combine(folder, file)), PublisherMark.FileBytes(file));
+            var svg = System.Text.Encoding.UTF8.GetString(PublisherMark.FileBytes(file));
+            // Drawn shapes only: no script, picture, font, style or movement.
+            foreach (var never in new[] { "<script", "<image", "<style", "<text", "@keyframes", "animation", "<animate", "href" }) { Assert.DoesNotContain(never, svg); }
+            Assert.Contains("aria-label=\"SoulBit Software\"", svg);
+            // Bit in the logo's orange with happy eyes (two arcs), no other face; the grey block is the dot on the i.
+            Assert.Contains("<rect x=\"16\" y=\"36\" width=\"88\" height=\"74\" rx=\"18\" fill=\"#ff914d\"/>", svg);
+            Assert.Contains("<path d=\"M36 56 Q42 47 48 56 M66 56 Q72 47 78 56\" fill=\"none\" stroke=\"#2f2f2f\"", svg);
+            Assert.Contains("transform=\"translate(325 52)\"", svg);
         }
-        Assert.DoesNotContain("infinite", style);
-        // Every movement of the mark is behind the "live" class.
-        var moving = Regex.Matches(style, @"([^{}]*)\{animation:bit-", RegexOptions.None, Limit).Cast<Match>().ToList();
-        Assert.Equal(2 * parts.Count, moving.Count);
-        Assert.All(moving, m => Assert.Contains(".bit-logo.live .bit-", m.Groups[1].Value));
-
-        // The story ends where the mark rests: the square on the i, Bit content and smiling, nothing else showing.
-        string Frames(string part) => PublisherMark.Story.Single(s => s.Part == part).Frames;
-        const string Dot = "transform:translate(325px,52px) rotate(0deg) scale(1.15)";
-        Assert.Contains(".bit-logo .bit-hop{" + Dot + "}", style);
-        Assert.StartsWith("0%,16%{" + Dot + "}", Frames("hop"));
-        Assert.EndsWith("71%,100%{" + Dot + "}", Frames("hop"));
-        Assert.Contains(".bit-logo .bit-eyes,.bit-logo .bit-wink,.bit-logo .bit-think,.bit-logo .bit-ask,.bit-logo .bit-done{opacity:0}", style);
-        foreach (var hidden in new[] { "eyes", "wink", "think1", "think2", "think3", "ask", "done" }) { Assert.Matches(@"100%\{opacity:0[;}]", Frames(hidden).Substring(Frames(hidden).LastIndexOf("100%", StringComparison.Ordinal))); }
-        foreach (var shown in new[] { "happy", "smile" }) { Assert.EndsWith("100%{opacity:1}", Frames(shown)); }
-        // The square carries the question mark (22 to 34 %) and then the check mark (36 to 46 %); it sits on Bit from 20 to 65 %.
-        Assert.Equal("0%,21.9%{opacity:0}22%,33.9%{opacity:1}34%,100%{opacity:0}", Frames("ask"));
-        Assert.Equal("0%,35.9%{opacity:0}36%,45.9%{opacity:1}46%,100%{opacity:0}", Frames("done"));
-        Assert.Contains("20%,46%{transform:translate(363px,-27px)", Frames("hop"));
-        Assert.Contains("56%,65%{transform:translate(363px,-27px)", Frames("hop"));
-        // The faces Bit's story needs, the thinking squares and the symbols are in the drawing.
-        foreach (var part in new[] { "bit-eyes", "bit-wink", "bit-happy", "bit-smile", "bit-think1", "bit-think2", "bit-think3", "bit-ask", "bit-done" }) { Assert.Contains(part + "\"", PublisherMark.Bit); }
-    }
-
-    [Theory]
-    [MemberData(nameof(Pages))]
-    public void The_mark_rests_when_printed_or_with_reduced_motion_because_no_rule_outside_live_moves_it(string which)
-    {
-        var style = Style(Page(which));
-        // Everything that moves the mark sits behind the "live" class, and both stops override every one of them.
-        Assert.DoesNotMatch(@"(?<!live )\.bit-[a-z0-9]+\{animation:", Regex.Replace(style, @"\.bit-logo,\.bit-logo \*\{animation:none!important\}", "", RegexOptions.None, Limit));
-        Assert.Contains("@media (prefers-reduced-motion:reduce){.bit-logo,.bit-logo *{animation:none!important}}", style);
-        Assert.Contains("@media print{.bit-logo,.bit-logo *{animation:none!important}}", style);
+        // About in the app shows the pictures of the same logo, one per ground, carried in the app as resources.
+        var project = File.ReadAllText(Path.Combine(EngineHarness.RepositoryRoot(), "src", "EndpointToolbelt.App", "EndpointToolbelt.App.csproj"));
+        foreach (var dark in new[] { false, true })
+        {
+            var picture = EndpointToolbelt.App.Ui.MessageDialog.PublisherLogoFile(dark);
+            Assert.Equal(dark ? "soulbit-logo-light-800.png" : "soulbit-logo-800.png", picture);
+            Assert.True(File.Exists(Path.Combine(folder, picture)), picture);
+            Assert.Contains(@"<Resource Include=""Assets\SoulBit\" + picture + @""" />", project);
+        }
+        // The page holds each drawing whole: everything after the file's own svg start tag, unchanged.
+        var html = PublisherMark.Html(60);
+        foreach (var file in new[] { PublisherMark.OnLightFile, PublisherMark.OnDarkFile })
+        {
+            var svg = System.Text.Encoding.UTF8.GetString(PublisherMark.FileBytes(file)).Trim();
+            Assert.Contains(svg.Substring(svg.IndexOf('>')), html);
+        }
     }
 
     [Theory]
