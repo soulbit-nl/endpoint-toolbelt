@@ -5,8 +5,8 @@ namespace EndpointToolbelt.Protocol;
 
 public static class DiagnosisContract
 {
-    public const string SchemaVersion = "1.1";
-    public const string RulesVersion = "1";
+    public const string SchemaVersion = "1.2";
+    public const string RulesVersion = "2";
     public const int MaxDiagnosisBytes = 256 * 1024;
     public const int MaxEvidenceBytes = 128 * 1024;
     public const int MaxPackageBytes = 4 * 1024 * 1024;

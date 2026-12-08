@@ -177,9 +177,9 @@ the checks and the work apps:
   product's logo (it moves gently, and stands still when the reader's system asks for less motion
   or on paper), and at the foot of the side bar a link **About** and the version. **About** opens a
   panel of its own (no tab is drawn open while it shows) that starts with "Endpoint Toolbelt by" and
-  the publisher's mark ("Software" in small spaced capitals under the word; Bit plays one story of
-  twenty seconds when the panel opens and again while the pointer is on the logo, and rests content
-  for less motion and on paper), then what made the page, the copyright, the MIT License (its full
+  the publisher's logo (the word with "SOFTWARE" under it, Bit on the t with happy eyes and his grey
+  block as the dot on the i; it stands still, in the version for the page's light or dark colours and
+  the light one on paper), then what made the page, the copyright, the MIT License (its full
   text folded), the Microsoft trademark notice and the note that the publisher's name and logo are its
   trademarks and not covered by the MIT License; a printout ends with it. In a narrow window the side
   bar, with that block, stands above the page. Neither page has a footer or a notice line below its title.
@@ -602,7 +602,7 @@ Each app has one observed state and at most one next step.
 
 | Observed state | Meaning |
 |---|---|
-| Awaiting evidence | The IME is still on it, a restart is needed, or a step was taken and no newer record exists yet |
+| Awaiting evidence | The IME is still on it, a restart is needed, or a step was taken and no newer record exists yet (never for an app installed but not detected: a step on the device does not change that) |
 | Not installed (available) | Assigned as available (Intune's term) and not installed: it installs when the user chooses Install in Company Portal |
 | Detected | Installed and detected |
 | Failed | The newest attempt failed, with its code |
@@ -612,7 +612,8 @@ Each app has one observed state and at most one next step.
 
 | Case | Step |
 |---|---|
-| Installed but not detected (0x87D1041C) | Copy details for IT: the package or its detection rule needs a check; a retry repeats it |
+| Installed but not detected (0x87D1041C) | Copy details for IT: the package or its detection rule needs a check; a retry repeats it. Each detection rule is checked on the device (below) |
+| Installed but not detected, while the installer ended with success within 5 seconds of its start, nothing any of its rules looks for exists (no similar name either, the search not cut short), and not even the folder or key each registry and file rule looks in | The same step; the text asks to check that the package and its install command are complete |
 | Intune does not detect an installed app (an install of the same revision ended well and a detection run after it still did not find it) | Copy details for IT |
 | Download error | Check Microsoft connections, and Retry work apps and settings with a warning that it retries every failed app |
 | Install failed | Retry work apps and settings, with the same warning |
@@ -633,6 +634,39 @@ Each app has one observed state and at most one next step.
 An app's card also shows evidence that is not its verdict: an earlier version's failed attempt,
 the last detection-script run (64-bit or 32-bit, exit code, whether there was output; never the
 output), the revision with the day the device last checked it, and the full app ID.
+
+### Detection rules of an app installed but not detected
+
+For an app that installed but is not detected, the diagnosis checks each detection rule on the
+device, read-only, as the service (SYSTEM). The rules come from the IME's own policy list in its
+logs (the newest of the last 7 days); the card says when that list was logged. One sentence per
+rule, such as:
+
+```
+Rule 2 of 3 fails: registry HKLM\SOFTWARE\Contoso\DetectionRule\ContosoNotes (exists): the key does
+not exist; a similar key exists: HKLM\SOFTWARE\Contoso\DetectionRules\ContosoNotes (1 typo).
+```
+
+- **Registry**: HKLM only, in the registry view the rule's 32-bit setting asks for; the same key in
+  the other view is named. Exists, does not exist, string, integer and version, with the operators
+  =, <>, >, >=, < and <=. An integer rule on a REG_SZ value compares the number in it and says so.
+  A rule on HKEY_CURRENT_USER is "not checked: a per-user rule".
+- **File or folder**: environment variables as the service has them; for a 32-bit rule on 64-bit
+  Windows the path a 32-bit process sees: %ProgramFiles% is %ProgramFiles(x86)%, the Windows
+  folder's System32 is SysWOW64 (not catroot, catroot2, DriverStore, drivers\etc, LogFiles and spool,
+  which WOW64 does not redirect), and Sysnative is System32. Exists and version are compared; other file rule
+  types are "not compared". A path through a link is not followed, and a path in the user's own
+  folders is a per-user rule, not checked.
+- **MSI**: Windows Installer's state of the product code and its version.
+- **Script**: never read or run; its last run in the IME log stands for it.
+
+Where a key, path or value name does not exist, similar names that do exist are listed, best
+first: at most 2 typos per name (1 for a name of 4 characters or fewer), 4 in all, at most 5. They
+are names only, never data; a value is shown only where the rule compares that exact value. The
+search stops after 2 seconds per app or 400 listings, so a list can be incomplete. The card shows
+the failing rules, and Copy details for IT carries all of them. In a support package they are in
+`diagnosis/analysis.json` (`detectionRules`, see [diagnosis-contract.md](diagnosis-contract.md))
+and in `Diagnosis.html`.
 
 ### Exit codes and phases
 
@@ -688,7 +722,7 @@ advice to restart, the app's Company Portal page, Copy details for IT), the app 
 |---|---|
 | A newer record of the same app (ID, scope, revision) that says installed and detected | App detected, with the diagnosis and the record time |
 | A record that now says installed and detected though its time did not move | App detected ("though its record still carries the time ...") |
-| An unchanged record | Still awaiting evidence |
+| An unchanged record | Still awaiting evidence; an app installed but not detected keeps its own finding instead ("Still not detected": its package needs fixing in Intune). Before a later diagnosis it awaits evidence like any app |
 | A newer failure | Failed, with the new code; the same code after Retry goes to IT |
 | The app gone, listed for another scope, a new revision, or two matching records | Unknown, with Copy details for IT |
 

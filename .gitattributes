@@ -29,3 +29,6 @@
 *.exe   binary
 *.zip   binary
 *.xlsx  binary
+
+# The publisher's logo files are exact copies of their source: never change their bytes.
+src/EndpointToolbelt.App/Assets/SoulBit/** -text

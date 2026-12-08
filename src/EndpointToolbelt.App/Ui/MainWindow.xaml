@@ -589,13 +589,15 @@
                                 <Button x:Name="AppStepButton" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Left" Margin="0,8,8,0"
                                         Click="OnAppStep" Visibility="Collapsed" AutomationProperties.AutomationId="AppStepButton" />
                                 <!-- The read-only post-check after a remedy; the same run as Reload, no device change. -->
-                                <Button x:Name="CheckAgainButton" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left" Margin="0,8,0,0"
+                                <Button x:Name="CheckAgainButton" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left" Margin="0,8,8,0"
                                         Content="Check this app aga_in" Click="OnCheckAgain" Visibility="Collapsed" AutomationProperties.AutomationId="CheckAgainButton"
                                         AutomationProperties.Name="Check this app again"
                                         AutomationProperties.HelpText="Reads the app state again to see whether the step you took worked. Nothing on this device is changed." />
-                                <!-- A standing way back to the app's page in Company Portal, for an app assigned to the user; never consumed by a click. -->
-                                <Button x:Name="AppPortalLink" Style="{StaticResource LinkButton}" Content="Open in Company Portal" Click="OnAppPortalLink"
-                                        VerticalAlignment="Center" Margin="8,8,0,0" Visibility="Collapsed" AutomationProperties.AutomationId="AppPortalLink"
+                                <!-- A standing way back to the app's page in Company Portal, for an app assigned to the user; never consumed by a click.
+                                     A button, not a link: it is an action, where Show technical details below only opens more text.
+                                     The space between the buttons is on the right of each, so the first one shown lines up on the left. -->
+                                <Button x:Name="AppPortalLink" Style="{StaticResource SecondaryButton}" Content="Open in Company Portal" Click="OnAppPortalLink"
+                                        HorizontalAlignment="Left" Margin="0,8,8,0" Visibility="Collapsed" AutomationProperties.AutomationId="AppPortalLink"
                                         AutomationProperties.HelpText="Opens the app's page in Company Portal. Nothing on this device is changed." />
                             </WrapPanel>
                             <TextBlock x:Name="AppDetailCaveat" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource ToneWarning}" Margin="0,6,0,0" />
@@ -1174,13 +1176,13 @@
                         </ScrollViewer>
                     </Border>
                 </Canvas>
-                <!-- Footer: one line with the version, the running button (only while the user has runs in the list),
-                     About and Close, in this order for the eye and for Tab. The organization's support contact is on
-                     Home ("Need a person?") and on "My problem is not listed", not on every page. -->
+                <!-- Footer: one line with the version, the running button (only while the user has runs in the list)
+                     and About, in this order for the eye and for Tab. The window closes with its own title bar.
+                     The organization's support contact is on Home ("Need a person?") and on "My problem is not
+                     listed", not on every page. -->
                 <Grid x:Name="FooterLine" Margin="0,4,0,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
@@ -1191,7 +1193,6 @@
                             Visibility="Collapsed" AutomationProperties.AutomationId="RunsButton" AutomationProperties.LiveSetting="Polite"
                             AutomationProperties.HelpText="Shows your tools that are still running and the results that wait to be shown." />
                     <Button x:Name="AboutButton" Grid.Column="2" Style="{StaticResource LinkButton}" Content="Ab_out" Click="OnAbout" VerticalAlignment="Center" />
-                    <Button x:Name="CloseButton" Grid.Column="3" Style="{StaticResource CompactButton}" Content="_Close" Margin="16,0,0,0" VerticalAlignment="Center" Click="OnClose" />
                 </Grid>
             </StackPanel>
             </Grid>

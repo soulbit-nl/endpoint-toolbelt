@@ -76,6 +76,38 @@ public sealed class DiagnosisIssue
 
     /// <summary>A remediation's failing script exit code; <see cref="DiagnosisFailure.Phase"/> says which script (schema 1.1).</summary>
     [DataMember(Name = "exitCode", EmitDefaultValue = false)] public int? ExitCode { get; set; }
+
+    /// <summary>
+    /// A Win32 app that installed but is not detected: each detection rule checked against this
+    /// device, read-only (schema 1.2, support package only). Bounded by <see cref="DiagnosisDetectionRuleBounds"/>.
+    /// </summary>
+    [DataMember(Name = "detectionRules", EmitDefaultValue = false)] public List<DiagnosisDetectionRule> DetectionRules { get; set; }
+
+    /// <summary>When the Intune Management Extension logged the rule list that <see cref="DetectionRules"/> checks (schema 1.2).</summary>
+    [DataMember(Name = "detectionRulesUtc", EmitDefaultValue = false)] public string DetectionRulesUtc { get; set; }
+}
+
+/// <summary>One detection rule of a Win32 app, checked read-only against this device (schema 1.2).</summary>
+[DataContract]
+public sealed class DiagnosisDetectionRule
+{
+    /// <summary>The rule's place in the app's rule list, from 1.</summary>
+    [DataMember(Name = "index")] public int Index { get; set; }
+
+    /// <summary>One of <see cref="DiagnosisDetectionRuleKinds.All"/>.</summary>
+    [DataMember(Name = "kind")] public string Kind { get; set; }
+
+    /// <summary>What the rule looks for, in words, profile paths shortened.</summary>
+    [DataMember(Name = "what")] public string What { get; set; } = "";
+
+    /// <summary>One of <see cref="DiagnosisDetectionRuleResults.All"/>.</summary>
+    [DataMember(Name = "result")] public string Result { get; set; }
+
+    /// <summary>What the device holds, in words; a value only where the rule compares it.</summary>
+    [DataMember(Name = "found")] public string Found { get; set; } = "";
+
+    /// <summary>Similar keys, paths or value names that do exist, best first; names only, never data.</summary>
+    [DataMember(Name = "nearMisses")] public List<string> NearMisses { get; set; } = new();
 }
 
 [DataContract]

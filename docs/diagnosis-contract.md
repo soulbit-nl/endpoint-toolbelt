@@ -18,10 +18,11 @@ Three versions are kept apart:
 | Schema version | `schemaVersion` in every diagnosis answer, `StatusInfo.DiagnosisSchemaVersion` | `"major.minor"`. Minor: a field, an enum value or an issue type added. Major: a field removed, renamed or given another meaning. |
 | Rules version | `rulesVersion` in every diagnosis answer | the recognition rules change (a pattern, a meaning, an evidence rule). It says which rule set produced the answer; it never changes the shape. |
 
-The current schema is 1.1. It only adds to 1.0: the header's `device` and `missing`, the `areas`,
-four issue types, four optional issue members and the next step `support`. Nothing was renamed or
-removed, so a 1.0 reader reads a 1.1 answer, and a 1.1 reader reads a 1.0 answer with those members
-empty.
+The current schema is 1.2. Schema 1.1 only adds to 1.0: the header's `device` and `missing`, the
+`areas`, four issue types, four optional issue members and the next step `support`. Schema 1.2 only
+adds to 1.1: the optional issue members `detectionRules` and `detectionRulesUtc`, in the support
+package only. Nothing was renamed or removed, so a reader of an earlier minor version reads a later
+answer, and a reader of a later minor version reads an earlier answer with those members empty.
 
 A reader checks `StatusInfo.DiagnosisSchemaVersion` first. An empty value means the service has no
 diagnosis; a major version the reader does not know makes only the diagnosis unavailable, never
@@ -163,6 +164,35 @@ One issue per subject that needs attention or was confirmed resolved in the anal
 | `settingPath` | schema 1.1, `configurationSetting`, support package only (never in the live answer): the setting's CSP path in plain text, cut to 300 characters (the same `./Device/` scope and filter as the issue) |
 | `productCode`, `packageFamilyName` | schema 1.1: the MSI product code (lower case, no braces) or the MSIX package family name |
 | `exitCode` | schema 1.1, `remediation`: the failing script's exit code; `lastFailure.phase` says which script (`detect`, `remediate`, `postDetect`) |
+| `detectionRules` | schema 1.2, support package only (never in the live answer): for a Win32 app that installed but is not detected, each of its detection rules checked read-only on this device (below). The package adds a `win32Detection` issue for such an app when the analysis has no issue for it yet. |
+| `detectionRulesUtc` | schema 1.2, with `detectionRules`: when the Intune Management Extension logged the rule list that was checked |
+
+### Detection rules
+
+Schema 1.2, in the support package only. The rules come from the Intune Management Extension's own
+policy list in its logs (the newest list of the last 7 days that names the app). The service checks
+each one as SYSTEM, read-only: a registry rule in HKLM only, in the registry view the rule's 32-bit
+setting asks for; a file rule with its environment variables expanded as the service has them (for
+a 32-bit rule on 64-bit Windows as a 32-bit process sees it: `%ProgramFiles%` is
+`%ProgramFiles(x86)%`, the Windows folder's `System32` is `SysWOW64` except the folders WOW64 does not
+redirect, and `Sysnative` is `System32`), without following a link; an MSI rule through Windows Installer's product state and version. A detection script is never
+read or run: its last run in the IME log stands for it. A rule for the user's own registry hive or
+profile folders is `notChecked`, as is a file rule that compares anything but existence or a version.
+
+| Field | Meaning |
+|---|---|
+| `index` | the rule's place in the app's rule list, from 1 |
+| `kind` | `registry`, `file`, `msi`, `script` or `other` (a rule type this version does not know). The list is closed: adding a kind is a minor schema change. |
+| `what` | what the rule looks for, in words, with the value it compares (from the rule itself) |
+| `result` | `pass`, `fail` or `notChecked`. The list is closed. |
+| `found` | what the device holds, in words. The data of a registry value appears only where the rule compares that exact value of that exact key. |
+| `nearMisses` | keys, paths or value names that exist and differ from the rule's by a typo or two, best first, each with its number of typos: per name at most 2 (1 for a name of 4 characters or fewer), at most 4 over the whole path; also the same key in the other registry view. Names only, never data. |
+
+At most 10 rules per issue, at most 5 near misses per rule, every text at most 300 characters,
+user profile paths shortened. The search for near misses is bounded by time (2 seconds per app, 10
+seconds in all, after at most 5 seconds of reading the IME logs), by the keys and folders it lists
+(400 per app) and by depth (16 levels), so a list can be incomplete; it never follows a link. A key
+the service may not read is `notChecked`, never "does not exist".
 
 ## Events
 
@@ -245,7 +275,8 @@ issues, in this schema, for the package's own scope (the requesting user and the
 schema 1.1 it explains an offline device on its own: the header names the device (`device`) and
 the parts that could not be collected (`missing`), the `areas` give the device's state, and the
 issues also hold the package's failed MSI and MSIX apps, remediations and Enrollment Status Page
-items, and the app's name on a Win32 app issue.
+items, and the app's name on a Win32 app issue. From schema 1.2 an app that installed but is not
+detected also carries its checked detection rules (`detectionRules`).
 
 The engine writes it after the app and remediation tables, so it holds their failures; `missing`
 then names what was missing up to that point (the MDM diagnostics, the IME logs, dsregcmd, the

@@ -385,6 +385,57 @@ public class WideLayoutTests
         });
     }
 
+    [Fact]
+    public void On_its_own_tab_the_treemap_shows_the_folder_chosen_in_the_tree_and_the_tree_follows_it()
+    {
+        MainWindowPagesTests.OnSta(() =>
+        {
+            MainWindowPagesTests.NewWindow();
+            const System.Reflection.BindingFlags Private = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var view = new DiskAnalyzerView();
+            var scan = DiskScan.Read(@"C:\", null, null, System.Threading.CancellationToken.None, new DiskLiveTests.TreeDrive(width: 3, depth: 3, files: 2));
+            typeof(DiskAnalyzerView).GetField("_scan", Private).SetValue(view, scan);
+            typeof(DiskAnalyzerView).GetMethod("Show", Private, null, new[] { typeof(DiskScan) }, null).Invoke(view, new object[] { scan });
+            void Lay()
+            {
+                view.Measure(new Size(700, 700));
+                view.Arrange(new Rect(0, 0, 700, 700));
+                view.UpdateLayout();
+            }
+            void Open(string tab)
+            {
+                typeof(DiskAnalyzerView).GetMethod("ShowView", Private).Invoke(view, new object[] { (Button)view.FindName(tab) });
+                Lay();
+            }
+            Lay();
+            Assert.False(view.WideShown);
+            var map = (Canvas)view.FindName("Map");
+            var mapFolder = typeof(DiskAnalyzerView).GetField("_mapFolder", Private);
+
+            // Tree to map: a folder chosen on Folders is the folder the Treemap tab shows when it is opened.
+            Open("FoldersTab");
+            var rootRow = (DiskRow)typeof(DiskAnalyzerView).GetField("_rootRow", Private).GetValue(view);
+            var row = rootRow.Children.First(r => !r.IsFiles && r.Node.Folders.Count > 0);
+            typeof(DiskAnalyzerView).GetMethod("OnTreeSelection", Private).Invoke(view, new object[] { null, new RoutedPropertyChangedEventArgs<object>(null, row) });
+            Assert.Same(row.Node, mapFolder.GetValue(view));
+            Open("MapTab");
+            Assert.Equal(Visibility.Visible, ((FrameworkElement)view.FindName("MapView")).Visibility);
+            var tiles = map.Children.OfType<Button>().Select(b => (DiskTile)b.Tag).Where(t => t.Kind == DiskTileKind.Folder).ToList();
+            Assert.NotEmpty(tiles);
+            Assert.All(tiles, t => Assert.Same(row.Node, t.Node.Parent));
+
+            // Map to tree: a tile opened on the Treemap tab is the folder Folders shows chosen, with the folders above it open.
+            var tile = map.Children.OfType<Button>().First(b => ((DiskTile)b.Tag).Kind == DiskTileKind.Folder);
+            var node = ((DiskTile)tile.Tag).Node;
+            tile.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.True(row.IsExpanded);
+            Assert.True(row.Children.Single(r => !r.IsFiles && ReferenceEquals(r.Node, node)).IsSelected);
+            Assert.Same(node, mapFolder.GetValue(view));
+            Open("FoldersTab");
+            Assert.Equal(Visibility.Visible, ((FrameworkElement)view.FindName("FoldersView")).Visibility);
+        });
+    }
+
     /// <summary>Pictures of the window at a narrow and a wide size, for a person to look at, when asked (ETB_WIDE_SHOTS names the folder).</summary>
     [Fact]
     public void Pictures_of_the_wide_layout_are_made_when_asked()

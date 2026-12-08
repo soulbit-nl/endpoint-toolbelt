@@ -30,7 +30,7 @@ internal static class DeviceDiagnosis
     /// <param name="forPackage">The support package's analysis: only then do issues carry an app's name and a setting's CSP path.
     /// The live answer, which any caller of the pipe can ask for, keeps both out.</param>
     internal static DiagnosisAnalysis Read(RunContext run, AppStateReadout apps, string analysisId, int depthSteps = 1, bool retainConfirmed = false, DateTime? cutoffUtc = null,
-        DiagnosisReadNotes notes = null, bool forPackage = false)
+        DiagnosisReadNotes notes = null, bool forPackage = false, IReadOnlyDictionary<string, DetectionCheck> ruleChecks = null)
     {
         var cutoff = cutoffUtc ?? run.Services.Clock.UtcNow;
         var user = AppState.EntraObjectId(run.CallerSid);
@@ -101,8 +101,37 @@ internal static class DeviceDiagnosis
                 else if (retainConfirmed) snapshot.Events.Add(item);
             }
         }
+        if (forPackage && ruleChecks != null && apps != null) AttachRules(snapshot, apps, user, cutoff, ruleChecks);
         if (snapshot.Coverage.All(c => !c.LowerBound)) snapshot.Header.Status = "complete";
         return snapshot;
+    }
+
+    /// <summary>
+    /// The support package only: each app that installed but is not detected gets its checked
+    /// detection rules, on its own issue or on a failed detection issue made for it. The live answer
+    /// never carries them: a rule names keys and paths of this device.
+    /// </summary>
+    private static void AttachRules(DiagnosisAnalysis snapshot, AppStateReadout apps, string user, DateTime cutoff, IReadOnlyDictionary<string, DetectionCheck> ruleChecks)
+    {
+        foreach (var (row, index) in apps.Rows.Select((value, index) => (value, index)))
+        {
+            if (row.KeyWrittenUtc > cutoff || !ruleChecks.TryGetValue((row.AppId ?? "").ToLowerInvariant(), out var check) || check == null) continue;
+            var item = AppStateEvidence.NotDetected(row, user, index);
+            if (item == null) continue;
+            var issue = snapshot.Issues.Find(i => i.SubjectKey == item.SubjectKey);
+            if (issue == null)
+            {
+                AddFailure(snapshot, item, DiagnosisIssueTypes.Win32Detection, "The app installed, but its detection rule does not find it.", row.Revision, "install", row.Name);
+                issue = snapshot.Issues.Find(i => i.SubjectKey == item.SubjectKey);
+                issue.Next = new DiagnosisNext { Kind = DiagnosisNextKinds.Support, Text = "Fix the app's package or its detection rule in Intune; another attempt repeats the same result." };
+            }
+            issue.DetectionRules = DiagnosisDetectionRuleBounds.Clean(check.Rules.Select(r => new DiagnosisDetectionRule
+            {
+                Index = r.Index, Kind = r.Kind, What = r.What, Result = r.Result, Found = r.Found, NearMisses = r.NearMisses.ToList(),
+            }));
+            if (issue.DetectionRules != null && check.ListUtc.HasValue)
+                issue.DetectionRulesUtc = check.ListUtc.Value.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture);
+        }
     }
 
     private static void ReadMdmSettings(RunContext run, DiagnosisAnalysis snapshot, int depthSteps, DateTime cutoff, DiagnosisReadNotes notes, bool forPackage)

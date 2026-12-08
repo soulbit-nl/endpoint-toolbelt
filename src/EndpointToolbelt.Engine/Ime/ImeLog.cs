@@ -100,6 +100,9 @@ public sealed class ImeAppAttempt
     /// <summary>When the install step of this attempt finished with success (the IME mapped its exit code as success); null otherwise.</summary>
     public DateTime? InstallDoneUtc { get; set; }
 
+    /// <summary>When the install step of this attempt started (the IME invoked its installer); null when the log does not show it.</summary>
+    public DateTime? InstallStartUtc { get; set; }
+
     public List<string> Rules { get; } = new();
 
     /// <summary>The newest record of the log that was read; "stuck" is measured against it.</summary>
@@ -207,7 +210,7 @@ public static class ImeLog
         {
             attempt.ExitCode = "";
             attempt.Detected = null;
-            if (newRank <= Rank("Install")) { attempt.InstallDoneUtc = null; }
+            if (newRank <= Rank("Install")) { attempt.InstallDoneUtc = null; attempt.InstallStartUtc = null; }
             if (rule.Phase == "Download")
             {
                 attempt.BytesDone = -1;
@@ -228,6 +231,7 @@ public static class ImeLog
         if (rule.Phase == "Install")
         {
             // The proof an install finished with success, for "Intune does not detect this app".
+            if (rule.Result == "Started") { attempt.InstallStartUtc = utc; }
             if (rule.Result == "Done") { attempt.InstallDoneUtc ??= utc; }
             else if (rule.Result == "Failed") { attempt.InstallDoneUtc = null; }
         }

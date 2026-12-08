@@ -147,6 +147,13 @@ public sealed class EngineRecord
         app.Version = Clean(app.Version) ?? "";
         app.FailFirstText = Clean(app.FailFirstText) ?? "";
         app.FailLastText = Clean(app.FailLastText) ?? "";
+        app.RulesText = Clean(app.RulesText) ?? "";
+        app.RulesListText = Clean(app.RulesListText) ?? "";
+        app.RulesResultText = Clean(app.RulesResultText) ?? "";
+        app.RulesProblem = Clean(app.RulesProblem) ?? "";
+        if (app.RulesProblem.Length > AppEvidence.MaxRuleText) { app.RulesProblem = app.RulesProblem.Substring(0, AppEvidence.MaxRuleText); }
+        if (app.RulesTotal < 0) { app.RulesTotal = null; }
+        if (app.QuickStop < 0) { app.QuickStop = null; }
         if (app.Failures < 0) { app.Failures = 0; }
         // A host name only: a URL, a path or anything else is dropped.
         var host = Clean(app.DownloadHost) ?? "";

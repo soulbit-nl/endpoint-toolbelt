@@ -67,6 +67,8 @@ public class UniformLayoutAndMascotTests
         var actions = new List<(DateTime At, MascotAction Action)>();
         for (var t = T0; t < T0.AddMinutes(20); t = t.AddMilliseconds(100))
         {
+            // Someone uses the window now and then, so it stays awake (waiting is tested on its own).
+            if (t.Second % 30 == 0 && t.Millisecond == 0) { brain.Input(t); }
             var before = brain.Action;
             var (blink, start) = brain.Tick(t);
             if (blink) { blinks.Add(t); }
@@ -95,36 +97,36 @@ public class UniformLayoutAndMascotTests
         // Still (animations off): a click does nothing.
         var still = new MascotBrain(new Random(1));
         Assert.Equal(MascotAction.None, still.Poke(T0));
-        // At rest: a hop with happy eyes; a second click during it is ignored.
+        // At rest: one of its answers; a second click during it is ignored.
         var brain = Moving();
-        Assert.Equal(MascotAction.Poke, brain.Poke(T0));
+        Assert.Contains(brain.Poke(T0), MascotBrain.ClickReactions);
         Assert.Equal(MascotAction.None, brain.Poke(T0.AddSeconds(1)));
         // After it ended the next idle action comes a calm pause later, not at once.
         brain.Tick(T0 + MascotBrain.ActionLength);
         Assert.True(brain.NextActionUtc >= T0 + MascotBrain.ActionLength + MascotBrain.ActionMin - TimeSpan.FromMilliseconds(1));
-        Assert.Equal(MascotAction.Poke, brain.Poke(T0.AddSeconds(2)));
+        Assert.Contains(brain.Poke(T0.AddSeconds(2)), MascotBrain.ClickReactions);
         // While it works, a click does nothing.
         var busy = Moving();
         busy.SetMood(HelperMood.Working, T0);
         Assert.Equal(MascotAction.None, busy.Poke(T0.AddSeconds(1)));
-        // While it asks for attention or shows an error it still answers a click (a puzzled tilt);
+        // While it asks for attention or shows an error it still answers a click (a puzzled tilt or a look around);
         // its mood stays and a second click during the tilt is ignored.
         foreach (var mood in new[] { HelperMood.Attention, HelperMood.Error })
         {
             var worried = Moving();
             worried.SetMood(mood, T0);
-            Assert.Equal(MascotAction.Poke, worried.Poke(T0.AddSeconds(1)));
+            Assert.Contains(worried.Poke(T0.AddSeconds(1)), MascotBrain.CalmClickReactions);
             Assert.Equal(mood, worried.Mood);
             Assert.Equal(MascotAction.None, worried.Poke(T0.AddSeconds(1.5)));
             worried.Tick(T0.AddSeconds(1) + MascotBrain.ActionLength);
             Assert.Equal(MascotAction.None, worried.Action);
         }
-        // Done: after its own bounce, a click makes it hop again.
+        // Done: after its own bounce, a click gets one of the answers that move the whole figure.
         var done = Moving();
         Assert.Equal(MascotAction.Bounce, done.SetMood(HelperMood.Done, T0));
         Assert.Equal(MascotAction.None, done.Poke(T0.AddMilliseconds(100)));
         done.Tick(T0 + MascotBrain.BounceLength);
-        Assert.Equal(MascotAction.Poke, done.Poke(T0 + MascotBrain.BounceLength + TimeSpan.FromMilliseconds(100)));
+        Assert.Contains(done.Poke(T0 + MascotBrain.BounceLength + TimeSpan.FromMilliseconds(100)), MascotBrain.DoneClickReactions);
     }
 
     [Fact]
@@ -189,6 +191,154 @@ public class UniformLayoutAndMascotTests
         Assert.False(brain.SetConditions(true, false, true, t.AddMinutes(11)));
     }
 
+    // --- Answers to a click, and waiting while nobody uses the window ----------------------------
+
+    /// <summary>Clicks one after another, each after the previous answer ended; the answers in order.</summary>
+    private static List<MascotAction> Clicks(MascotBrain brain, DateTime from, int count)
+    {
+        var answers = new List<MascotAction>();
+        var t = from;
+        for (var i = 0; i < count; i++)
+        {
+            answers.Add(brain.Poke(t));
+            t += MascotBrain.ActionLength;
+            brain.Tick(t);
+            t = t.AddMilliseconds(100);
+        }
+        return answers;
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(7)]
+    [InlineData(42)]
+    public void A_click_gets_each_of_its_answers_and_never_the_same_one_twice_in_a_row(int seed)
+    {
+        // At rest: all ten answers, each of them reached.
+        var brain = Moving(seed);
+        var answers = Clicks(brain, T0, 200);
+        Assert.Equal(10, MascotBrain.ClickReactions.Count);
+        Assert.Equal(MascotBrain.ClickReactions.OrderBy(a => a), answers.Distinct().OrderBy(a => a));
+        Assert.All(answers.Zip(answers.Skip(1), (a, b) => (a, b)), p => Assert.NotEqual(p.a, p.b));
+        // Done: the answers that move the whole figure; attention and error: the calm ones. Never twice in a row either.
+        foreach (var (mood, set) in new[] { (HelperMood.Done, MascotBrain.DoneClickReactions), (HelperMood.Attention, MascotBrain.CalmClickReactions), (HelperMood.Error, MascotBrain.CalmClickReactions) })
+        {
+            var other = Moving(seed);
+            other.SetMood(mood, T0);
+            other.Tick(T0 + MascotBrain.BounceLength);
+            var those = Clicks(other, T0.AddSeconds(1), 60);
+            Assert.Equal(set.OrderBy(a => a), those.Distinct().OrderBy(a => a));
+            Assert.All(those.Zip(those.Skip(1), (a, b) => (a, b)), p => Assert.NotEqual(p.a, p.b));
+            Assert.Equal(mood, other.Mood);
+        }
+    }
+
+    [Fact]
+    public void Rapid_clicks_never_stack_an_answer_runs_to_its_end_and_the_clicks_during_it_are_ignored()
+    {
+        var brain = Moving();
+        var first = brain.Poke(T0);
+        Assert.NotEqual(MascotAction.None, first);
+        var ends = brain.ActionEndsUtc;
+        for (var t = T0.AddMilliseconds(50); t < ends; t = t.AddMilliseconds(50))
+        {
+            Assert.Equal(MascotAction.None, brain.Poke(t));
+            Assert.Equal(first, brain.Action);
+            Assert.Equal(ends, brain.ActionEndsUtc);
+        }
+        // An idle action that runs is not stacked on either.
+        brain.Tick(ends);
+        var t2 = ends;
+        while (brain.Action == MascotAction.None) { t2 = t2.AddMilliseconds(100); brain.Tick(t2); }
+        var idle = brain.Action;
+        Assert.Equal(MascotAction.None, brain.Poke(t2.AddMilliseconds(100)));
+        Assert.Equal(idle, brain.Action);
+    }
+
+    [Fact]
+    public void At_rest_without_input_it_gets_impatient_after_a_minute_then_bored_after_three_and_input_wakes_it()
+    {
+        Assert.Equal(TimeSpan.FromMinutes(1), MascotBrain.ImpatientAfter);
+        Assert.Equal(TimeSpan.FromMinutes(3), MascotBrain.BoredAfter);
+        var brain = Moving(3);
+        var seen = new List<(DateTime At, MascotIdleStage Stage, bool Blink, MascotAction Start)>();
+        for (var t = T0; t < T0.AddMinutes(8); t = t.AddMilliseconds(100))
+        {
+            var (blink, start) = brain.Tick(t);
+            seen.Add((t, brain.Stage, blink, start));
+        }
+        MascotIdleStage StageAt(double seconds) => seen.Last(s => s.At <= T0.AddSeconds(seconds)).Stage;
+        Assert.Equal(MascotIdleStage.Awake, StageAt(59.9));
+        Assert.Equal(MascotIdleStage.Impatient, StageAt(60));
+        Assert.Equal(MascotIdleStage.Impatient, StageAt(179.9));
+        Assert.Equal(MascotIdleStage.Bored, StageAt(180));
+        Assert.Equal(MascotIdleStage.Bored, StageAt(479));
+        var idle = new[] { MascotAction.LookLeft, MascotAction.LookRight, MascotAction.Wave, MascotAction.Tilt, MascotAction.Hop, MascotAction.BitHop, MascotAction.Smile, MascotAction.SquashJump };
+        var started = seen.Where(s => s.Start != MascotAction.None).ToList();
+        Assert.All(started.Where(s => s.Stage == MascotIdleStage.Awake), s => Assert.Contains(s.Start, idle));
+        // Impatient: it looks around, taps its bit and checks its watch, all of them.
+        var impatient = started.Where(s => s.Stage == MascotIdleStage.Impatient).Select(s => s.Start).ToList();
+        Assert.Equal(MascotBrain.ImpatientActions.OrderBy(a => a), impatient.Distinct().OrderBy(a => a));
+        // Bored: it yawns and dozes at a slower pace, and does not blink (its eyes are half closed).
+        var bored = started.Where(s => s.Stage == MascotIdleStage.Bored).ToList();
+        Assert.Equal(MascotBrain.BoredActions.OrderBy(a => a), bored.Select(s => s.Start).Distinct().OrderBy(a => a));
+        Assert.All(bored.Zip(bored.Skip(1), (a, b) => (b.At - a.At - MascotBrain.ActionLength).TotalSeconds), g => Assert.InRange(g, 5.95, 12.15));
+        Assert.DoesNotContain(seen, s => s.Stage == MascotIdleStage.Bored && s.Blink);
+        // Input wakes it at once: a sign of waiting that runs stops, the next idle action comes a calm pause later.
+        var now = T0.AddMinutes(8);
+        while (brain.Action == MascotAction.None) { now = now.AddMilliseconds(100); brain.Tick(now); }
+        Assert.Contains(brain.Action, MascotBrain.BoredActions);
+        Assert.True(brain.Input(now));
+        Assert.Equal(MascotIdleStage.Awake, brain.Stage);
+        Assert.Equal(MascotAction.None, brain.Action);
+        Assert.InRange((brain.NextActionUtc.Value - now).TotalSeconds, 2.99, 6.01);
+        Assert.False(brain.Input(now.AddSeconds(1)));
+        // The waiting starts over from the input: awake for a minute again.
+        brain.Tick(now.AddSeconds(59));
+        Assert.Equal(MascotIdleStage.Awake, brain.Stage);
+        brain.Tick(now.AddSeconds(61));
+        Assert.Equal(MascotIdleStage.Impatient, brain.Stage);
+        // A click is input too.
+        brain.Poke(now.AddSeconds(62));
+        Assert.Equal(MascotIdleStage.Awake, brain.Stage);
+    }
+
+    [Fact]
+    public void Waiting_shows_only_at_rest_while_it_moves()
+    {
+        // Another mood: never impatient or bored, and only its own actions.
+        var brain = Moving(5);
+        brain.SetMood(HelperMood.Attention, T0);
+        for (var t = T0; t < T0.AddMinutes(5); t = t.AddMilliseconds(250))
+        {
+            var start = brain.Tick(t).Start;
+            Assert.Equal(MascotIdleStage.Awake, brain.Stage);
+            if (start != MascotAction.None) { Assert.Contains(start, new[] { MascotAction.LookLeft, MascotAction.LookRight, MascotAction.Tilt }); }
+        }
+        // Back at rest after five minutes without input: bored at the next tick; a mood change ends it.
+        brain.SetMood(HelperMood.Idle, T0.AddMinutes(5));
+        brain.Tick(T0.AddMinutes(5).AddSeconds(1));
+        Assert.Equal(MascotIdleStage.Bored, brain.Stage);
+        brain.SetMood(HelperMood.Working, T0.AddMinutes(5).AddSeconds(2));
+        Assert.Equal(MascotIdleStage.Awake, brain.Stage);
+        // Still (animations off, high contrast) or hidden: nothing ticks, so it never waits; shown again, it starts over.
+        foreach (var (animations, highContrast, shown) in new[] { (false, false, true), (true, true, true), (true, false, false) })
+        {
+            var still = new MascotBrain(new Random(1));
+            still.SetConditions(animations, highContrast, shown, T0);
+            still.Tick(T0.AddMinutes(10));
+            Assert.Equal(MascotIdleStage.Awake, still.Stage);
+        }
+        var hidden = Moving(5);
+        hidden.Tick(T0.AddMinutes(4));
+        Assert.Equal(MascotIdleStage.Bored, hidden.Stage);
+        hidden.SetConditions(true, false, shown: false, T0.AddMinutes(4));
+        Assert.Equal(MascotIdleStage.Awake, hidden.Stage);
+        hidden.SetConditions(true, false, shown: true, T0.AddMinutes(30));
+        hidden.Tick(T0.AddMinutes(30).AddSeconds(30));
+        Assert.Equal(MascotIdleStage.Awake, hidden.Stage);
+    }
+
     // --- The mascot control: storyboards, never a redraw timer -----------------------------------
 
     private static IEnumerable<System.Windows.Media.Animation.Timeline> All(System.Windows.Media.Animation.Timeline timeline)
@@ -237,7 +387,7 @@ public class UniformLayoutAndMascotTests
             Assert.Equal(2, breath.Count);
             Assert.All(breath, b => Assert.InRange(Math.Abs(b.To.Value - 1), 0.01, 0.02));
             // Each action ends where it started, so a stopped action leaves the still pose.
-            foreach (var action in new[] { MascotAction.LookLeft, MascotAction.LookRight, MascotAction.Wave, MascotAction.Tilt, MascotAction.Bounce, MascotAction.Hop, MascotAction.BitHop, MascotAction.Smile, MascotAction.SquashJump, MascotAction.Poke })
+            foreach (var action in ((MascotAction[])Enum.GetValues(typeof(MascotAction))).Where(a => a != MascotAction.None))
             {
                 var board = mascot.ActionStoryboard(action);
                 Assert.NotEmpty(board.Children);
@@ -325,6 +475,261 @@ public class UniformLayoutAndMascotTests
             Assert.Null(mascot.CurrentAction);
             Assert.DoesNotContain(action, mascot.Running);
             mascot.AnimationsEnabled = false;
+        });
+    }
+
+    [Fact]
+    public void Rapid_clicks_on_the_control_start_one_answer_and_never_stack_storyboards()
+    {
+        MainWindowPagesTests.OnSta(() =>
+        {
+            var mascot = new HelperCharacter(new Random(9)) { AnimationsEnabled = true };
+            var t = DateTime.UtcNow;
+            mascot.Poke(t);
+            var answer = mascot.CurrentAction;
+            Assert.NotNull(answer);
+            var count = mascot.Running.Count;
+            for (var i = 1; i <= 10; i++) { mascot.Poke(t.AddMilliseconds(100 * i)); }
+            Assert.Same(answer, mascot.CurrentAction);
+            Assert.Equal(count, mascot.Running.Count);
+            // Every answer's storyboard is short, at the action frame rate, and nothing in it repeats.
+            foreach (var reaction in MascotBrain.ClickReactions.Concat(new[] { MascotAction.PuzzledTilt }))
+            {
+                var board = mascot.ActionStoryboard(reaction);
+                Assert.Equal(HelperCharacter.ActionFrameRate, Timeline.GetDesiredFrameRate(board));
+                Assert.All(All(board), part => Assert.Equal(new RepeatBehavior(1), part.RepeatBehavior));
+                Assert.InRange(board.Children.Max(c => c.Duration.TimeSpan.TotalSeconds), 1, 2);
+            }
+            mascot.AnimationsEnabled = false;
+        });
+    }
+
+    [Fact]
+    public void Bored_it_half_closes_its_eyes_and_input_wakes_it_with_no_timer_of_its_own()
+    {
+        MainWindowPagesTests.OnSta(() =>
+        {
+            var mascot = new HelperCharacter(new Random(11)) { AnimationsEnabled = true };
+            var t = DateTime.UtcNow;
+            var end = t + MascotBrain.BoredAfter + TimeSpan.FromSeconds(30);
+            for (; t < end; t = t.AddMilliseconds(250)) { mascot.Tick(t); }
+            Assert.Equal(MascotIdleStage.Bored, mascot.Brain.Stage);
+            Assert.Equal(HelperCharacter.DrowsyLids, mascot.LidsScale);
+            // Still the one one-shot timer, seconds away.
+            Assert.True(mascot.Timer.IsEnabled);
+            Assert.True(mascot.Timer.Interval >= TimeSpan.FromMilliseconds(50));
+            // A sleepy action that runs stops at once when input comes, and the eyes open.
+            while (mascot.CurrentAction == null) { t = t.AddMilliseconds(250); mascot.Tick(t); }
+            mascot.NoteInput(t);
+            Assert.Equal(MascotIdleStage.Awake, mascot.Brain.Stage);
+            Assert.Equal(1, mascot.LidsScale);
+            Assert.Null(mascot.CurrentAction);
+            // Minimized while bored: nothing runs and the eyes are open.
+            for (end = t + MascotBrain.BoredAfter + TimeSpan.FromSeconds(10); t < end; t = t.AddMilliseconds(500)) { mascot.Tick(t); }
+            Assert.Equal(HelperCharacter.DrowsyLids, mascot.LidsScale);
+            mascot.Paused = true;
+            Assert.Equal(1, mascot.LidsScale);
+            Assert.Empty(mascot.Running);
+            mascot.Paused = false;
+            // High contrast or Windows animations off: still, so it never gets sleepy and a click starts nothing.
+            foreach (var setting in new Action[] { () => mascot.HighContrast = true, () => mascot.AnimationsEnabled = false })
+            {
+                mascot.HighContrast = false;
+                mascot.AnimationsEnabled = true;
+                setting();
+                var later = t + MascotBrain.BoredAfter + TimeSpan.FromMinutes(1);
+                mascot.Tick(later);
+                Assert.Equal(1, mascot.LidsScale);
+                Assert.Empty(mascot.Running);
+                if (mascot.HighContrast)
+                {
+                    mascot.Poke(later);
+                    Assert.Null(mascot.CurrentAction);
+                    Assert.False(mascot.StillPoseShown);
+                }
+            }
+            mascot.EndStillPose();
+        });
+    }
+
+    [Fact]
+    public void With_Windows_animations_off_a_click_at_rest_shows_one_of_four_still_poses_never_the_same_twice_in_a_row()
+    {
+        MainWindowPagesTests.OnSta(() =>
+        {
+            var mascot = new HelperCharacter(new Random(13)) { AnimationsEnabled = false };
+            var poses = new List<MascotAction>();
+            for (var i = 0; i < 40; i++)
+            {
+                mascot.Poke();
+                Assert.True(mascot.StillPoseShown);
+                var pose = mascot.Brain.LastReaction;
+                poses.Add(pose);
+                // The pose shows, without movement.
+                Assert.Empty(mascot.Running);
+                switch (pose)
+                {
+                    case MascotAction.HappyHop: Assert.True(mascot.SmileShown); break;
+                    case MascotAction.Wink: Assert.Equal(HelperCharacter.WinkClosed, mascot.WinkScale); break;
+                    case MascotAction.Heart: Assert.Equal(1, mascot.HeartOpacity); break;
+                    case MascotAction.LookAround: Assert.Equal(-HelperCharacter.LookIdle, mascot.IdleLookX); break;
+                    default: Assert.Fail("Unexpected still pose " + pose); break;
+                }
+                // A click while one shows is ignored.
+                mascot.Poke();
+                Assert.Equal(pose, mascot.Brain.LastReaction);
+                mascot.EndStillPose();
+                Assert.False(mascot.SmileShown);
+                Assert.Equal(1, mascot.WinkScale);
+                Assert.Equal(0, mascot.HeartOpacity);
+                Assert.Equal(0, mascot.IdleLookX);
+            }
+            Assert.Equal(MascotBrain.StillClickPoses.OrderBy(a => a), poses.Distinct().OrderBy(a => a));
+            Assert.All(poses.Zip(poses.Skip(1), (a, b) => (a, b)), p => Assert.NotEqual(p.a, p.b));
+            // Done, attention and error keep the puzzled tilt.
+            mascot.Mood = HelperMood.Done;
+            mascot.Poke();
+            Assert.Equal(-8, mascot.TiltAngle);
+            mascot.EndStillPose();
+        });
+    }
+
+    /// <summary>
+    /// One tick of WPF's animation clock. A test window never renders, so nothing ticks on its own, and a
+    /// storyboard's start, stop and removal only reach the animated values at the next tick.
+    /// </summary>
+    private static void AnimationTick()
+    {
+        const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic;
+        var mediaContext = typeof(Visual).Assembly.GetType("System.Windows.Media.MediaContext");
+        var context = mediaContext.GetMethod("From", Any | BindingFlags.Static).Invoke(null, new object[] { System.Windows.Threading.Dispatcher.CurrentDispatcher });
+        var timeManager = mediaContext.GetProperty("TimeManager", Any | BindingFlags.Instance).GetValue(context);
+        timeManager.GetType().GetMethod("Tick", Any | BindingFlags.Instance).Invoke(timeManager, null);
+    }
+
+    /// <summary>
+    /// The actions that change an element of the figure (its opacity or visibility: the heart, the "z", a
+    /// mouth, the happy eyes) besides its transforms. Storyboards on transforms (freezables) do not reach
+    /// their values in a host that never renders, so only these show halfway in a test.
+    /// </summary>
+    private static readonly MascotAction[] ChangesAnElement =
+    {
+        MascotAction.Smile, MascotAction.Yawn, MascotAction.Doze, MascotAction.HappyHop, MascotAction.Stretch, MascotAction.Heart,
+    };
+
+    /// <summary>Moves the action that runs on <paramref name="mascot"/> 0.6 s in, where every action has moved something.</summary>
+    private static void Midway(HelperCharacter mascot, MascotAction action)
+    {
+        Assert.Contains(mascot.CurrentAction, mascot.Running);
+        AnimationTick();
+        mascot.CurrentAction.SeekAlignedToLastTick(mascot, TimeSpan.FromSeconds(0.6), TimeSeekOrigin.BeginTime);
+        AnimationTick();
+        if (ChangesAnElement.Contains(action)) { Assert.False(mascot.AtRest, action + " changes nothing"); }
+    }
+
+    private static void StartMidway(HelperCharacter mascot, MascotAction action)
+    {
+        mascot.StartActionForTest(action);
+        Midway(mascot, action);
+    }
+
+    [Fact]
+    public void Every_action_stopped_halfway_by_a_new_mood_or_a_pause_leaves_the_mascot_at_rest()
+    {
+        MainWindowPagesTests.OnSta(() =>
+        {
+            var mascot = new HelperCharacter(new Random(17)) { AnimationsEnabled = true };
+            Assert.True(mascot.AtRest);
+            foreach (var action in ((MascotAction[])Enum.GetValues(typeof(MascotAction))).Where(a => a is not (MascotAction.None or MascotAction.Bounce)))
+            {
+                // Stopped by a new mood (something starts running).
+                mascot.Mood = HelperMood.Idle;
+                StartMidway(mascot, action);
+                var board = mascot.CurrentAction;
+                mascot.Mood = HelperMood.Working;
+                Assert.Null(mascot.CurrentAction);
+                Assert.DoesNotContain(board, mascot.Running);
+                AnimationTick();
+                Assert.True(mascot.AtRest, action + " after a new mood: " + string.Join(", ", mascot.NotAtRest));
+                // Stopped by a pause (the window minimized).
+                mascot.Mood = HelperMood.Idle;
+                StartMidway(mascot, action);
+                mascot.Paused = true;
+                Assert.Empty(mascot.Running);
+                AnimationTick();
+                Assert.True(mascot.AtRest, action + " after a pause: " + string.Join(", ", mascot.NotAtRest));
+                mascot.Paused = false;
+            }
+            mascot.AnimationsEnabled = false;
+        });
+    }
+
+    [Theory]
+    [InlineData(MascotAction.Tap)]
+    [InlineData(MascotAction.CheckWatch)]
+    [InlineData(MascotAction.Yawn)]
+    [InlineData(MascotAction.Doze)]
+    public void Input_during_a_sign_of_waiting_stops_it_at_once_and_leaves_the_mascot_at_rest(MascotAction sign)
+    {
+        MainWindowPagesTests.OnSta(() =>
+        {
+            var mascot = new HelperCharacter(new Random(19)) { AnimationsEnabled = true };
+            var t = DateTime.UtcNow;
+            var end = t.AddMinutes(30);
+            while (mascot.Brain.Action != sign)
+            {
+                t = t.AddMilliseconds(250);
+                Assert.True(t < end, sign + " never started");
+                mascot.Tick(t);
+            }
+            Midway(mascot, sign);
+            mascot.NoteInput(t.AddMilliseconds(100));
+            Assert.Equal(MascotAction.None, mascot.Brain.Action);
+            Assert.Null(mascot.CurrentAction);
+            // A blink of 0.2 s that started before ends too.
+            System.Threading.Thread.Sleep(300);
+            AnimationTick();
+            Assert.True(mascot.AtRest, string.Join(", ", mascot.NotAtRest));
+            Assert.Equal(1, mascot.LidsScale);
+            mascot.AnimationsEnabled = false;
+        });
+    }
+
+    [Fact]
+    public void A_new_mood_while_it_is_bored_opens_its_eyes()
+    {
+        MainWindowPagesTests.OnSta(() =>
+        {
+            var mascot = new HelperCharacter(new Random(23)) { AnimationsEnabled = true };
+            mascot.Tick(DateTime.UtcNow + MascotBrain.BoredAfter + TimeSpan.FromSeconds(5));
+            Assert.Equal(HelperCharacter.DrowsyLids, mascot.LidsScale);
+            mascot.Mood = HelperMood.Working;
+            Assert.Equal(MascotIdleStage.Awake, mascot.Brain.Stage);
+            Assert.Equal(1, mascot.LidsScale);
+            mascot.AnimationsEnabled = false;
+        });
+    }
+
+    [Fact]
+    public void Ending_a_still_pose_undoes_it_also_while_an_animation_turns_the_body()
+    {
+        MainWindowPagesTests.OnSta(() =>
+        {
+            var mascot = new HelperCharacter(new Random(13)) { AnimationsEnabled = false };
+            foreach (var pose in MascotBrain.StillClickPoses)
+            {
+                // Click until this pose shows; an animation on the tilt runs when the pose ends.
+                for (var i = 0; i < 20 && mascot.Brain.LastReaction != pose; i++) { mascot.EndStillPose(); mascot.Poke(); }
+                Assert.Equal(pose, mascot.Brain.LastReaction);
+                Assert.True(mascot.StillPoseShown);
+                Assert.False(mascot.AtRest && !mascot.SmileShown);
+                mascot.TiltTransform.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 15, TimeSpan.FromSeconds(1)));
+                Assert.True(mascot.TiltTransform.HasAnimatedProperties);
+                mascot.EndStillPose();
+                mascot.TiltTransform.BeginAnimation(RotateTransform.AngleProperty, null);
+                Assert.True(mascot.AtRest, pose + ": " + string.Join(", ", mascot.NotAtRest));
+                Assert.False(mascot.SmileShown);
+            }
         });
     }
 
@@ -515,6 +920,47 @@ public class UniformLayoutAndMascotTests
             {
                 typeof(DiskAnalyzerView).GetField("_scanCancel", Private).SetValue(view, null);
                 light.IsChecked = false;
+            }
+        });
+    }
+
+    [Fact]
+    public void A_key_or_a_mouse_move_in_the_window_wakes_the_waiting_mascot()
+    {
+        MainWindowPagesTests.OnSta(() =>
+        {
+            var window = MainWindowPagesTests.NewWindow();
+            window.WindowsAnimations = true;
+            window.WindowShownOverride = true;
+            MainWindowPagesTests.Invoke(window, "ApplyHealth", new Protocol.StatusInfo(), false, CompactLayoutTests.Health(), new DsregInfo(), false);
+            MainWindowPagesTests.Call(window, "ShowPage", MainWindowPagesTests.PageValue("Problems"), false);
+            MainWindowPagesTests.Call(window, "ApplyHelpers");
+            var mascot = MainWindowPagesTests.Get<HelperCharacter>(window, "Mascot");
+            try
+            {
+                Assert.Equal(HelperMood.Idle, mascot.Mood);
+                Assert.True(mascot.IsAnimating);
+                foreach (var input in new Action[]
+                {
+                    () => MainWindowPagesTests.Press(window, System.Windows.Input.Key.LeftShift),
+                    () => window.RaiseEvent(new System.Windows.Input.MouseEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0) { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseMoveEvent }),
+                })
+                {
+                    mascot.Tick(DateTime.UtcNow + MascotBrain.BoredAfter + TimeSpan.FromSeconds(10));
+                    Assert.Equal(MascotIdleStage.Bored, mascot.Brain.Stage);
+                    input();
+                    Assert.Equal(MascotIdleStage.Awake, mascot.Brain.Stage);
+                    Assert.Equal(1, mascot.LidsScale);
+                }
+                // A move to the same place (WPF raises one after a layout change) is no input.
+                mascot.Tick(DateTime.UtcNow + MascotBrain.BoredAfter + TimeSpan.FromSeconds(10));
+                window.RaiseEvent(new System.Windows.Input.MouseEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0) { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseMoveEvent });
+                Assert.Equal(MascotIdleStage.Bored, mascot.Brain.Stage);
+            }
+            finally
+            {
+                window.WindowsAnimations = false;
+                MainWindowPagesTests.Call(window, "ApplyHelpers");
             }
         });
     }

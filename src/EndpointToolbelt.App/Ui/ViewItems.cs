@@ -249,7 +249,7 @@ public sealed class AppRowView
         // Two apps of one name are told apart by the start of their ID, also on the one-line row.
         RowLabel = finding.SameNameAsAnother && !string.IsNullOrEmpty(finding.App.AppId) ? Label + " (ID " + (finding.App.AppId.Length >= 8 ? finding.App.AppId.Substring(0, 8) : finding.App.AppId) + ")" : Label;
         // After a remedy the post-check's state is the one shown: "App detected" only on new evidence.
-        ObservationWord = finding.AfterRemedy is PostCheckState state ? PostCheck.Word(state) : AppDecisions.Word(finding);
+        ObservationWord = PostCheck.Word(finding);
         var where = finding.ForBothScopes ? "for this device and assigned to you" : finding.App.Scope == "user" ? "assigned to you" : "for this device";
         // An MSI or Store app says its kind first ("MSI, for this device"); a Win32 app, the usual kind, does not.
         if (finding.App.KindWord.Length > 0) { where = finding.App.KindWord + ", " + where; }

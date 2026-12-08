@@ -56,4 +56,32 @@ internal static class AppStateEvidence
             item.Parts.Add(new DiagnosisPart { Kind = "code", Value = "0x" + code.ToString("X8", CultureInfo.InvariantCulture) });
         return item;
     }
+
+    /// <summary>
+    /// An app whose installer reported success while its detection rule does not find it (the
+    /// PACKAGING verdict), as a failed detection; null for any other row or a scope not visible.
+    /// Only the support package's analysis uses it, next to the app's checked detection rules.
+    /// </summary>
+    internal static DiagnosisEvent NotDetected(AppStateRow row, string visibleUserScope, int sourceOrder)
+    {
+        if (row == null || row.Verdict != "PACKAGING" || !Guid.TryParseExact(row.AppId, "D", out var appId) ||
+            !row.KeyWrittenUtc.HasValue || sourceOrder < 0) return null;
+        var device = row.ScopeId == AppState.DeviceScopeId;
+        if (!device && (!Guid.TryParseExact(visibleUserScope, "D", out var userId) ||
+            !Guid.TryParseExact(row.ScopeId, "D", out var scopeId) || userId != scopeId)) return null;
+        return new DiagnosisEvent
+        {
+            EventId = "appDetect_" + sourceOrder.ToString(CultureInfo.InvariantCulture),
+            SubjectKey = "app:" + appId.ToString("D") + (device ? ":device" : ":user"),
+            AttemptId = "",
+            Utc = row.KeyWrittenUtc.Value.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture),
+            SourceOrder = sourceOrder,
+            Source = "appState",
+            SourceRef = new DiagnosisSourceReference { Family = "Win32Apps" },
+            Phase = "detect",
+            Outcome = "failed",
+            RuleId = "appState.detect.failed",
+            Confidence = "high",
+        };
+    }
 }

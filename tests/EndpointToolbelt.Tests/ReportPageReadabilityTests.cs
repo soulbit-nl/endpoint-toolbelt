@@ -105,12 +105,14 @@ public class ReportPageReadabilityTests
             Check("side-text", "side");
             Check("side-muted", "side");
             Check("side-text", "side-hover");
-            // The publisher's mark in the panel about the page: its wordmark takes the text colour and "Software" the quiet one,
-            // checked above at 4.5:1; the square and the symbols cut out of it are a graphic (3:1). Bit keeps the logo's own orange,
-            // with his face in dark grey on it.
-            if (Contrast("#2f2f2f", "#ff914d") < 3) { low.Add((dark ? "dark " : "light ") + "Bit's face"); }
-            if (Contrast(c["mark-grey"], c["card"]) < 3 || Contrast(c["mark-grey"], c["page"]) < 3) { low.Add((dark ? "dark " : "light ") + "square on card"); }
-            if (Contrast(c["card"], c["mark-grey"]) < 3) { low.Add((dark ? "dark " : "light ") + "symbol on square"); }
+            // The publisher's logo in the panel about the page keeps the colours of its file for this ground: the word, the grey
+            // block and "SOFTWARE" are a graphic (3:1) on the panel and the page. Bit keeps the logo's own orange, with his eyes in
+            // dark grey on it.
+            if (Contrast("#2f2f2f", "#ff914d") < 3) { low.Add((dark ? "dark " : "light ") + "Bit's eyes"); }
+            foreach (var part in dark ? new[] { "#d6d6d6", "#a6a6a6", "#a9a9a9" } : new[] { "#545454", "#4e4e4e", "#6b6b6b" })
+            {
+                if (Contrast(part, c["card"]) < 3 || Contrast(part, c["page"]) < 3) { low.Add((dark ? "dark " : "light ") + "logo " + part); }
+            }
             if (c.ContainsKey("map-text"))
             {
                 // The names on the map, on each folder colour.
@@ -118,14 +120,13 @@ public class ReportPageReadabilityTests
             }
         }
         Assert.Empty(low);
-        // The mark's wordmark, "Software", the square and its symbols take these colours, so the checks above hold for them in both schemes.
-        Assert.Contains(".bit-logo .bit-wm{fill:var(--text)}", style);
-        Assert.Contains(".bit-logo .bit-grey{fill:var(--mark-grey)}", style);
-        Assert.Contains("text-transform:uppercase;color:var(--muted);", style);
-        Assert.Contains(".bit-logo .bit-ask{fill:none;stroke:var(--card);", style);
-        Assert.Contains(".bit-logo .bit-done{fill:none;stroke:var(--card);", style);
-        // On paper the page takes the light colours, which the checks above cover.
-        Assert.Contains("--mark-grey:#4e4e4e", Regex.Match(style, @"@media print\{:root\{color-scheme:light;([^}]*)\}\}", RegexOptions.None, Limit).Groups[1].Value);
+        // Those are the colours of the two logo files, and each scheme shows the file for its ground (on paper the light one).
+        var onLight = System.Text.Encoding.UTF8.GetString(PublisherMark.FileBytes(PublisherMark.OnLightFile));
+        var onDark = System.Text.Encoding.UTF8.GetString(PublisherMark.FileBytes(PublisherMark.OnDarkFile));
+        foreach (var fill in new[] { "#545454", "#4e4e4e", "#6b6b6b", "#ff914d", "#2f2f2f" }) { Assert.Contains("\"" + fill + "\"", onLight); }
+        foreach (var fill in new[] { "#d6d6d6", "#a6a6a6", "#a9a9a9", "#ff914d", "#2f2f2f" }) { Assert.Contains("\"" + fill + "\"", onDark); }
+        Assert.Contains("@media (prefers-color-scheme:dark){.mark .on-light{display:none}.mark .on-dark{display:block}}", style);
+        Assert.Contains("@media print{.mark .on-light{display:block}.mark .on-dark{display:none}}", style);
         // The open tab: near-black on orange.
         Assert.True(Contrast("#1a1a1a", Colours(style, dark: false)["accent"]) >= 4.5);
         Assert.True(Contrast("#1a1a1a", Colours(style, dark: true)["accent"]) >= 4.5);

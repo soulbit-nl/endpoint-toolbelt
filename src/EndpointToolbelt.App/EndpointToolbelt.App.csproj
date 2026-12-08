@@ -29,6 +29,11 @@
 
   <ItemGroup>
     <Resource Include="Assets\EndpointToolbelt.ico" />
+    <!-- The publisher's logo, exact copies of its files: the pictures for About, the drawings for the exported pages. -->
+    <Resource Include="Assets\SoulBit\soulbit-logo-800.png" />
+    <Resource Include="Assets\SoulBit\soulbit-logo-light-800.png" />
+    <EmbeddedResource Include="Assets\SoulBit\soulbit-logo.svg" LogicalName="EndpointToolbelt.App.Assets.SoulBit.soulbit-logo.svg" />
+    <EmbeddedResource Include="Assets\SoulBit\soulbit-logo-light.svg" LogicalName="EndpointToolbelt.App.Assets.SoulBit.soulbit-logo-light.svg" />
   </ItemGroup>
 
   <ItemGroup>

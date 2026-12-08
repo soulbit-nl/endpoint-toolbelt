@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace EndpointToolbelt.App.Core;
 
@@ -29,7 +30,8 @@ public enum HelperMood
 
 /// <summary>
 /// One small movement of the mascot, at most one at a time: an idle action (a look to the left
-/// or right, a small wave of its bit, a tilt) or the happy bounce when something ended well.
+/// or right, a small wave of its bit, a tilt), a sign that it waits while nobody uses the app, the
+/// happy bounce when something ended well, or one of its answers to a click.
 /// </summary>
 public enum MascotAction
 {
@@ -52,8 +54,63 @@ public enum MascotAction
     /// <summary>The whole body squashes, jumps stretched and squashes again as it lands (idle).</summary>
     SquashJump,
 
-    /// <summary>The answer to a click: a hop with happy eyes.</summary>
-    Poke,
+    /// <summary>Impatient: the bit taps on its head three times while the eyes look up at it.</summary>
+    Tap,
+
+    /// <summary>Impatient: it looks down at its wrist, as if at a watch, with a small tilt.</summary>
+    CheckWatch,
+
+    /// <summary>Bored: the eyes close, the mouth opens wide and the body stretches a little.</summary>
+    Yawn,
+
+    /// <summary>Bored: the eyes close and a small "z" floats up and fades.</summary>
+    Doze,
+
+    /// <summary>A click: a hop with happy eyes.</summary>
+    HappyHop,
+
+    /// <summary>A click: it turns around once, with a small hop.</summary>
+    Spin,
+
+    /// <summary>A click: one eye closes for a moment, the head tilted.</summary>
+    Wink,
+
+    /// <summary>A click: the bit bounces on its head, twice, and settles.</summary>
+    BitBounce,
+
+    /// <summary>A click: a happy squash and stretch in place, with happy eyes.</summary>
+    Stretch,
+
+    /// <summary>A click: the eyes look to one side, then to the other, and back.</summary>
+    LookAround,
+
+    /// <summary>A click: a small heart rises beside its head and fades.</summary>
+    Heart,
+
+    /// <summary>A click: the eyes squeeze, the head jerks forward and the bit jumps.</summary>
+    Sneeze,
+
+    /// <summary>A click: the eyes nod twice.</summary>
+    Nod,
+
+    /// <summary>A click: it juggles its bit from one side to the other, the eyes following it.</summary>
+    Juggle,
+
+    /// <summary>A click while something is wrong: a puzzled tilt, no hop and no happy eyes.</summary>
+    PuzzledTilt,
+}
+
+/// <summary>How long the mascot has waited at rest without the user doing anything in the window.</summary>
+public enum MascotIdleStage
+{
+    /// <summary>Someone used the window recently: the normal idle actions.</summary>
+    Awake,
+
+    /// <summary>No input for <see cref="MascotBrain.ImpatientAfter"/>: it looks around, taps and checks its watch.</summary>
+    Impatient,
+
+    /// <summary>No input for <see cref="MascotBrain.BoredAfter"/>: its eyes half closed, it yawns and dozes.</summary>
+    Bored,
 }
 
 /// <summary>
@@ -119,6 +176,10 @@ public static class HelperRules
 /// reaction (any mood but idle) takes priority: it stops an idle action; while it asks for attention
 /// or shows an error it makes only calm actions (a look aside, a tilt) at the same pace, while it works
 /// or scans none; done starts the happy bounce.
+/// While it rests and nobody uses the window it shows that it waits: after <see cref="ImpatientAfter"/>
+/// without input its actions turn impatient, after <see cref="BoredAfter"/> it gets sleepy (eyes half
+/// closed, a yawn or a doze at a slower pace, no blinks). Any input wakes it at once. The stage is
+/// checked when something is due anyway, so waiting needs no timer of its own.
 /// </summary>
 public sealed class MascotBrain
 {
@@ -127,7 +188,15 @@ public sealed class MascotBrain
     public static readonly TimeSpan ActionMin = TimeSpan.FromSeconds(3);
     public static readonly TimeSpan ActionMax = TimeSpan.FromSeconds(6);
 
-    /// <summary>How long an idle action takes (look, wave, tilt), and the bounce.</summary>
+    /// <summary>The slower pace of the sleepy actions (a yawn, a doze).</summary>
+    public static readonly TimeSpan BoredActionMin = TimeSpan.FromSeconds(6);
+    public static readonly TimeSpan BoredActionMax = TimeSpan.FromSeconds(12);
+
+    /// <summary>How long it rests without input in the window before it gets impatient, and before it gets bored.</summary>
+    public static readonly TimeSpan ImpatientAfter = TimeSpan.FromMinutes(1);
+    public static readonly TimeSpan BoredAfter = TimeSpan.FromMinutes(3);
+
+    /// <summary>How long an action takes (an idle action, a sign of waiting, an answer to a click), and the bounce.</summary>
     public static readonly TimeSpan ActionLength = TimeSpan.FromSeconds(1.6);
     public static readonly TimeSpan BounceLength = TimeSpan.FromSeconds(0.6);
 
@@ -135,6 +204,28 @@ public sealed class MascotBrain
 
     /// <summary>The calm actions while it asks for attention or shows an error: it looks around or tilts its head, never hops, waves or smiles.</summary>
     private static readonly MascotAction[] CalmActions = { MascotAction.LookLeft, MascotAction.LookRight, MascotAction.Tilt };
+
+    /// <summary>While it waits impatiently: it looks around, taps its bit and checks its watch.</summary>
+    public static readonly IReadOnlyList<MascotAction> ImpatientActions = new[] { MascotAction.LookLeft, MascotAction.LookRight, MascotAction.Tap, MascotAction.CheckWatch };
+
+    /// <summary>While it is bored: it yawns or dozes off.</summary>
+    public static readonly IReadOnlyList<MascotAction> BoredActions = new[] { MascotAction.Yawn, MascotAction.Doze };
+
+    /// <summary>Its ten answers to a click while it rests.</summary>
+    public static readonly IReadOnlyList<MascotAction> ClickReactions = new[]
+    {
+        MascotAction.HappyHop, MascotAction.Spin, MascotAction.Wink, MascotAction.BitBounce, MascotAction.Stretch,
+        MascotAction.LookAround, MascotAction.Heart, MascotAction.Sneeze, MascotAction.Nod, MascotAction.Juggle,
+    };
+
+    /// <summary>Its answers to a click while it shows done: the ones that move the whole figure (the done face and bit stay).</summary>
+    public static readonly IReadOnlyList<MascotAction> DoneClickReactions = new[] { MascotAction.HappyHop, MascotAction.Spin, MascotAction.Stretch, MascotAction.Heart };
+
+    /// <summary>Its answers to a click while it asks for attention or shows an error: calm, never happy.</summary>
+    public static readonly IReadOnlyList<MascotAction> CalmClickReactions = new[] { MascotAction.PuzzledTilt, MascotAction.LookAround };
+
+    /// <summary>The still poses a click shows while it rests and Windows animations are off (happy eyes, a wink, a heart, a look aside).</summary>
+    public static readonly IReadOnlyList<MascotAction> StillClickPoses = new[] { MascotAction.HappyHop, MascotAction.Wink, MascotAction.Heart, MascotAction.LookAround };
 
     /// <summary>The moods with actions of their own: idle (all eight) and attention and error (the calm ones).</summary>
     private static bool Acts(HelperMood mood) => mood is HelperMood.Idle or HelperMood.Attention or HelperMood.Error;
@@ -157,6 +248,15 @@ public sealed class MascotBrain
     /// <summary>When the next action starts; null while it does not move, works or shows done.</summary>
     public DateTime? NextActionUtc { get; private set; }
 
+    /// <summary>The last input in the window (or when it started to move); the idle stage counts from here.</summary>
+    public DateTime LastInputUtc { get; private set; }
+
+    /// <summary>How long it has waited at rest, as of the last tick; awake in every other mood and while still.</summary>
+    public MascotIdleStage Stage { get; private set; }
+
+    /// <summary>The last answer to a click (moving or a still pose); the next one is always another, where there is a choice.</summary>
+    public MascotAction LastReaction { get; private set; }
+
     /// <summary>The earliest moment something is due (a blink, an action's start or end); null when nothing is.</summary>
     public DateTime? NextDueUtc
     {
@@ -173,7 +273,8 @@ public sealed class MascotBrain
 
     /// <summary>
     /// The conditions to move: Windows' animation effects, high contrast and whether the mascot is shown
-    /// (the window not minimized or hidden). True when this changed whether it moves.
+    /// (the window not minimized or hidden). True when this changed whether it moves. Shown again, it
+    /// starts over awake.
     /// </summary>
     public bool SetConditions(bool windowsAnimations, bool highContrast, bool shown, DateTime nowUtc)
     {
@@ -181,6 +282,8 @@ public sealed class MascotBrain
         if (moving == Moving) { return false; }
         Moving = moving;
         Action = MascotAction.None;
+        Stage = MascotIdleStage.Awake;
+        LastInputUtc = nowUtc;
         if (!moving)
         {
             NextBlinkUtc = null;
@@ -200,6 +303,8 @@ public sealed class MascotBrain
     {
         if (mood == Mood) { return MascotAction.None; }
         Mood = mood;
+        // Waiting shows only at rest; back at rest the stage is checked again at the next tick.
+        if (mood != HelperMood.Idle) { Stage = MascotIdleStage.Awake; }
         if (!Moving) { return MascotAction.None; }
         if (mood == HelperMood.Idle)
         {
@@ -222,12 +327,35 @@ public sealed class MascotBrain
     }
 
     /// <summary>
-    /// What is due at <paramref name="nowUtc"/>: a blink, and an idle action to start (none while another
-    /// action runs or a reaction shows). An action that has run its time ends first.
+    /// Input in the window (a key, the mouse, a click): the waiting starts over. When it was impatient or
+    /// bored it wakes at once: a sign of waiting that runs stops, and the next idle action comes a calm
+    /// pause later. True when it woke up.
+    /// </summary>
+    public bool Input(DateTime nowUtc)
+    {
+        LastInputUtc = nowUtc;
+        if (Stage == MascotIdleStage.Awake) { return false; }
+        Stage = MascotIdleStage.Awake;
+        if (Action is MascotAction.Tap or MascotAction.CheckWatch or MascotAction.Yawn or MascotAction.Doze)
+        {
+            Action = MascotAction.None;
+            if (Moving && Acts(Mood)) { NextActionUtc = nowUtc + Between(ActionMin, ActionMax); }
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// What is due at <paramref name="nowUtc"/>: a blink (none while it is bored), and an idle action to
+    /// start (none while another action runs or a reaction shows). An action that has run its time ends
+    /// first. At rest the idle stage follows the time since the last input.
     /// </summary>
     public (bool Blink, MascotAction Start) Tick(DateTime nowUtc)
     {
         if (!Moving) { return (false, MascotAction.None); }
+        Stage = Mood != HelperMood.Idle ? MascotIdleStage.Awake
+            : nowUtc - LastInputUtc >= BoredAfter ? MascotIdleStage.Bored
+            : nowUtc - LastInputUtc >= ImpatientAfter ? MascotIdleStage.Impatient
+            : MascotIdleStage.Awake;
         if (Action != MascotAction.None && nowUtc >= ActionEndsUtc)
         {
             Action = MascotAction.None;
@@ -236,34 +364,73 @@ public sealed class MascotBrain
         var blink = false;
         if (NextBlinkUtc.HasValue && nowUtc >= NextBlinkUtc.Value)
         {
-            blink = true;
+            // Half asleep, its eyes stay half closed.
+            blink = Stage != MascotIdleStage.Bored;
             NextBlinkUtc = nowUtc + Between(BlinkMin, BlinkMax);
         }
         var start = MascotAction.None;
         if (Acts(Mood) && Action == MascotAction.None && NextActionUtc.HasValue && nowUtc >= NextActionUtc.Value)
         {
-            var choice = Mood == HelperMood.Idle ? IdleActions : CalmActions;
-            start = choice[_random.Next(choice.Length)];
+            IReadOnlyList<MascotAction> choice = Mood != HelperMood.Idle ? CalmActions : Stage switch
+            {
+                MascotIdleStage.Impatient => ImpatientActions,
+                MascotIdleStage.Bored => BoredActions,
+                _ => IdleActions,
+            };
+            start = choice[_random.Next(choice.Count)];
             Action = start;
             ActionEndsUtc = nowUtc + ActionLength;
-            NextActionUtc = ActionEndsUtc + Between(ActionMin, ActionMax);
+            NextActionUtc = ActionEndsUtc + (Stage == MascotIdleStage.Bored ? Between(BoredActionMin, BoredActionMax) : Between(ActionMin, ActionMax));
         }
         return (blink, start);
     }
 
     /// <summary>
-    /// A click on the mascot: a hop with happy eyes while it rests or shows done, a puzzled tilt while
-    /// it asks for attention or shows an error (it still answers, without looking happy), nothing while
-    /// it works or scans. Only while it moves, and never on top of another action (clicks during one are
-    /// ignored). The next idle action comes a calm pause later. Returns the action to start, or none.
+    /// A click on the mascot (input too: it wakes it). One of its answers, never the same twice in a
+    /// row: any of the ten while it rests (<see cref="ClickReactions"/>), the ones that move the whole
+    /// figure while it shows done, a puzzled tilt or a look around while it asks for attention or shows
+    /// an error (it still answers, without looking happy), nothing while it works or scans. Only while
+    /// it moves, and never on top of another action: a click during one is ignored, so clicks never
+    /// stack. The next idle action comes a calm pause later. Returns the action to start, or none.
     /// </summary>
     public MascotAction Poke(DateTime nowUtc)
     {
+        Input(nowUtc);
         if (!Moving || Action != MascotAction.None || Mood is HelperMood.Working or HelperMood.Scanning) { return MascotAction.None; }
-        Action = MascotAction.Poke;
+        var reaction = Pick(Mood switch
+        {
+            HelperMood.Idle => ClickReactions,
+            HelperMood.Done => DoneClickReactions,
+            _ => CalmClickReactions,
+        });
+        Action = reaction;
         ActionEndsUtc = nowUtc + ActionLength;
         if (Acts(Mood)) { NextActionUtc = ActionEndsUtc + Between(ActionMin, ActionMax); }
-        return MascotAction.Poke;
+        return reaction;
+    }
+
+    /// <summary>
+    /// A click while it is still because Windows animations are off: the still pose to show for a moment,
+    /// never the same twice in a row while it rests (happy eyes, a wink, a heart, a look aside); the
+    /// puzzled tilt in done, attention and error; none while it works or scans.
+    /// </summary>
+    public MascotAction StillPoke()
+    {
+        if (Mood is HelperMood.Working or HelperMood.Scanning) { return MascotAction.None; }
+        return Pick(Mood == HelperMood.Idle ? StillClickPoses : new[] { MascotAction.PuzzledTilt });
+    }
+
+    /// <summary>One of <paramref name="set"/> at random, but not the last answer to a click when there is another.</summary>
+    private MascotAction Pick(IReadOnlyList<MascotAction> set)
+    {
+        var others = new List<MascotAction>(set.Count);
+        foreach (var action in set)
+        {
+            if (action != LastReaction) { others.Add(action); }
+        }
+        if (others.Count == 0) { others.AddRange(set); }
+        LastReaction = others[_random.Next(others.Count)];
+        return LastReaction;
     }
 
     private TimeSpan Between(TimeSpan min, TimeSpan max) => min + TimeSpan.FromMilliseconds(_random.NextDouble() * (max - min).TotalMilliseconds);

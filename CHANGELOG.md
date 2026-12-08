@@ -13,6 +13,24 @@ Version numbers follow the impact on end users rather than strict
 groundwork, small improvements and fixes, raise the patch number; larger changes that users
 notice raise the minor number; breaking changes raise the major number.
 
+## [1.2.1] - 2026-12-08
+
+### Improved
+
+- About and the exported pages show the publisher's new logo.
+- An app that installs but is not detected shows each detection rule checked on the device, with similar keys or paths.
+- After a step, an app whose package needs fixing keeps its own finding instead of "Awaiting evidence".
+- An installer that ends with success within seconds while nothing its rules look for exists is named as such.
+- The window no longer has a Close button of its own; it closes with its title bar, as other Windows apps do.
+- Analyze disk space: the treemap shows the largest files as blocks and marks the file or file type chosen in the lists.
+- Analyze disk space: the folders on the treemap take their own colours in every folder you go into.
+- The mascot answers a click with one of ten small moves, and grows impatient, then sleepy, when the app is left alone.
+- An app's view shows Open in Company Portal as a button, lined up with the text below it.
+
+### Fixed
+
+- Analyze disk space: in a window that is not wide, the treemap now opens at the folder chosen in Folders.
+
 ## [1.2.0] - 2026-12-07
 
 ### New

@@ -76,6 +76,6 @@ public class DiagnosisResponseTests
         Assert.True(buffer.Length <= DiagnosisContract.MaxPackageBytes);
         Assert.True(entry.Header.EventsTruncated > 0);
         Assert.Equal("e_849", entry.Snapshot.Events.Last().EventId);
-        Assert.Contains("\"rulesVersion\":\"1\"", Encoding.UTF8.GetString(buffer.ToArray()));
+        Assert.Contains("\"rulesVersion\":\"" + DiagnosisContract.RulesVersion + "\"", Encoding.UTF8.GetString(buffer.ToArray()));
     }
 }

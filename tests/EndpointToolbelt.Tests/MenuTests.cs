@@ -434,7 +434,7 @@ public class MenuTests
     }
 
     [Fact]
-    public void No_header_one_line_rows_the_copy_links_behind_View_details_and_Close_in_the_footer_line()
+    public void No_header_one_line_rows_the_copy_links_behind_View_details_and_About_in_the_footer_line()
     {
         var xaml = MainWindow();
         string Name(XElement e) => (string)e.Attribute(X + "Name");
@@ -450,10 +450,9 @@ public class MenuTests
         Assert.Equal("NoWrap", (string)Named(xaml, "StatusLabel").Attribute("TextWrapping"));
         Assert.Contains(status.Descendants(), e => Name(e) == "StatusWord");
         Assert.Contains(status.Descendants(), e => Name(e) == "DetailsButton");
-        // Close shares the footer line with the version and About, and keeps its key and automation ID.
-        var close = Named(xaml, "CloseButton");
-        Assert.Equal("_Close", (string)close.Attribute("Content"));
-        Assert.Contains(close.Parent.Elements(), e => Name(e) == "VersionText");
+        // About shares the footer line with the version; there is no Close button of its own, the title bar closes the window.
+        Assert.Contains(Named(xaml, "AboutButton").Parent.Elements(), e => Name(e) == "VersionText");
+        Assert.DoesNotContain(xaml.Descendants(), e => Name(e) == "CloseButton");
         // The health link sits on the verdict's line.
         Assert.Same(Named(xaml, "HealthVerdict").Parent, Named(xaml, "HealthToggle").Parent);
         // A tool row is one line: no line on what it does under the name.

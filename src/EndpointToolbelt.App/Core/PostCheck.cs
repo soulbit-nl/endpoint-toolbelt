@@ -76,6 +76,13 @@ public enum PostCheckReason
 
     /// <summary>More than one record matches the app ID and scope.</summary>
     TwoCandidates,
+
+    /// <summary>
+    /// The app installs but is not detected, and nothing newer says otherwise: a step on the device
+    /// cannot change that, only a fix of its package or detection rule in Intune. Shown as its own
+    /// finding, never as awaiting evidence.
+    /// </summary>
+    PackageUnchanged,
 }
 
 /// <summary>
@@ -251,13 +258,13 @@ public static class PostCheck
         var detected = match.Case == AppCase.Detected && match.Observation == AppObservation.Detected && match.App.Intent != "uninstall";
         if (match.App.ObservedUtc is not DateTime observed)
         {
-            return detected ? (PostCheckState.Detected, PostCheckReason.NowDetected, match) : (PostCheckState.AwaitingEvidence, PostCheckReason.TimeUnknown, match);
+            return detected ? (PostCheckState.Detected, PostCheckReason.NowDetected, match) : Packaging(PostCheckState.AwaitingEvidence, PostCheckReason.TimeUnknown, match);
         }
         if (remedy.AtUtc is not DateTime at || observed <= at || (remedy.ObservedUtc is DateTime before && observed <= before))
         {
             // The same time, but a finding the remedy could only follow when it was not detected now
             // says installed and detected: the IME changed the record's content, not its time.
-            return detected ? (PostCheckState.Detected, PostCheckReason.NowDetected, match) : (PostCheckState.AwaitingEvidence, PostCheckReason.Unchanged, match);
+            return detected ? (PostCheckState.Detected, PostCheckReason.NowDetected, match) : Packaging(PostCheckState.AwaitingEvidence, PostCheckReason.Unchanged, match);
         }
         if (detected)
         {
@@ -270,6 +277,18 @@ public static class PostCheck
             _ => (PostCheckState.Unknown, PostCheckReason.NewerUnclear, match),
         };
     }
+
+    /// <summary>
+    /// An app that installs but is not detected (the package or its detection rule needs fixing)
+    /// does not keep awaiting evidence once a newer diagnosis read the same, unchanged record (or one
+    /// without a time): nothing on the device changes that. It keeps its own finding, as a failure
+    /// that no step here fixes. Before such a diagnosis it awaits evidence as any app does.
+    /// </summary>
+    private static (PostCheckState State, PostCheckReason Reason, AppFinding Match) Packaging(PostCheckState state, PostCheckReason reason, AppFinding app)
+        => state == PostCheckState.AwaitingEvidence && reason is PostCheckReason.Unchanged or PostCheckReason.TimeUnknown
+            && app?.Case == AppCase.InstalledNotDetected && app.Observation == AppObservation.Failed
+            ? (PostCheckState.Failed, PostCheckReason.PackageUnchanged, app)
+            : (state, reason, app);
 
     /// <summary>
     /// Compares every active remedy with a newer finished diagnosis and keeps the result in the
@@ -388,6 +407,13 @@ public static class PostCheck
         };
         var label = app.App.Label;
         var after = "After " + RemedyName(remedy) + " (" + Taken(remedy, zone) + ")";
+        if (reason == PostCheckReason.PackageUnchanged)
+        {
+            // The finding's own words and step stay (the package needs fixing in Intune), with the step taken as evidence.
+            f.Evidence = (string.IsNullOrWhiteSpace(f.Evidence) ? "" : f.Evidence.TrimEnd() + " ") + after
+                + ", nothing new: the app still installs but is not detected, and stays so until its package or detection rule is fixed in Intune.";
+            return f;
+        }
         switch (state)
         {
             case PostCheckState.Detected:
@@ -553,12 +579,21 @@ public static class PostCheck
         _ => "Unknown",
     };
 
+    /// <summary>
+    /// The word a finding's status shows: the post-check state after a step, except for an app whose
+    /// package needs fixing, which keeps its own word; the finding's own word without a step.
+    /// </summary>
+    public static string Word(AppFinding finding)
+        => finding?.AfterRemedy is PostCheckState state && finding.AfterRemedyReason != PostCheckReason.PackageUnchanged ? Word(state) : AppDecisions.Word(finding);
+
+    private const string StillNotDetected = "Still not detected";
+
     /// <summary>The post-check line of the app's details: the state, the remedy and the evidence.</summary>
     public static string Line(AppFinding finding, TimeZoneInfo zone = null)
     {
         if (finding?.Remedy == null || finding.AfterRemedy is not PostCheckState state) { return ""; }
         var remedy = finding.Remedy;
-        var line = "Post-check: " + Word(state) + " · " + Capital(RemedyName(remedy)) + " at " + Taken(remedy, zone) + " · from diagnosis " + remedy.DiagnosisId;
+        var line = "Post-check: " + (finding.AfterRemedyReason == PostCheckReason.PackageUnchanged ? StillNotDetected : Word(state)) + " · " + Capital(RemedyName(remedy)) + " at " + Taken(remedy, zone) + " · from diagnosis " + remedy.DiagnosisId;
         if (finding.AfterRemedyReason == PostCheckReason.NotCheckedYet) { return line + " · not checked again yet"; }
         var seen = finding.App.ObservedUtc is DateTime observed ? ", recorded " + AppDecisions.When(observed, zone) : "";
         return line + " · checked in diagnosis " + finding.DiagnosisId + seen;
@@ -573,7 +608,9 @@ public static class PostCheck
         if (finding?.Remedy == null || finding.AfterRemedy is not PostCheckState state) { return null; }
         var remedy = finding.Remedy;
         var run = string.IsNullOrEmpty(remedy.RunId) ? "" : " (run " + remedy.RunId + ")";
-        var result = finding.AfterRemedyReason == PostCheckReason.NotCheckedYet
+        var result = finding.AfterRemedyReason == PostCheckReason.PackageUnchanged
+            ? StillNotDetected + ", the package or its detection rule needs fixing (diagnosis " + finding.DiagnosisId + ")"
+            : finding.AfterRemedyReason == PostCheckReason.NotCheckedYet
             ? Word(state) + ", not checked again yet"
             : Word(state) + (state == PostCheckState.Failed && !string.IsNullOrEmpty(finding.App.Code) ? " " + finding.App.Code : "")
                 + " in diagnosis " + finding.DiagnosisId
@@ -643,15 +680,17 @@ public static class PostCheck
         var list = (checkedNow ?? Array.Empty<RemedyRecord>()).ToList();
         if (list.Count == 0) { return ("", Tone.Neutral); }
         var detected = list.Where(r => r.State == PostCheckState.Detected).ToList();
-        var failed = list.Where(r => r.State == PostCheckState.Failed).ToList();
+        var package = list.Where(r => r.State == PostCheckState.Failed && r.Reason == PostCheckReason.PackageUnchanged).ToList();
+        var failed = list.Where(r => r.State == PostCheckState.Failed && r.Reason != PostCheckReason.PackageUnchanged).ToList();
         var unknown = list.Where(r => r.State == PostCheckState.Unknown).ToList();
         var waiting = list.Where(r => r.State == PostCheckState.AwaitingEvidence).ToList();
         var parts = new List<string>();
         if (detected.Count > 0) { parts.Add("App detected: " + Names(detected) + "."); }
         if (failed.Count > 0) { parts.Add("Failed again: " + Names(failed) + "."); }
+        if (package.Count > 0) { parts.Add("Still not detected: " + Names(package) + "; its package needs fixing in Intune."); }
         if (unknown.Count > 0) { parts.Add("Result not known: " + Names(unknown) + "; copy details for IT."); }
         if (waiting.Count > 0) { parts.Add("Awaiting evidence: " + Names(waiting) + "; check again later."); }
-        var tone = failed.Count > 0 || unknown.Count > 0 || otherApps > 0 ? Tone.Warning : waiting.Count > 0 ? Tone.Neutral : Tone.Success;
+        var tone = failed.Count > 0 || package.Count > 0 || unknown.Count > 0 || otherApps > 0 ? Tone.Warning : waiting.Count > 0 ? Tone.Neutral : Tone.Success;
         if (otherApps > 0) { parts.Add(OthersText(otherApps) + "; see the list."); }
         return ("Post-check: " + string.Join(" ", parts) + " Nothing was changed.", tone);
     }

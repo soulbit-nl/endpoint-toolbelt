@@ -57,6 +57,34 @@ public class AppDetailBackTests
     private static string BackName(MainWindow window) => AutomationProperties.GetName(Get<Button>(window, "BackButton"));
 
     [Fact]
+    public void Open_in_Company_Portal_is_a_button_that_lines_up_with_Show_technical_details_when_it_is_the_only_action()
+    {
+        OnSta(() =>
+        {
+            var window = WindowOnAppPath();
+            Choose(window, "Contoso Agent");
+            var portal = Get<Button>(window, "AppPortalLink");
+            var tech = Get<Button>(window, "AppTechToggle");
+            // An action looks like the other secondary buttons; Show technical details stays a link.
+            Assert.Same(window.FindResource("SecondaryButton"), portal.Style);
+            Assert.Same(window.FindResource("LinkButton"), tech.Style);
+
+            Get<Button>(window, "AppStepButton").Visibility = Visibility.Collapsed;
+            Get<Button>(window, "CheckAgainButton").Visibility = Visibility.Collapsed;
+            portal.Visibility = Visibility.Visible;
+            CompactLayoutTests.Fit(window, WindowLayout.DefaultClientWidth, 900);
+            var card = Get<Border>(window, "AppDetail");
+            Assert.Equal(tech.TranslatePoint(new Point(0, 0), card).X, portal.TranslatePoint(new Point(0, 0), card).X, 1);
+
+            // After another button, the portal button keeps its distance from it.
+            var again = Get<Button>(window, "CheckAgainButton");
+            again.Visibility = Visibility.Visible;
+            CompactLayoutTests.Fit(window, WindowLayout.DefaultClientWidth, 900);
+            Assert.True(portal.TranslatePoint(new Point(0, 0), again).X >= again.ActualWidth + 8 - 0.5);
+        });
+    }
+
+    [Fact]
     public void Back_from_an_app_chosen_in_all_apps_returns_to_all_apps_at_the_same_scroll_position_and_focuses_its_row()
     {
         OnSta(() =>

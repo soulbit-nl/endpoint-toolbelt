@@ -203,6 +203,35 @@ public sealed class AppEvidence
     public DateTime? FailLastUtc => TimeText.ParseUtc(FailLastText);
 
     /// <summary>
+    /// An app that installed but is not detected: its detection rules, each checked on this device
+    /// in one sentence ("Rule 2 of 3 fails: ..."), one per line; when the IME logged the rule list
+    /// (UTC); how many rules the app has; why they could not be checked; and the seconds of an
+    /// installer that stopped at once while nothing its rules look for exists.
+    /// </summary>
+    [DataMember(Name = "rules")] public string RulesText { get; set; } = "";
+    [DataMember(Name = "rulesutc")] public string RulesListText { get; set; } = "";
+
+    /// <summary>Each rule's result, in the order of <see cref="RulesText"/>: "pass", "fail" or "notChecked", comma-separated.</summary>
+    [DataMember(Name = "rulesresult")] public string RulesResultText { get; set; } = "";
+    [DataMember(Name = "rulestotal")] public int? RulesTotal { get; set; }
+    [DataMember(Name = "rulesproblem")] public string RulesProblem { get; set; } = "";
+    [DataMember(Name = "quickstop")] public int? QuickStop { get; set; }
+
+    /// <summary>At most this many rule sentences are read, each cut to <see cref="MaxRuleText"/> characters.</summary>
+    public const int MaxRules = 10;
+    public const int MaxRuleText = 300;
+
+    public DateTime? RulesListUtc => TimeText.ParseUtc(RulesListText);
+
+    /// <summary>Each rule's result by position ("pass", "fail" or "notChecked"; "" for a token that is none of them).</summary>
+    public IReadOnlyList<string> RuleResults => (RulesResultText ?? "").Split(',').Select(t => t.Trim())
+        .Select(t => t is "pass" or "fail" or "notChecked" ? t : "").Take(MaxRules).ToList();
+
+    /// <summary>The rule sentences, at most <see cref="MaxRules"/>.</summary>
+    public IReadOnlyList<string> RuleLines => (RulesText ?? "").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0)
+        .Take(MaxRules).Select(l => l.Length > MaxRuleText ? l.Substring(0, MaxRuleText - 3) + "..." : l).ToList();
+
+    /// <summary>
     /// "gone" when the IME's own check-ins prove the app is no longer assigned to this scope, with the
     /// first and the last of those check-ins (UTC) and how many there were; '' otherwise (no proof).
     /// </summary>
@@ -667,6 +696,38 @@ public static class AppDecisions
     private static string Failure(string code)
         => InstallerExitCode(code) == CanceledExitCode ? "The installation was canceled before it finished" : "The install failed on this device";
 
+    /// <summary>
+    /// An installer that ended with success within seconds while nothing its detection rules look
+    /// for exists on this device, not even the folder or key they look in. The engine decides when
+    /// that holds; this is only the sentence.
+    /// </summary>
+    public static string InstallerStoppedText(int seconds)
+        => "The installer ended with success within " + Words.Count(Math.Max(seconds, 1), "second") + ", and nothing the app's detection rules look for exists on this device, "
+            + "not even the folder or key they look in. Trying again repeats exactly that; the packaging team should check that the package and its install command are complete.";
+
+    /// <summary>
+    /// The detection rules of an app that installed but is not detected: the failing ones as evidence
+    /// (on the card and in Copy details for IT), all of them for IT support; or why they could not be checked.
+    /// </summary>
+    private static void RuleEvidence(AppFinding f, AppEvidence app, TimeZoneInfo zone)
+    {
+        var lines = app.RuleLines;
+        if (lines.Count == 0)
+        {
+            if (!string.IsNullOrWhiteSpace(app.RulesProblem)) { f.Record = Join(f.Record, "Detection rules not checked: " + app.RulesProblem.Trim() + "."); }
+            return;
+        }
+        var listed = app.RulesListUtc is DateTime at ? " (rule list of " + When(at, zone) + ")" : "";
+        // The failing rules by their result, never by the sentence's words.
+        var results = app.RuleResults;
+        var failing = lines.Where((l, i) => i < results.Count && results[i] == "fail").ToList();
+        f.Evidence = Join(f.Evidence, failing.Count > 0
+            ? "Detection rules checked on this device" + listed + ": " + string.Join(" ", failing)
+            : "Detection rules checked on this device" + listed + ": none fails now. Check the apps again.");
+        var more = app.RulesTotal is int total && total > lines.Count ? " Only the first " + lines.Count.ToString(CultureInfo.InvariantCulture) + " of " + total.ToString(CultureInfo.InvariantCulture) + " rules were checked." : "";
+        f.Record = Join(f.Record, "All detection rules: " + string.Join(" ", lines) + more);
+    }
+
     /// <summary>The decision for one app, with the other apps of the diagnosis (for a dependency).</summary>
     public static AppFinding Decide(AppEvidence app, IReadOnlyList<AppEvidence> all, DateTime nowUtc, TimeZoneInfo zone = null, DateTime? lastImeCheckInUtc = null)
     {
@@ -692,9 +753,11 @@ public static class AppDecisions
             case "PACKAGING":
                 Set(f, AppCase.InstalledNotDetected, AppObservation.Failed, FindingSeverity.Error, AppNextStep.CopyForIt,
                     name + ": installed, but not detected",
+                    app.QuickStop is int seconds && seconds >= 0 ? InstallerStoppedText(seconds) :
                     "The installer finished, but the detection rule Intune uses for this app does not find it, so the install counts as failed. Trying again repeats exactly that; the packaging team must check the package and its detection rule.",
                     "Copy details for IT and send it to your IT support. Do not retry: it gives the same result.",
                     "Check the app's package and its detection rule against what the installer installs (" + (app.Code.Length > 0 ? app.Code : NotDetectedCode) + ").");
+                RuleEvidence(f, app, zone);
                 break;
             case "RETRY-HELPS" when app.Intent == "available":
                 Set(f, AppCase.AvailableFailed, AppObservation.Failed, FindingSeverity.Warning, AppNextStep.OpenCompanyPortal,

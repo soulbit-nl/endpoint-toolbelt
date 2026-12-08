@@ -36,6 +36,13 @@ public sealed class DiagnosisParts
 
     /// <summary>The IME's required check-ins of the scopes, with their policy lists, for whether a record is still assigned.</summary>
     public Func<RunContext, ISet<string>, ImeAssignmentRead> Assignments { get; set; } = (run, scopes) => ImeAssignments.Read(run, scopes);
+
+    /// <summary>
+    /// The detection rule check of the apps installed but not detected: each rule of the IME's newest
+    /// policy list checked on this device, with near misses (read-only; the scripts' runs stand for script rules).
+    /// </summary>
+    public Func<RunContext, IReadOnlyList<(string AppId, int Revision)>, IReadOnlyDictionary<string, ImeDetectionRun>, Dictionary<string, DetectionCheck>> RuleChecks { get; set; }
+        = (run, apps, scripts) => Ime.DetectionRules.CheckApps(run, apps, scripts);
 }
 
 /// <summary>
@@ -174,6 +181,16 @@ public sealed class DiagnoseAppsHandler : IActionHandler
         var now = run.Services.Clock.UtcNow;
         var noLongerAssigned = 0;
 
+        // Why an app that installed is not detected: its detection rules checked one by one (read-only).
+        var packaging = listed.Where(r => r.Verdict == "PACKAGING").Select(r => (r.AppId, r.Revision)).Distinct().ToList();
+        var ruleChecks = packaging.Count == 0 ? new Dictionary<string, DetectionCheck>(StringComparer.Ordinal)
+            : Safe(() => Parts.RuleChecks(run, packaging, detections), new Dictionary<string, DetectionCheck>(StringComparer.Ordinal));
+        if (packaging.Count > 0)
+        {
+            run.Log(string.Format(CultureInfo.InvariantCulture, "Detection rules: {0} of {1} checked on this device (read-only).",
+                ruleChecks.Values.Count(c => c.Rules.Count > 0), TextFormat.Count(packaging.Select(p => p.AppId).Distinct(StringComparer.Ordinal).Count(), "app installed but not detected")));
+        }
+
         foreach (var row in listed)
         {
             evidence.Attempts.TryGetValue(row.AppId, out var attempt);
@@ -183,7 +200,8 @@ public sealed class DiagnoseAppsHandler : IActionHandler
             sources.TryGetValue(row.AppId, out var source);
             var assignment = assignments == null ? null : ImeAssignments.Evaluate(row.ScopeId, row.AppId, row.Intent, row.KeyWrittenUtc, assignments, now);
             if (assignment?.NoLongerAssigned == true) { noLongerAssigned++; }
-            Write(run, row, attempt, retry, state.OtherAppIds.Contains(row.AppId), detection, source ?? "", kind, assignment);
+            var rules = row.Verdict == "PACKAGING" && ruleChecks.TryGetValue((row.AppId ?? "").ToLowerInvariant(), out var check) ? check : null;
+            Write(run, row, attempt, retry, state.OtherAppIds.Contains(row.AppId), detection, source ?? "", kind, assignment, rules);
         }
         if (assignments != null) { ImeAssignments.Report(run, assignments, noLongerAssigned); }
         foreach (var row in msiRows) { WriteMsi(run, row); }
@@ -463,11 +481,13 @@ public sealed class DiagnoseAppsHandler : IActionHandler
         return attempt.Phase == "Download" && ImeLog.Stuck(attempt).Length > 0;
     }
 
-    private static void Write(RunContext run, AppStateRow row, ImeAppAttempt attempt, ImeRetryEntry retry, bool shared, ImeDetectionRun detection = null, string nameSource = "", string kind = "win32", AssignmentVerdict assignment = null)
+    private static void Write(RunContext run, AppStateRow row, ImeAppAttempt attempt, ImeRetryEntry retry, bool shared, ImeDetectionRun detection = null, string nameSource = "", string kind = "win32", AssignmentVerdict assignment = null,
+        DetectionCheck rules = null)
     {
         var observed = ObservedUtc(row.LastUpdatedUtc);
         var download = DownloadProblem(row, attempt);
         var gone = assignment?.NoLongerAssigned == true;
+        var quickStop = rules == null ? null : InstallerStoppedAtOnce.Seconds(attempt, rules);
         run.WriteRecord("app-diagnosis",
             RunContext.Field("diagnosis", run.RunId),
             RunContext.Field("app", row.AppId),
@@ -513,8 +533,25 @@ public sealed class DiagnoseAppsHandler : IActionHandler
             RunContext.Field("assignment", gone ? "gone" : ""),
             RunContext.Field("assignfirst", gone ? Iso(assignment.FirstUtc.Value) : ""),
             RunContext.Field("assignlast", gone ? Iso(assignment.LastUtc.Value) : ""),
-            RunContext.Field("assigncount", gone ? (object)assignment.CheckIns : null));
+            RunContext.Field("assigncount", gone ? (object)assignment.CheckIns : null),
+            // An app installed but not detected: one sentence per detection rule (what it asks, what this
+            // device has, similar names a typo away), when the IME wrote the policy list they come from,
+            // how many rules it has, why they could not be checked, and the seconds of an installer that
+            // stopped at once while nothing its rules look for exists.
+            RunContext.Field("rules", rules == null ? "" : string.Join("\n", rules.Lines())),
+            RunContext.Field("rulesresult", rules == null ? "" : string.Join(",", rules.Rules.Select(r => r.Result))),
+            RunContext.Field("rulesutc", rules?.ListUtc is DateTime listed ? Iso(listed) : ""),
+            RunContext.Field("rulestotal", rules != null && rules.Total > 0 ? (object)rules.Total : null),
+            RunContext.Field("rulesproblem", rules?.Problem ?? ""),
+            RunContext.Field("quickstop", quickStop is int seconds ? (object)seconds : null));
         var label = string.IsNullOrWhiteSpace(row.Name) ? row.AppId : row.Name + " (" + row.AppId.Substring(0, 8) + ")";
+        if (rules != null)
+        {
+            // Counts only: the rules' paths stay in the diagnosis itself.
+            run.PersistentLog(string.Format(CultureInfo.InvariantCulture, "EndpointToolbelt:APP-RULES {0} [{1}] rules={2} pass={3} fail={4} notchecked={5} nearmisses={6} quickstop={7}{8}",
+                label, Scope(row), rules.Total, rules.Rules.Count(r => r.Result == Ime.DetectionRules.Pass), rules.Rules.Count(r => r.Result == Ime.DetectionRules.Fail),
+                rules.Rules.Count(r => r.Result == Ime.DetectionRules.NotChecked), rules.Rules.Sum(r => r.NearMisses.Count), quickStop.HasValue ? 1 : 0, rules.CutShort ? " cut=1" : ""));
+        }
         if (gone)
         {
             run.PersistentLog(string.Format(CultureInfo.InvariantCulture, "EndpointToolbelt:APP-ASSIGNMENT {0} [{1}] no longer assigned: not in {2} from {3} to {4}",

@@ -737,13 +737,20 @@ public sealed partial class DefenderBlocksCheck
     }
 
     /// <summary>The caller's profile folder, the folder the profiles are in, and every other profile folder of the profile list.</summary>
-    private ProfilePaths Profiles()
+    private ProfilePaths Profiles() => ReadProfiles(Services, Run.CallerSid);
+
+    /// <summary>
+    /// The profile folders of the profile list, for <see cref="CleanPath"/>: the caller's own (from
+    /// <paramref name="callerSid"/>), the folder the profiles are in, and every other account's.
+    /// </summary>
+    internal static ProfilePaths ReadProfiles(EngineServices services, string callerSid)
     {
-        var profiles = new ProfilePaths { Caller = Run.CallerSid.Length > 0 ? ProfileOf(Run.CallerSid) : "" };
+        var caller = callerSid ?? "";
+        var profiles = new ProfilePaths { Caller = caller.Length > 0 ? ProfileOf(services, caller) : "" };
         var cut = profiles.Caller.LastIndexOf('\\');
-        profiles.Root = cut > 2 ? profiles.Caller.Substring(0, cut) : (Services.GetEnvironmentVariable("SystemDrive") ?? "C:").TrimEnd('\\') + @"\Users";
+        profiles.Root = cut > 2 ? profiles.Caller.Substring(0, cut) : (services.GetEnvironmentVariable("SystemDrive") ?? "C:").TrimEnd('\\') + @"\Users";
         IReadOnlyList<string> sids;
-        try { sids = Services.Registry.SubKeyNames(ProfileListKey); }
+        try { sids = services.Registry.SubKeyNames(ProfileListKey); }
         catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or System.IO.IOException or ArgumentException)
         {
             sids = Array.Empty<string>();
@@ -751,20 +758,20 @@ public sealed partial class DefenderBlocksCheck
         foreach (var sid in sids)
         {
             // The caller's own profile, and the system accounts' profiles: their paths are the device's.
-            if (string.Equals(sid, Run.CallerSid, StringComparison.OrdinalIgnoreCase) || SystemSids.Contains(sid, StringComparer.OrdinalIgnoreCase)) { continue; }
-            var folder = ProfileOf(sid);
+            if (string.Equals(sid, caller, StringComparison.OrdinalIgnoreCase) || SystemSids.Contains(sid, StringComparer.OrdinalIgnoreCase)) { continue; }
+            var folder = ProfileOf(services, sid);
             if (folder.Length > 3 && !string.Equals(folder, profiles.Caller, StringComparison.OrdinalIgnoreCase)) { profiles.Others.Add(folder); }
         }
         return profiles;
     }
 
     /// <summary>A profile folder from the profile list, without a trailing backslash; empty when unknown.</summary>
-    private string ProfileOf(string sid)
+    private static string ProfileOf(EngineServices services, string sid)
     {
         try
         {
-            var raw = MachineRegistry.AsText(Services.Registry.GetValue(ProfileListKey + @"\" + sid, "ProfileImagePath")) ?? "";
-            var drive = (Services.GetEnvironmentVariable("SystemDrive") ?? "C:").TrimEnd('\\');
+            var raw = MachineRegistry.AsText(services.Registry.GetValue(ProfileListKey + @"\" + sid, "ProfileImagePath")) ?? "";
+            var drive = (services.GetEnvironmentVariable("SystemDrive") ?? "C:").TrimEnd('\\');
             return Normalize(raw.Replace("%SystemDrive%", drive).Replace("%systemdrive%", drive).Replace("%SYSTEMDRIVE%", drive)).TrimEnd('\\');
         }
         catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or System.IO.IOException or ArgumentException)
