@@ -111,9 +111,11 @@ public class PostCheckTests
     [Fact]
     public void An_older_observation_or_one_from_before_the_remedy_stays_awaiting_evidence()
     {
-        Assert.Equal((PostCheckState.Detected, PostCheckReason.NowDetected), Compare(Retry(), App("diag0002", "OK", T0.AddHours(-2))));
-        // Not detected and not newer: unchanged.
-        Assert.Equal((PostCheckState.AwaitingEvidence, PostCheckReason.Unchanged), Compare(Retry(), App("diag0002", "AVAILABLE", T0.AddHours(-2))));
+        // Older than the failure the step came from: not this attempt, so never a success (detected or not).
+        Assert.Equal((PostCheckState.Unknown, PostCheckReason.OlderRecord), Compare(Retry(), App("diag0002", "OK", T0.AddHours(-2))));
+        Assert.Equal((PostCheckState.Unknown, PostCheckReason.OlderRecord), Compare(Retry(), App("diag0002", "AVAILABLE", T0.AddHours(-2))));
+        // The failure's own time, not detected: unchanged.
+        Assert.Equal((PostCheckState.AwaitingEvidence, PostCheckReason.Unchanged), Compare(Retry(), App("diag0002", "AVAILABLE", T0.AddHours(-1))));
         // Newer than the record the finding was based on, but not later than the remedy itself.
         Assert.Equal((PostCheckState.Detected, PostCheckReason.NowDetected), Compare(Retry(), App("diag0002", "OK", T0.AddMinutes(4))));
         Assert.Equal((PostCheckState.Detected, PostCheckReason.NowDetected), Compare(Retry(), App("diag0002", "OK", T0.AddMinutes(5))));
@@ -154,8 +156,8 @@ public class PostCheckTests
         // No error is not a success: a record that says nothing certain is unknown.
         Assert.Equal((PostCheckState.Unknown, PostCheckReason.NewerUnclear), Compare(Retry(), App("diag0002", "NO-STATE", T0.AddMinutes(20))));
         Assert.Equal((PostCheckState.Unknown, PostCheckReason.NewerUnclear), Compare(Retry(), App("diag0002", "UNKNOWN", T0.AddMinutes(20))));
-        // A removal is not "detected".
-        Assert.Equal((PostCheckState.Unknown, PostCheckReason.NewerUnclear), Compare(Retry(), App("diag0002", "OK", T0.AddMinutes(20), intent: "uninstall")));
+        // A removal is not "detected": the app is now assigned the other way, so it is another goal.
+        Assert.Equal((PostCheckState.Unknown, PostCheckReason.IntentChanged), Compare(Retry(), App("diag0002", "OK", T0.AddMinutes(20), intent: "uninstall")));
     }
 
     [Fact]

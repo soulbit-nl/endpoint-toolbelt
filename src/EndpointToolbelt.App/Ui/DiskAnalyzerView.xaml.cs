@@ -193,14 +193,21 @@ internal sealed class DiskRow : INotifyPropertyChanged
 
     public string ToolTip => IsFiles ? Node.Path : Node.Access switch
     {
-        DiskAccess.Closed when Node.Measured => Node.Path + Environment.NewLine + "You cannot open this folder. Its size was measured; what is in it is not shown.",
+        DiskAccess.Closed when Node.ZeroInPart => Node.Path + Environment.NewLine + "You cannot open this folder. The service could measure only part of it and counted nothing, so its size is unknown.",
+        DiskAccess.Closed when Node.Measured => Node.Path + Environment.NewLine + "You cannot open this folder. Its size was measured" + (Node.MeasuredInPart ? " in part only, so it is at least this" : "") + "; what is in it is not shown.",
         DiskAccess.Closed => Node.Path + Environment.NewLine + "You cannot open this folder, and its size could not be measured.",
         DiskAccess.Link => Node.Path + Environment.NewLine + "A link to another place. It is not followed, so nothing is counted twice.",
         DiskAccess.Partial => Node.Path + Environment.NewLine + "Part of this folder could not be read.",
         _ when Counting => Node.Path + Environment.NewLine + Words.Count(Node.FileCount, "file") + " so far. Still counting.",
         _ when _live => Node.Path + Environment.NewLine + Words.Count(Node.FileCount, "file") + ".",
-        _ => Node.Path + Environment.NewLine + Words.Count(Node.FileCount, "file") + ", " + DiskSize.Share(Node.Allocated, _capacity) + (InFolderScan ? " of the scanned folder" : " of the drive"),
+        _ => Node.Path + Environment.NewLine + FilesText(Node) + ", " + DiskSize.Share(Node.Allocated, _capacity) + (InFolderScan ? " of the scanned folder" : " of the drive"),
     };
+
+    /// <summary>"12 files" when every file was read; "12 files read, 80 counted by the service" when closed folders below were counted only.</summary>
+    internal static string FilesText(DiskNode node)
+        => node.CountedFiles > 0
+            ? Words.Count(Math.Max(0, node.FileCount - node.CountedFiles), "file") + " read, " + node.CountedFiles.ToString("N0", CultureInfo.InvariantCulture) + " counted by the service in folders you cannot open"
+            : Words.Count(node.FileCount, "file");
 
     /// <summary>The rows are of one folder's scan, not of a whole drive's.</summary>
     private bool InFolderScan
@@ -324,6 +331,17 @@ internal sealed class DiskRow : INotifyPropertyChanged
         return true;
     }
 
+    /// <summary>
+    /// The space the shares are against changed (the service measured closed folders of a folder
+    /// scan): this row and the rows made below it show their shares against <paramref name="capacity"/>.
+    /// </summary>
+    public void Rebase(long capacity)
+    {
+        _capacity = capacity;
+        if (_children == null) { return; }
+        foreach (var row in _children) { row.Rebase(capacity); }
+    }
+
     /// <summary>The scan is done: this row and the rows made below it show the result, against <paramref name="capacity"/>.</summary>
     public void EndLive(long capacity)
     {
@@ -418,6 +436,9 @@ public partial class DiskAnalyzerView : UserControl
     private DiskFile _mapFile;
     private string _mapType;
     private bool _measuring;
+    private bool _exporting;
+    // Batches held during an export, each with the scan it belongs to: only that scan takes it in.
+    private List<(DiskScan Scan, IReadOnlyList<DiskMeasured> Batch)> _heldBatches;
     private DispatcherTimer _measuredTimer;
     private DiskLive _live;
     private long _liveCapacity;
@@ -631,7 +652,14 @@ public partial class DiskAnalyzerView : UserControl
     private List<DiskDriveItem> _targets = new();
     private readonly List<string> _recent = new();
     private HashSet<string> _closedSet;
+    // Where the closed folders come from (tests hand in their own and load the drives again).
+    private Func<string, HashSet<string>> _closedFor = DiskScopes.Closed;
+    // Windows refused the read of the profile list or of the FSLogix settings: nothing is scanned.
+    private bool _scopesUnreadable;
     private TextBox _typed;
+
+    /// <summary>What the view says when the folders of other users cannot be told apart, so nothing is scanned.</summary>
+    internal const string ScopesUnreadableText = "Analyze disk space can't run on this device: Windows does not let the app read which folders belong to other users, so it scans nothing rather than show one of them. Your IT support can check the access to the list of user profiles.";
     private bool _settingItems;
     private string _namesOf;
     private IEnumerable<string> _names;
@@ -639,7 +667,16 @@ public partial class DiskAnalyzerView : UserControl
     private void LoadDrives()
     {
         var sid = System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value;
-        _closedSet = DiskScopes.Closed(sid);
+        try
+        {
+            _closedSet = _closedFor(sid);
+            _scopesUnreadable = false;
+        }
+        catch (DiskScopesUnreadableException)
+        {
+            _closedSet = null;
+            _scopesUnreadable = true;
+        }
         _drives = new List<DiskDriveItem>();
         foreach (var drive in DiskScopes.FixedDrives())
         {
@@ -655,8 +692,9 @@ public partial class DiskAnalyzerView : UserControl
         BuildTargets();
         var system = System.IO.Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
         Drives.SelectedItem = _drives.FirstOrDefault(i => string.Equals(i.Root, system, StringComparison.OrdinalIgnoreCase)) ?? _drives.FirstOrDefault();
-        ScanButton.IsEnabled = _drives.Count > 0;
+        ScanButton.IsEnabled = _drives.Count > 0 && !_scopesUnreadable;
         if (_drives.Count == 0) { Status.Text = "No fixed local drive was found."; }
+        else if (_scopesUnreadable) { Status.Text = ScopesUnreadableText; }
         // Also when the open list of suggestions has taken the key already: Enter scans what the box holds.
         Drives.AddHandler(PreviewKeyDownEvent, new KeyEventHandler(OnTargetKey), handledEventsToo: true);
         Drives.Loaded += (_, _) =>
@@ -721,6 +759,11 @@ public partial class DiskAnalyzerView : UserControl
         {
             items = _targets;
         }
+        else if (_scopesUnreadable)
+        {
+            // Without the list of other users' folders no folder below a drive is suggested.
+            items = new List<DiskDriveItem>();
+        }
         else
         {
             var names = DiskTarget.Suggest(text, _closedSet, CachedNames, p => DiskWalk.FolderWithoutLinks(p, out _));
@@ -770,6 +813,7 @@ public partial class DiskAnalyzerView : UserControl
     private void Clear()
     {
         _scan = null;
+        _heldBatches = null;
         _rootRow = null;
         _mapFolder = null;
         _rowToShow = null;
@@ -797,6 +841,11 @@ public partial class DiskAnalyzerView : UserControl
     /// </summary>
     private string Target(out string problem)
     {
+        if (_scopesUnreadable)
+        {
+            problem = ScopesUnreadableText;
+            return null;
+        }
         var path = DiskTarget.Resolve(Drives.Text, _drives.Select(d => d.Root), _closedSet, out problem);
         if (path == null || path.Length <= 3) { return path; }
         var final = DiskScopes.Normal(DiskWalk.FolderWithoutLinks(path, out var refusal));
@@ -887,7 +936,7 @@ public partial class DiskAnalyzerView : UserControl
                     OnMeasuredBatch(b.Measured);
                     // Both lines from the same batch, so they never disagree.
                     ProgressText.Text = "Measured " + b.Done.ToString("N0", CultureInfo.InvariantCulture) + " of " + Words.Count(b.Total, "folder") + " you cannot open (size only).";
-                    ProgressDetail.Text = scan.Closed.Count(c => c.Measured).ToString("N0", CultureInfo.InvariantCulture) + " with a size so far. The results are ready to look at.";
+                    ProgressDetail.Text = scan.Closed.Count(c => c.SizeKnown).ToString("N0", CultureInfo.InvariantCulture) + " with a size so far. The results are ready to look at.";
                 });
                 // Stop also stops the batch the service is measuring (the user's own run only). A stop
                 // before the service accepted the run finds nothing yet, so it is asked again a few
@@ -1005,9 +1054,12 @@ public partial class DiskAnalyzerView : UserControl
         catch (UnauthorizedAccessException) { }
     }
 
+    /// <summary>What the tree's shares are against: the drive's size, or for a folder scan the folder's size now.</summary>
+    private static long CapacityOf(DiskScan scan) => Math.Max(1, scan.IsFolder ? scan.Whole : scan.DriveTotal);
+
     private void Show(DiskScan scan)
     {
-        var capacity = Math.Max(1, scan.IsFolder ? scan.Whole : scan.DriveTotal);
+        var capacity = CapacityOf(scan);
         var used = Math.Max(1, scan.Whole);
         if (_rootRow != null && ReferenceEquals(_rootRow.Node, scan.Root))
         {
@@ -1043,7 +1095,14 @@ public partial class DiskAnalyzerView : UserControl
             Dispatcher.BeginInvoke(new Action(() => OnMeasuredBatch(batch)));
             return;
         }
-        if (_scan == null || batch == null || batch.Count == 0 || _scan.ApplyMeasured(batch) == 0) { return; }
+        if (_scan == null || batch == null || batch.Count == 0) { return; }
+        // An export reads the scan on another thread: the batch waits until the page is made, so the page is one moment.
+        if (_exporting)
+        {
+            (_heldBatches ??= new List<(DiskScan Scan, IReadOnlyList<DiskMeasured> Batch)>()).Add((_scan, batch));
+            return;
+        }
+        if (_scan.ApplyMeasured(batch) == 0) { return; }
         if (_measuredTimer == null)
         {
             _measuredTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(500) };
@@ -1052,12 +1111,17 @@ public partial class DiskAnalyzerView : UserControl
         if (!_measuredTimer.IsEnabled) { _measuredTimer.Start(); }
     }
 
-    /// <summary>The tree and the map show the sizes measured so far; the tree keeps its open folders and its choice.</summary>
+    /// <summary>
+    /// The tree, the file types and the map show the sizes measured so far, with every share worked
+    /// out again against the space now counted; the tree keeps its open folders and its choice.
+    /// </summary>
     private void FlushMeasured()
     {
         _measuredTimer?.Stop();
         if (_scan == null) { return; }
+        _rootRow?.Rebase(CapacityOf(_scan));
         _rootRow?.Refresh();
+        SyncTypes(_scan.Types, Math.Max(1, _scan.Whole));
         DrawMap();
     }
 
@@ -1199,7 +1263,7 @@ public partial class DiskAnalyzerView : UserControl
         if (_scan == null) { return; }
         var lines = new List<string> { "Scan complete." };
         var closed = _scan.Closed.Count;
-        var measured = _scan.Closed.Count(c => c.Measured);
+        var measured = _scan.Closed.Count(c => c.SizeKnown);
         if (closed > 0)
         {
             var line = Words.Count(closed, "folder") + " you cannot open: size only";
@@ -1520,32 +1584,71 @@ public partial class DiskAnalyzerView : UserControl
         catch (Win32Exception ex) { Status.Text = "File Explorer could not be opened: " + ex.Message; }
     }
 
-    private async void OnExport(object sender, RoutedEventArgs e)
+    private async void OnExport(object sender, RoutedEventArgs e) => await ExportAsync();
+
+    /// <summary>The folder the page is saved in; null is the user's Downloads folder (tests hand in a folder).</summary>
+    internal string ExportFolder { get; set; }
+
+    /// <summary>Runs on the export's thread before the page is made (tests hold the export there).</summary>
+    internal Action ExportPause { get; set; }
+
+    /// <summary>The path of the last page saved, for tests; null when none was.</summary>
+    internal string LastExport { get; private set; }
+
+    /// <summary>
+    /// Saves the page of the scan as it is now. While it is made, sizes that arrive from the service
+    /// wait, so the page shows one moment; they are taken in right after. The button is usable
+    /// again however the export ends.
+    /// </summary>
+    internal async Task ExportAsync()
     {
         var scan = _scan;
-        if (scan == null) { return; }
+        if (scan == null || _exporting) { return; }
         ExportButton.IsEnabled = false;
+        _exporting = true;
         var label = scan.IsFolder ? scan.Drive : DriveOf(scan.Drive)?.Label ?? scan.Drive;
         var version = Version;
-        var path = await Task.Run(() =>
+        var measuring = _measuring;
+        var folder = ExportFolder;
+        var pause = ExportPause;
+        string path = null;
+        string problem = null;
+        try
         {
-            try
+            path = await Task.Run(() =>
             {
+                pause?.Invoke();
                 var now = DateTimeOffset.Now;
-                var html = DiskReport.Build(scan, label, now, version);
-                var target = UserFiles.FreeName(UserFiles.Downloads(), DiskReport.FileName(now.LocalDateTime), ".html");
+                var html = DiskReport.Build(scan, label, now, version, measuring);
+                var target = UserFiles.FreeName(folder ?? UserFiles.Downloads(), DiskReport.FileName(now.LocalDateTime), ".html");
                 File.WriteAllText(target, html, new UTF8Encoding(false));
                 return target;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                return null;
-            }
-        });
-        ExportButton.IsEnabled = true;
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            problem = "The page could not be saved to your Downloads folder.";
+        }
+#pragma warning disable CA1031 // A click handler: a failed export ends with a line and a usable button, never the app.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            App.LogError(ex);
+            problem = "The page could not be made (" + ex.GetType().Name + "). Try Export again.";
+        }
+        finally
+        {
+            _exporting = false;
+            ExportButton.IsEnabled = _scan != null;
+            var held = _heldBatches;
+            _heldBatches = null;
+            // A batch of a scan that was replaced meanwhile (Scan again) is dropped: it would mix two scans.
+            if (held != null) { foreach (var (owner, batch) in held) { if (ReferenceEquals(owner, _scan)) { OnMeasuredBatch(batch); } } }
+        }
+        LastExport = path;
         if (path == null)
         {
-            Status.Text = "The page could not be saved to your Downloads folder.";
+            Status.Text = problem ?? "The page could not be saved to your Downloads folder.";
             return;
         }
         var explorer = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");

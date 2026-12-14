@@ -119,7 +119,11 @@ internal static class DeviceDiagnosis
             var item = AppStateEvidence.NotDetected(row, user, index);
             if (item == null) continue;
             var issue = snapshot.Issues.Find(i => i.SubjectKey == item.SubjectKey);
-            if (issue == null)
+            // The record is the newest event of an issue the log already holds (a failure, or a failure and a
+            // recovery after it): it decides the issue's state, time and advice, and the history stays.
+            var newest = issue != null && string.CompareOrdinal(item.Utc, issue.LastFailureUtc) > 0
+                && (issue.LastConfirmed == null || string.CompareOrdinal(item.Utc, issue.LastConfirmed.Utc) > 0);
+            if (issue == null || newest)
             {
                 AddFailure(snapshot, item, DiagnosisIssueTypes.Win32Detection, "The app installed, but its detection rule does not find it.", row.Revision, "install", row.Name);
                 issue = snapshot.Issues.Find(i => i.SubjectKey == item.SubjectKey);

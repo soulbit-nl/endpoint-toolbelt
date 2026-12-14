@@ -32,23 +32,58 @@ namespace EndpointToolbelt.Platform
         /// profile list but the user's own, every folder of the profiles' folder but the user's own
         /// and Public, and the FSLogix storage folders. Full paths without a trailing backslash.
         /// </summary>
-        public static HashSet<string> Closed(string ownSid)
+        /// <exception cref="DiskScopesUnreadableException">Windows refused a read of the profile list or of the FSLogix settings.</exception>
+        public static HashSet<string> Closed(string ownSid) => Closed(ownSid, MachineSubKeys, MachineValue);
+
+        internal const string ProfileListKey = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList";
+
+        /// <summary>
+        /// As <see cref="Closed(string)"/>, with the reads of the local machine's registry handed in:
+        /// <paramref name="subKeys"/> gives a key's subkey names (null when the key is missing) and
+        /// <paramref name="value"/> a value (null when it is missing), expanded or raw. A read that
+        /// Windows refuses ends the list: without it the folders of other users cannot be told apart,
+        /// so the caller scans and measures nothing rather than open one of them.
+        /// </summary>
+        internal static HashSet<string> Closed(string ownSid, Func<string, string[]> subKeys, Func<string, string, bool, object> value)
+        {
+            try
+            {
+                return ClosedFrom(ownSid, subKeys, value);
+            }
+            catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException)
+            {
+                throw new DiskScopesUnreadableException(ex);
+            }
+        }
+
+        private static string[] MachineSubKeys(string key)
+        {
+            using var opened = Registry.LocalMachine.OpenSubKey(key);
+            return opened?.GetSubKeyNames();
+        }
+
+        private static object MachineValue(string key, string name, bool expand)
+        {
+            using var opened = Registry.LocalMachine.OpenSubKey(key);
+            return opened?.GetValue(name, null, expand ? RegistryValueOptions.None : RegistryValueOptions.DoNotExpandEnvironmentNames);
+        }
+
+        private static HashSet<string> ClosedFrom(string ownSid, Func<string, string[]> subKeys, Func<string, string, bool, object> value)
         {
             var roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            using var profiles = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList");
+            var sids = subKeys(ProfileListKey);
             string own = null;
-            if (profiles != null)
+            if (sids != null)
             {
-                foreach (var sid in profiles.GetSubKeyNames())
+                foreach (var sid in sids)
                 {
-                    using var profile = profiles.OpenSubKey(sid);
-                    if (!(profile?.GetValue("ProfileImagePath") is string path) || path.Length == 0) { continue; }
+                    if (!(value(ProfileListKey + @"\" + sid, "ProfileImagePath", true) is string path) || path.Length == 0) { continue; }
                     var full = Normal(Environment.ExpandEnvironmentVariables(path));
                     if (full == null) { continue; }
                     if (string.Equals(sid, ownSid, StringComparison.OrdinalIgnoreCase)) { own = full; }
                     else { roots.Add(full); }
                 }
-                if (profiles.GetValue("ProfilesDirectory") is string parent && Normal(Environment.ExpandEnvironmentVariables(parent)) is string folder && Directory.Exists(folder))
+                if (value(ProfileListKey, "ProfilesDirectory", true) is string parent && Normal(Environment.ExpandEnvironmentVariables(parent)) is string folder && Directory.Exists(folder))
                 {
                     var shared = Normal(Environment.GetEnvironmentVariable("PUBLIC") ?? "");
                     try
@@ -63,11 +98,7 @@ namespace EndpointToolbelt.Platform
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                 }
             }
-            AddStorageSettings(roots, (key, name) =>
-            {
-                using var config = Registry.LocalMachine.OpenSubKey(key);
-                return config?.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
-            });
+            AddStorageSettings(roots, (key, name) => value(key, name, false));
             var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
             if (programData.Length > 0) { roots.Add(Normal(Path.Combine(programData, "FSLogix"))); }
             roots.Remove(null);
@@ -203,6 +234,19 @@ namespace EndpointToolbelt.Platform
         {
             try { return drive.IsReady; }
             catch (IOException) { return false; }
+        }
+    }
+
+    /// <summary>
+    /// Windows refused a read of the profile list or of the FSLogix settings, so the folders that
+    /// belong to other users or to profile storage are not known. The disk space analysis then
+    /// scans and measures nothing.
+    /// </summary>
+    public sealed class DiskScopesUnreadableException : Exception
+    {
+        public DiskScopesUnreadableException(Exception inner)
+            : base("The list of folders that belong to other users could not be read.", inner)
+        {
         }
     }
 }

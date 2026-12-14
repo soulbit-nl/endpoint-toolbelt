@@ -435,6 +435,12 @@ public static class AppState
                 verdict = "OK";
                 stateText = "not present, as assigned";
             }
+            else if (intentValue == 4 && complianceValue == 4)
+            {
+                // A compliance error says nothing about whether the app is still here.
+                verdict = "UNKNOWN";
+                stateText = "uninstall assignment; compliance error with no enforcement record";
+            }
             else if (intentValue == 4)
             {
                 verdict = "NO-ACTION";

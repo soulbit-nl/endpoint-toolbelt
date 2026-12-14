@@ -257,16 +257,22 @@ public sealed class SystemProxyRoutes : IProxyRoutes
     /// <summary>
     /// The status line a proxy answers to a bare CONNECT for the host on port 443, without
     /// credentials and without anything sent through a tunnel it opens; null without an HTTP answer.
+    /// Synchronous throughout: it needs no thread of the process's pool, so a busy process cannot
+    /// make it miss an answer the proxy gave.
     /// </summary>
     internal static int? ConnectStatus(Uri proxy, string host, int timeoutMs)
+        => ConnectStatus(proxy, host, timeoutMs, Dns.GetHostAddresses);
+
+    /// <summary>The same, with the name lookup given (a test gives a slow one).</summary>
+    internal static int? ConnectStatus(Uri proxy, string host, int timeoutMs, Func<string, IPAddress[]> lookUp)
     {
         try
         {
-            using var client = new System.Net.Sockets.TcpClient();
-            if (!client.ConnectAsync(proxy.Host, proxy.Port).Wait(timeoutMs)) { return null; }
-            client.ReceiveTimeout = timeoutMs;
-            client.SendTimeout = timeoutMs;
-            var stream = client.GetStream();
+            using var socket = ConnectWithin(proxy.Host, proxy.Port, timeoutMs, lookUp);
+            if (socket == null) { return null; }
+            socket.ReceiveTimeout = timeoutMs;
+            socket.SendTimeout = timeoutMs;
+            using var stream = new System.Net.Sockets.NetworkStream(socket, ownsSocket: false);
             var ask = Encoding.ASCII.GetBytes("CONNECT " + host + ":443 HTTP/1.1\r\nHost: " + host + ":443\r\nProxy-Connection: close\r\n\r\n");
             stream.Write(ask, 0, ask.Length);
             var buffer = new byte[ProxyConnect.HeadLimit];
@@ -283,6 +289,64 @@ public sealed class SystemProxyRoutes : IProxyRoutes
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// A connected socket to the host's first address that accepts within the time-out, or null.
+    /// The name lookup and the connect share the time-out. The lookup runs on a thread of its own,
+    /// so a slow name server cannot hold the check past it; the connect does not block and is
+    /// waited for with a select on this thread.
+    /// </summary>
+    private static System.Net.Sockets.Socket ConnectWithin(string host, int port, int timeoutMs, Func<string, IPAddress[]> lookUp)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var addresses = IPAddress.TryParse(host, out var literal) ? new[] { literal } : LookUpWithin(host, timeoutMs, lookUp);
+        if (addresses == null) { return null; }
+        foreach (var address in addresses)
+        {
+            var left = timeoutMs - watch.ElapsedMilliseconds;
+            if (left <= 0) { break; }
+            var socket = new System.Net.Sockets.Socket(address.AddressFamily, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp) { Blocking = false };
+            try
+            {
+                try { socket.Connect(new IPEndPoint(address, port)); }
+                catch (System.Net.Sockets.SocketException ex) when (ex.SocketErrorCode == System.Net.Sockets.SocketError.WouldBlock) { }
+                // Writable: connected. A refused or failed connect shows in the error list instead.
+                var writable = new System.Collections.Generic.List<System.Net.Sockets.Socket> { socket };
+                var failed = new System.Collections.Generic.List<System.Net.Sockets.Socket> { socket };
+                System.Net.Sockets.Socket.Select(null, writable, failed, (int)Math.Min(left * 1000, int.MaxValue));
+                if (writable.Count == 1 && failed.Count == 0)
+                {
+                    socket.Blocking = true;
+                    var connected = socket;
+                    socket = null;
+                    return connected;
+                }
+            }
+            catch (System.Net.Sockets.SocketException)
+            {
+                // The next address, if any.
+            }
+            finally
+            {
+                socket?.Dispose();
+            }
+        }
+        return null;
+    }
+
+    /// <summary>The host's addresses when the lookup answers within the time-out; null otherwise.</summary>
+    private static IPAddress[] LookUpWithin(string host, int timeoutMs, Func<string, IPAddress[]> lookUp)
+    {
+        IPAddress[] found = null;
+        var lookup = new System.Threading.Thread(() =>
+        {
+            try { found = lookUp(host); }
+            catch (Exception ex) when (ex is System.Net.Sockets.SocketException or ArgumentException) { }
+        }) { IsBackground = true, Name = "proxy name lookup" };
+        lookup.Start();
+        // A lookup still running is left to end by itself; its answer is no longer used.
+        return lookup.Join(timeoutMs) ? found : null;
     }
 
     private static void Read(HttpWebResponse response, HttpsRequest request, HttpsObservation observation)

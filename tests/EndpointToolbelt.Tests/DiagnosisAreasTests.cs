@@ -825,7 +825,7 @@ public class DiagnosisAreasTests : IDisposable
         }
         var downloads = _folder.Combine("downloads");
         var user = UserDiagnosis.Build(UserDsreg(), new List<HealthResult>(), Now, "1.2.0", Now);
-        var (path, notAdded) = EndpointToolbelt.App.Core.SupportPackage.Save(new ReceivedFile { Name = "pkg.zip", Path = received }, downloads, Now, null, null, null, "CONTOSO\\alex", "PC-01", () => user);
+        var (path, notAdded) = EndpointToolbelt.App.Core.SupportPackage.Save(new ReceivedFile { Name = "pkg.zip", Path = received }, downloads, Now, null, null, null, "CONTOSO\\alex", "PC-01", () => user, "Device report");
         Assert.Empty(notAdded);
         using (var zip = ZipFile.OpenRead(path))
         {
@@ -853,7 +853,7 @@ public class DiagnosisAreasTests : IDisposable
             using (var writer = new StreamWriter(zip.CreateEntry("diagnosis/analysis.json").Open()))
                 writer.Write("{\"header\":{}}");
             var (path, notAdded) = EndpointToolbelt.App.Core.SupportPackage.Save(new ReceivedFile { Name = "pkg.zip", Path = received }, _folder.Combine("downloads"), Now,
-                null, null, null, "CONTOSO\\alex", "PC-01", build);
+                null, null, null, "CONTOSO\\alex", "PC-01", build, "Device report");
             Assert.Equal(new[] { UserDiagnosis.Entry }, notAdded);
             using var saved = ZipFile.OpenRead(path);
             Assert.Null(saved.GetEntry(UserDiagnosis.Entry));

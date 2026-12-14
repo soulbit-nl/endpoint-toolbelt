@@ -52,10 +52,13 @@ public class WindowRescueTests
 
         public List<IntPtr> Fronted { get; } = new();
 
+        /// <summary>Windows refuses the foreground change (another app holds the foreground lock).</summary>
+        public bool RefuseFront { get; set; }
+
         public bool BringToFront(IntPtr handle)
         {
             Fronted.Add(handle);
-            return State.ContainsKey(handle);
+            return !RefuseFront && State.ContainsKey(handle);
         }
 
         public PlaceResult Place(IntPtr handle, ScreenRect normalRect, bool maximize)
@@ -268,6 +271,26 @@ public class WindowRescueTests
         Assert.Equal("The whole window is on a current screen, so it was only brought to the front; it was not moved.", card.Detail);
         Assert.Equal("If you still can't see it, click its button on the taskbar.", card.NextStep);
         Assert.Equal("3|r|already-visible", WindowRescue.HistoryResult(outcome, "r"));
+    }
+
+    [Fact]
+    public void A_visible_window_that_Windows_does_not_bring_to_the_front_is_not_reported_as_in_front()
+    {
+        var api = new FakeWindows { RefuseFront = true };
+        var window = api.Add(7, "Notepad", "Draft", ScreenRect.FromSize(100, 100, 800, 600));
+        var outcome = WindowRescue.Run(api, window, () => T0);
+        Assert.Equal(WindowRescueResult.AlreadyVisible, outcome.Result);
+        Assert.True(outcome.FrontRefused);
+        Assert.Empty(api.Placed);
+        var (status, tone, card) = WindowRescue.Present(outcome);
+        Assert.Equal("The Notepad window was already on your screen, but Windows did not bring it to the front; it may still be behind other windows.", status);
+        Assert.Equal(Tone.Neutral, tone);
+        Assert.DoesNotContain("now in front", status + card.Detail);
+        Assert.Contains("may still be behind other windows", card.Detail);
+        Assert.Equal("Click its button on the taskbar to bring it to the front.", card.NextStep);
+        Assert.Equal("7|r|already-visible-not-in-front", WindowRescue.HistoryResult(outcome, "r"));
+        Assert.EndsWith("result=already-visible-not-in-front before=on-screen before-monitor=1 after=on-screen after-monitor=1 minimized=no monitors=1 front=refused", WindowRescue.LogLine(outcome, "r"));
+        Assert.Contains("not brought to the front", RunWords.HistoryLine("2026-11-12 11:00:00 +01:00;user;WindowBack;7|r|already-visible-not-in-front"));
     }
 
     [Fact]

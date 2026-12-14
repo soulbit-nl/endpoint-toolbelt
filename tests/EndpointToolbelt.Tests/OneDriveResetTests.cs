@@ -98,9 +98,21 @@ public class OneDriveResetTests
         var oneDrive = FakeOneDrive.Installed();
         oneDrive.ResetRun = ProgramRun.StillRunning;
         var outcome = OneDriveReset.Run(oneDrive);
-        Assert.Equal(OneDriveResetResult.ResetRequested, outcome.Result);
+        Assert.Equal(OneDriveResetResult.ResetStillRunning, outcome.Result);
         Assert.Single(oneDrive.Starts);
         Assert.Empty(oneDrive.Waits);
+
+        // No restart was observed, so none is claimed; the request stays a request.
+        var (status, tone, card) = OneDriveReset.Present(outcome);
+        Assert.Equal(Tone.Neutral, tone);
+        Assert.Equal("Reset requested: OneDrive", card.Title);
+        Assert.Contains("did not start a second OneDrive", card.Detail);
+        Assert.Contains("Whether OneDrive started again was not seen", card.Detail);
+        Assert.DoesNotContain("started again.", card.Detail);
+        Assert.DoesNotContain("started again.", status);
+        Assert.EndsWith("restart=not-observed result=reset-still-running", OneDriveReset.LogLine(outcome, "local-ab12cd34"));
+        Assert.Equal("5|local-ab12cd34|reset-still-running", OneDriveReset.HistoryResult(outcome, "local-ab12cd34"));
+        Assert.Contains("reset requested, still running", RunWords.HistoryLine("2026-11-13 10:42:00 +01:00;CONTOSO\\user;ResetOneDrive;5|local-ab12cd34|reset-still-running"));
     }
 
     [Fact]

@@ -178,6 +178,48 @@ public sealed class DsregInfo
     public string JoinErrorPhase { get; set; } = "";
     public string JoinClientErrorCode { get; set; } = "";
 
+    /// <summary>The device's own registration facts (Device Details and Diagnostic Data): whether the device proved itself to Microsoft Entra ID, whether its key is in the TPM, which key provider holds it, whether a test signature with it worked, and whether its keys are marked for recovery.</summary>
+    public string DeviceAuthStatus { get; set; } = "";
+    public string TpmProtected { get; set; } = "";
+    public string KeyProvider { get; set; } = "";
+    public string KeySignTest { get; set; } = "";
+    public string AadRecoveryEnabled { get; set; } = "";
+
+    /// <summary>
+    /// The last failed attempt to get the sign-in token, shown by dsregcmd only when there is none:
+    /// its status code, the kind of credential, the HTTP error and status, Entra ID's error code, and
+    /// the AADSTS code from Entra ID's error description (the code only: the description can name
+    /// the user). The user's identity, the correlation ID and the endpoint are never kept.
+    /// </summary>
+    public string PrtAttemptStatus { get; set; } = "";
+    public string PrtCredentialType { get; set; } = "";
+    public string PrtHttpError { get; set; } = "";
+    public string PrtHttpStatus { get; set; } = "";
+    public string PrtServerErrorCode { get; set; } = "";
+    public string PrtAadsts { get; set; } = "";
+
+    /// <summary>When the attempt above was made (UTC), from its Previous Prt Attempt; null when not shown.</summary>
+    public DateTime? PrtAttemptUtc { get; set; }
+
+    /// <summary>
+    /// One attempt to get the sign-in token as dsregcmd shows it: its own block (AcquirePrtDiagnostics
+    /// or RefreshPrtDiagnostics) with its time and fields, kept together so the report never mixes
+    /// the fields of two attempts.
+    /// </summary>
+    private static readonly HashSet<string> AttemptKeys = new(StringComparer.Ordinal)
+    {
+        "AcquirePrtDiagnostics", "RefreshPrtDiagnostics", "Previous Prt Attempt", "Attempt Status", "Credential Type",
+        "HTTP Error", "HTTP status", "Server Error Code", "Server Error Description",
+    };
+
+    private sealed class PrtAttempt
+    {
+        public DateTime? Utc;
+        public bool HasTime;
+        public string Status = "", Credential = "", HttpError = "", HttpStatus = "", ServerCode = "", Aadsts = "";
+        public bool Any => HasTime || Status.Length + Credential.Length + HttpError.Length + HttpStatus.Length + ServerCode.Length + Aadsts.Length > 0;
+    }
+
     /// <summary>When the sign-in token was last renewed (UTC), from AzureAdPrtUpdateTime; null when not shown.</summary>
     public DateTime? PrtUpdatedUtc { get; set; }
 
@@ -191,12 +233,30 @@ public sealed class DsregInfo
     public static DsregInfo Parse(IEnumerable<string> lines)
     {
         var info = new DsregInfo { Lines = lines?.ToArray() ?? Array.Empty<string>() };
+        var attempts = new List<PrtAttempt>();
+        PrtAttempt attempt = null;
+        // A new attempt starts at its block's name, or at a time when the current one already has one.
+        PrtAttempt Current() { if (attempt == null) { attempt = new PrtAttempt(); attempts.Add(attempt); } return attempt; }
+        // The attempt fields count only for the Microsoft Entra sign-in token: in the SSO State
+        // section (or where no section is shown), after AzureAdPrt and before EnterprisePrt, whose
+        // own diagnostics (an on-premises token on a hybrid device) are never taken for it.
+        var section = "";
+        var enterprise = false;
         foreach (var line in info.Lines)
         {
             var at = line.IndexOf(':');
-            if (at < 0) { continue; }
+            if (at < 0)
+            {
+                var header = line.Trim().Trim('|').Trim();
+                if (line.TrimStart().StartsWith("|", StringComparison.Ordinal) && header.Length > 0) { section = header; attempt = null; enterprise = false; }
+                continue;
+            }
             var key = line.Substring(0, at).Trim();
             var value = line.Substring(at + 1).Trim();
+            if (key == "AzureAdPrt") { enterprise = false; attempt = null; }
+            else if (key == "EnterprisePrt") { enterprise = true; attempt = null; }
+            var tokenAttempt = (section.Length == 0 || string.Equals(section, "SSO State", StringComparison.OrdinalIgnoreCase)) && !enterprise;
+            if (!tokenAttempt && AttemptKeys.Contains(key)) { continue; }
             switch (key)
             {
                 case "AzureAdJoined": if (info.AzureAdJoined.Length == 0) { info.AzureAdJoined = value; } break;
@@ -216,9 +276,41 @@ public sealed class DsregInfo
                 case "PreReqResult": if (info.NgcPreReqResult.Length == 0) { info.NgcPreReqResult = value; } break;
                 case "Error Phase": if (info.JoinErrorPhase.Length == 0) { info.JoinErrorPhase = value; } break;
                 case "Client ErrorCode": if (info.JoinClientErrorCode.Length == 0) { info.JoinClientErrorCode = value; } break;
+                case "DeviceAuthStatus": if (info.DeviceAuthStatus.Length == 0) { info.DeviceAuthStatus = value; } break;
+                case "TpmProtected": if (info.TpmProtected.Length == 0) { info.TpmProtected = value; } break;
+                case "KeyProvider": if (info.KeyProvider.Length == 0) { info.KeyProvider = value; } break;
+                case "KeySignTest": if (info.KeySignTest.Length == 0) { info.KeySignTest = value; } break;
+                case "AadRecoveryEnabled": if (info.AadRecoveryEnabled.Length == 0) { info.AadRecoveryEnabled = value; } break;
+                case "AcquirePrtDiagnostics":
+                case "RefreshPrtDiagnostics":
+                    attempt = null;
+                    break;
+                case "Previous Prt Attempt":
+                    if (attempt != null && attempt.HasTime) { attempt = null; }
+                    Current().HasTime = true;
+                    attempt.Utc = ParseDsregUtc(value);
+                    break;
+                case "Attempt Status": if (Current().Status.Length == 0) { attempt.Status = value; } break;
+                case "Credential Type": if (Current().Credential.Length == 0) { attempt.Credential = value; } break;
+                case "HTTP Error": if (Current().HttpError.Length == 0) { attempt.HttpError = value; } break;
+                case "HTTP status": if (Current().HttpStatus.Length == 0) { attempt.HttpStatus = value; } break;
+                case "Server Error Code": if (Current().ServerCode.Length == 0) { attempt.ServerCode = value; } break;
+                case "Server Error Description": if (Current().Aadsts.Length == 0) { attempt.Aadsts = DeviceRegistration.AadstsCode(value); } break;
                 case "AzureAdPrtUpdateTime": info.PrtUpdatedUtc ??= ParseDsregUtc(value); break;
                 case "AzureAdPrtExpiryTime": info.PrtExpiresUtc ??= ParseDsregUtc(value); break;
             }
+        }
+        // The newest attempt by its time (one without a time counts as the oldest; of equal times the later block).
+        var newest = attempts.Where(a => a.Any).Select((a, i) => (a, i)).OrderBy(x => x.a.Utc ?? DateTime.MinValue).ThenBy(x => x.i).Select(x => x.a).LastOrDefault();
+        if (newest != null)
+        {
+            info.PrtAttemptUtc = newest.Utc;
+            info.PrtAttemptStatus = newest.Status;
+            info.PrtCredentialType = newest.Credential;
+            info.PrtHttpError = newest.HttpError;
+            info.PrtHttpStatus = newest.HttpStatus;
+            info.PrtServerErrorCode = newest.ServerCode;
+            info.PrtAadsts = newest.Aadsts;
         }
         return info;
     }

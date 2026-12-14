@@ -371,8 +371,23 @@ public static class PackageSheets
             }
             if (schedule.TryGetValue(id, out var retry))
             {
-                row.NextRetryUtc = Workbook.SheetUtc(retry.NextUtc);
-                var note = string.Format(Invariant, "Retry estimate: {0} h after the failure the IME recorded.", ImeLog.RetryHours);
+                // The IME starts a new attempt by itself only for a failed required install: an app offered in
+                // Company Portal waits for the user, and without a known assignment the next attempt is not known.
+                var rowsOfApp = appState.Rows.Where(r => r.AppId == id).ToList();
+                string note;
+                if (rowsOfApp.Any(r => r.Intent == "Required" && r.Verdict == "RETRY-HELPS"))
+                {
+                    row.NextRetryUtc = Workbook.SheetUtc(retry.NextUtc);
+                    note = string.Format(Invariant, "Retry estimate: {0} h after the failure the IME recorded.", ImeLog.RetryHours);
+                }
+                else if (rowsOfApp.Count > 0 && rowsOfApp.All(r => r.Intent == "Available"))
+                {
+                    note = "No automatic retry: the app is offered in Company Portal, so the next attempt is the user's.";
+                }
+                else
+                {
+                    note = "No retry estimate: the IME retries by itself only a failed required install, and this app is not one.";
+                }
                 row.Detail = row.Detail.Length > 0 ? row.Detail + " " + note : note;
             }
             rows.Add(row);

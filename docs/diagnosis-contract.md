@@ -143,7 +143,9 @@ duplicate keys, at most 8 levels deep. Times are ISO 8601 UTC instants (`"o"` fo
 
 ## Issues
 
-One issue per subject that needs attention or was confirmed resolved in the analysis.
+One issue per subject that needs attention or was confirmed resolved in the analysis. A subject that
+fails again after it was confirmed resolved is open again: the newest failure decides its `state`, its
+`lastFailure` and its `next`, while `lastConfirmed` and `firstFailureUtc` keep what came before.
 
 | Field | Meaning |
 |---|---|
@@ -237,7 +239,7 @@ Area ids. The list is closed: a reader may rely on it, and adding an id is a min
 | `restartPending` | engine | a restart Windows servicing waits for, or one a repair of this product needs; the evidence names the source (`source`, `since`, `by`), and an `ok` names what it rests on (`servicing`, `repairMarker`: `none` or `beforeLastStart`, `lastStartUtc`) |
 | `signInToken` | app | the user's single sign-on token (PRT): present or missing, and when it was last renewed |
 | `windowsHello` | app | Windows Hello for Business for the user, with dsregcmd's facts as yes or no (never the key ID) |
-| `connectivity` | app | the device management connection (manage.microsoft.com, port 443) through the user's own route, from the app's last health check. Its `result` is a fixed word, never a proxy or redirect host: `reachable`, `inspected`, `userOnly`, `redirected`, `blocked` or `unknown` |
+| `connectivity` | app | the device management connection (manage.microsoft.com, port 443) through the user's own route, from the app's last health check. Its `result` is a fixed word, never a proxy or redirect host: `reachable`, `inspected`, `userOnly`, `redirected`, `blocked` or `unknown`. An answer through the machine proxy alone, while the user's own route did not answer, is `unknown`: the user's route is not confirmed |
 
 Verdicts, also a closed list:
 

@@ -248,6 +248,30 @@ public class ProxyConnectTests
     }
 
     [Fact]
+    public void A_proxy_given_by_name_is_looked_up_and_asked()
+    {
+        using var proxy = new LoopbackProxy(307, null);
+        var named = new Uri("http://proxy.contoso.example:" + proxy.Address.Port);
+
+        var status = SystemProxyRoutes.ConnectStatus(named, "manage.microsoft.com", 4000, name => name == "proxy.contoso.example" ? new[] { IPAddress.Loopback } : Array.Empty<IPAddress>());
+
+        Assert.Equal(307, status);
+    }
+
+    [Fact]
+    public void A_name_lookup_that_does_not_answer_ends_the_bare_CONNECT_within_its_time_out()
+    {
+        using var stuck = new ManualResetEventSlim();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var status = SystemProxyRoutes.ConnectStatus(new Uri("http://proxy.contoso.example:8080"), "manage.microsoft.com", 1000, _ => { stuck.Wait(); return new[] { IPAddress.Loopback }; });
+
+        Assert.Null(status);
+        Assert.InRange(watch.ElapsedMilliseconds, 900, 3000);
+        stuck.Set();
+    }
+
+    [Fact]
     public void Through_a_proxy_that_is_not_there_the_failure_stands()
     {
         // A port nobody listens on (taken and released): the request and the bare CONNECT are both refused.

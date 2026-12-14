@@ -76,6 +76,18 @@ public sealed class MeasureDiskSpaceHandler : IActionHandler
             return EngineExitCode.Failed;
         }
 
+        // Without the list of other users' folders the engine, which runs as SYSTEM, could not keep out
+        // of them: it measures nothing.
+        HashSet<string> closed;
+        try { closed = ClosedFor(run.CallerSid); }
+        catch (DiskScopesUnreadableException ex)
+        {
+            run.Log("The list of closed folders could not be read: " + (ex.InnerException?.GetType().Name ?? "refused"), LogSeverity.Warning);
+            run.AddFinding(FindingLevel.Error, "DISKMEASURE-NO-SCOPES", "The folders of other users could not be told apart",
+                "Windows refused to read the list of user profiles or the profile storage settings on this device. Without it no folder is measured, so nothing is shown that belongs to someone else. Nothing was read.");
+            return EngineExitCode.Failed;
+        }
+
         LowerPriority(run.Light);
 
         IMeasureSource source;
@@ -90,7 +102,7 @@ public sealed class MeasureDiskSpaceHandler : IActionHandler
 
         // Leave a minute of the service's limit for the records and the summary.
         var budget = TimeSpan.FromMinutes(Math.Max(1, (run.TimeLimitMinutes > 0 ? run.TimeLimitMinutes : 10) - 1));
-        var measure = new DiskMeasure(source, ClosedFor(run.CallerSid), () => run.Elapsed > budget);
+        var measure = new DiskMeasure(source, closed, () => run.Elapsed > budget);
         using (source) { measure.Measure(root, run.ClosedPaths); }
 
         // The service keeps a run's records up to a size; the largest folders go first, and the rest
