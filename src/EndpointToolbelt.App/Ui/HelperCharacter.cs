@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
@@ -94,6 +95,15 @@ public sealed class HelperCharacter : Viewbox
     // The still pose a click shows while Windows animations are off, and how long it stays.
     private DispatcherTimer _stillTimer;
     private static readonly TimeSpan StillPoseLength = TimeSpan.FromSeconds(1.5);
+
+    // An organization's own mascot: one image per mood in place of the drawn figure, inside the same
+    // transforms, so it breathes, hops on a click and tilts as a whole image.
+    private readonly DecorativeImage _customImage = new() { Width = 120, Height = 120, Stretch = Stretch.Uniform, Visibility = Visibility.Collapsed };
+    // The drawn figure's parts, in two layers of the same size at the same place, so hiding a layer hides
+    // every part whatever its own visibility (a storyboard may show a heart or a "z" for a moment).
+    private readonly Canvas _drawnBody = new() { Width = 120, Height = 120 };
+    private readonly Canvas _drawnBox = new() { Width = 120, Height = 120 };
+    private IReadOnlyDictionary<HelperMood, ImageSource> _customMoods;
 
     public HelperCharacter() : this(null) { }
 
@@ -190,6 +200,11 @@ public sealed class HelperCharacter : Viewbox
         _snooze = snooze;
 
         foreach (var part in new UIElement[] { idleBitHolder, dots, doneBit, askBit, fallenBit, scanGear, heart, snooze }) { box.Children.Add(part); }
+        Move(body, _drawnBody, keep: null);
+        Move(box, _drawnBox, keep: body);
+        body.Children.Add(_customImage);
+        body.Children.Add(_drawnBody);
+        box.Children.Add(_drawnBox);
         Child = box;
 
         _poses[HelperMood.Idle] = new UIElement[] { idleEyes, idleMouth, idleBitHolder };
@@ -460,8 +475,42 @@ public sealed class HelperCharacter : Viewbox
     }
 
     /// <summary>The pose of the mood: its parts shown, every other part collapsed.</summary>
+    /// <summary>
+    /// The organization's own mascot, an image per mood (idle at least; a mood without one shows idle),
+    /// in place of the drawn figure; null brings the drawn figure back.
+    /// </summary>
+    public void SetCustomImages(IReadOnlyDictionary<HelperMood, ImageSource> moods)
+    {
+        _customMoods = moods != null && moods.ContainsKey(HelperMood.Idle) ? moods : null;
+        _drawnBody.Visibility = _drawnBox.Visibility = _customMoods == null ? Visibility.Visible : Visibility.Collapsed;
+        ShowPose();
+    }
+
+    /// <summary>Moves a canvas's children (but <paramref name="keep"/>) into a layer, in their order and at their places.</summary>
+    private static void Move(Canvas from, Canvas to, UIElement keep)
+    {
+        foreach (var part in from.Children.Cast<UIElement>().Where(p => !ReferenceEquals(p, keep)).ToList())
+        {
+            from.Children.Remove(part);
+            to.Children.Add(part);
+        }
+    }
+
+    /// <summary>An organization's own mascot is shown, for tests.</summary>
+    internal bool ShowsCustomImage => _customImage.Visibility == Visibility.Visible;
+
+    internal ImageSource CustomImageShown => _customImage.Source;
+
     private void ShowPose()
     {
+        if (_customMoods != null)
+        {
+            _customImage.Source = _customMoods.TryGetValue(Mood, out var image) ? image : _customMoods[HelperMood.Idle];
+            _customImage.Visibility = Visibility.Visible;
+            return;
+        }
+        _customImage.Visibility = Visibility.Collapsed;
+        _customImage.Source = null;
         foreach (var pose in _poses)
         {
             foreach (var part in pose.Value) { part.Visibility = Visibility.Collapsed; }
@@ -927,6 +976,12 @@ public sealed class HelperCharacter : Viewbox
     /// screen readers and Axe.Windows, which read the control view, never meet it; no name, no children,
     /// never focusable. Its automation ID (the element's name, "Mascot") lets a test find its place.
     /// </summary>
+    /// <summary>The custom mascot's image: decorative like the drawn figure, so no automation element of its own.</summary>
+    private sealed class DecorativeImage : Image
+    {
+        protected override AutomationPeer OnCreateAutomationPeer() => null;
+    }
+
     internal sealed class MascotAutomationPeer : FrameworkElementAutomationPeer
     {
         public MascotAutomationPeer(HelperCharacter owner) : base(owner) { }

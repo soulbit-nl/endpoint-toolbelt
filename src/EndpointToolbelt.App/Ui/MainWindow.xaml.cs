@@ -960,7 +960,8 @@ public partial class MainWindow : Window
         {
             // An earlier window's run: only its result is offered (as a repair that ended while the
             // window was closed), and a support package it made is saved to Downloads as usual.
-            if (outcome.Action == ToolbeltAction.CollectDiag) { run.Recording = SavePackageAsync(run); }
+            // No report was built for it in this window: the package says the report is missing rather than add an old one.
+            if (outcome.Action == ToolbeltAction.CollectDiag) { run.Recording = SavePackageAsync(run, null); }
             else
             {
                 ReceivedFile.Discard(run.File);
@@ -1410,6 +1411,8 @@ public partial class MainWindow : Window
     private (int Fails, int Warns) ApplyHealth(StatusInfo status, bool missing, List<HealthResult> health, DsregInfo dsreg, bool keepStatus)
     {
         _status = status;
+        // Without the service the look stays as it was shown last.
+        if (!missing && status != null) { ApplyBranding(status.Branding); }
         TrackRunning(missing ? null : status);
         _switchedOff = SwitchedOffTools.From(missing ? null : status, SwitchedOffTools.ReadPolicy);
         _health = health;
@@ -1521,6 +1524,7 @@ public partial class MainWindow : Window
     private void ShowSupportContact()
     {
         var text = _status?.SupportText;
+        ShowBrandContact();
         SupportText.Text = text ?? "";
         SupportText.Visibility = string.IsNullOrWhiteSpace(text) ? Visibility.Collapsed : Visibility.Visible;
         // The service accepts only https addresses; checked again here before it becomes a link.
@@ -1749,7 +1753,7 @@ public partial class MainWindow : Window
             }
         }
 
-        if (outcome.Action == ToolbeltAction.CollectDiag) { await SavePackageAsync(run); }
+        if (outcome.Action == ToolbeltAction.CollectDiag) { await SavePackageAsync(run, TakePackageReport()); }
         else { ReceivedFile.Discard(run.File); }
     }
 
@@ -2150,13 +2154,25 @@ public partial class MainWindow : Window
     private void OnPackage(object sender, RoutedEventArgs e) => Guarded(async () =>
     {
         SetStatus("Building the device report...", Tone.Neutral);
-        await SaveReportAsync();
+        // The new report goes into this package as it was built, whether or not its file could be written again:
+        // a report file left from before never travels with a new package.
+        _packageReport = (await BuildReportAsync()).Text;
         var run = await RunActionAsync(ToolbeltAction.CollectDiag, false, -1, "Creating the support package. This can take several minutes.");
         if (run != null) { await FinishRunAsync(run); }
     });
 
+    /// <summary>The device report built for the support package being made; taken once, by the package it was built for.</summary>
+    private string _packageReport;
+
+    private string TakePackageReport()
+    {
+        var report = _packageReport;
+        _packageReport = null;
+        return report;
+    }
+
     /// <summary>The package the service delivered, saved to Downloads with the user's own files (nothing on screen yet).</summary>
-    private async Task SavePackageAsync(RunResult run)
+    private async Task SavePackageAsync(RunResult run, string reportText)
     {
         var outcome = run.Outcome;
         if (ResultPresenter.ReportsPackageCreated(outcome, run.File != null))
@@ -2177,7 +2193,7 @@ public partial class MainWindow : Window
             var version = _version;
             Func<DiagnosisAnalysis> user = () => UserDiagnosis.Build(dsregInfo, health, checkedUtc, version, DateTime.UtcNow);
             var (path, notAdded) = await Task.Run(() => SupportPackage.Save(file, UserFiles.Downloads(), DateTime.Now,
-                UserFiles.ReportFile(), UserFiles.HistoryFile(), dsreg, Environment.UserDomainName + "\\" + Environment.UserName, Environment.MachineName, user));
+                null, UserFiles.HistoryFile(), dsreg, Environment.UserDomainName + "\\" + Environment.UserName, Environment.MachineName, user, reportText));
             run.PackagePath = path;
             run.PackageNotAdded = notAdded.ToList();
             _lastPackagePath = path;
@@ -2209,12 +2225,12 @@ public partial class MainWindow : Window
             return;
         }
         var path = run.PackagePath;
-        var partial = outcome.ExitCode == EngineExitCode.Warnings;
-        SetStatus(partial ? "Support package saved to your Downloads folder, but parts are missing. See the details." : "Support package saved to your Downloads folder.",
-            partial ? Tone.Warning : Tone.Success);
+        // Partial when the service left parts out, or when the window could not add one of its own (the device report).
+        var shown = SupportPackage.Shown(outcome.ExitCode == EngineExitCode.Warnings, run.PackageNotAdded);
+        SetStatus(shown.Status, shown.Tone);
         var detail = path + Environment.NewLine + "Contains the MDM diagnostics, the IME logs, the app and remediation state (IntuneState.xlsx), dsregcmd, the " + ProductInfo.DisplayName + " logs and this device report.";
         if (run.PackageNotAdded is { Count: > 0 }) { detail += Environment.NewLine + "Not added: " + string.Join(", ", run.PackageNotAdded) + "."; }
-        AddCard(ResultCard.From(FindingSeverity.Ok, "Support package saved to your Downloads folder", detail, "Give this zip to your IT support. File Explorer has opened with it selected."));
+        AddCard(ResultCard.From(shown.Severity, shown.Title, detail, "Give this zip to your IT support. File Explorer has opened with it selected."));
         AppendLog("Package: " + path);
         // Explorer with the file selected, so the user sees exactly which file to send.
         try { Process.Start(ExplorerPath, "/select,\"" + path + "\""); } catch (Win32Exception) { }
@@ -2447,7 +2463,10 @@ public partial class MainWindow : Window
     /// Writes the device report. The checks run again first: every line of a report must be of the
     /// moment the report says it was generated.
     /// </summary>
-    private async Task<bool> SaveReportAsync()
+    private async Task<bool> SaveReportAsync() => (await BuildReportAsync()).Written;
+
+    /// <summary>The device report, built now and written to its file; the text is null only when it could not be built.</summary>
+    private async Task<(string Text, bool Written)> BuildReportAsync()
     {
         await RefreshHealthAsync(keepStatus: true);
         var health = _health;
@@ -2457,15 +2476,23 @@ public partial class MainWindow : Window
         var facts = CurrentFacts();
         return await Task.Run(() =>
         {
+            string text;
             try
             {
-                var text = DeviceReport.Build(DeviceFacts.Read(), dsreg, health, History.Tail(5), DateTimeOffset.Now, _version, status, TimeZoneInfo.Local, facts);
-                File.WriteAllText(UserFiles.ReportFile(), text, new UTF8Encoding(true));
-                return true;
+                text = DeviceReport.Build(DeviceFacts.Read(), dsreg, health, History.Tail(5), DateTimeOffset.Now, _version, status, TimeZoneInfo.Local, facts);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                return false;
+                return ((string)null, false);
+            }
+            try
+            {
+                File.WriteAllText(UserFiles.ReportFile(), text, new UTF8Encoding(true));
+                return (text, true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return (text, false);
             }
         });
     }
@@ -2879,7 +2906,7 @@ public partial class MainWindow : Window
     private void OnProblemNotListed(object sender, RoutedEventArgs e)
     {
         ProblemTitle.Text = Handover.NotListedTitle;
-        NotListedIntro.Text = Handover.NotListedIntro;
+        NotListedIntro.Text = NotListedIntroText();
         NotListedAsk.Text = Handover.NotListedAsk;
         NotListedCopyText.Text = Handover.NotListedCopyText;
         NotListedPackageText.Text = Handover.NotListedPackageText;
@@ -5014,7 +5041,7 @@ public partial class MainWindow : Window
     {
         var allowed = HelpersAllowed;
         var now = DateTime.UtcNow;
-        Mascot.Visibility = allowed ? Visibility.Visible : Visibility.Collapsed;
+        Mascot.Visibility = allowed && !MascotSwitchedOff ? Visibility.Visible : Visibility.Collapsed;
         var missing = _buttons.ServiceMissing;
         var running = _busy || _following || _checkingHealth || (_page == Page.Home && _healthRows.Count == 0 && !missing);
         var problem = PageShowsProblem();
@@ -5167,8 +5194,9 @@ public partial class MainWindow : Window
         foreach (var line in outcome.LogLines) { AppendLog(line); }
         SetStatus(outcome.Status, outcome.Tone);
         foreach (var card in outcome.Cards) { AddCard(card); }
-        // A read-only check: its answer on the page, also when all is well.
-        ShowAnswer(outcome.Status);
+        // A read-only check: its answer on the page, also when all is well; on its own path the
+        // verdict above the rows says the same, so the line is not repeated and the page still fits.
+        if (!(_page == Page.Problem && _problem == Problem.DeviceBlocked)) { ShowAnswer(outcome.Status); }
         FinishCheck();
         _focusResultAtEnd = true;
         History.Add(CompliancePath.HistoryName, CompliancePath.HistoryResult(outcome, runId), HistoryOverride);

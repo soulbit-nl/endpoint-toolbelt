@@ -30,15 +30,23 @@ public class OneDriveResetTests
 
         public string Find() => Path;
 
+        /// <summary>The OneDrive processes before the reset; after it, the ones that still run (by default none of them).</summary>
+        public List<string> Before { get; } = new();
+        public List<string> After { get; } = new();
+        private bool _reset;
+
         public bool IsRunning() => false;
+
+        public IReadOnlyCollection<string> Running() => _reset ? After : Before;
 
         public ProgramRun Start(string path, string arguments, TimeSpan wait)
         {
             Starts.Add((path, arguments, wait));
+            if (arguments == "/reset") { _reset = true; }
             return arguments == "/reset" ? ResetRun : PlainStart;
         }
 
-        public bool WaitUntilRunning(TimeSpan limit)
+        public bool WaitUntilRunning(TimeSpan limit, IReadOnlyCollection<string> before)
         {
             Waits.Add(limit);
             return ComesBack;
@@ -70,6 +78,36 @@ public class OneDriveResetTests
     }
 
     [Fact]
+    public void OneDrive_that_kept_running_through_the_reset_was_not_reset()
+    {
+        var oneDrive = FakeOneDrive.Installed();
+        oneDrive.ComesBack = false;
+        oneDrive.Before.Add("4242@639000000000000000");
+        oneDrive.After.Add("4242@639000000000000000");
+        var outcome = OneDriveReset.Run(oneDrive);
+        Assert.Equal(OneDriveResetResult.NotReset, outcome.Result);
+        // No second OneDrive is started next to the one that still runs.
+        Assert.Equal(new[] { "/reset" }, oneDrive.Starts.Select(s => s.Arguments));
+        var (status, tone, card) = OneDriveReset.Present(outcome);
+        Assert.Equal(Tone.Warning, tone);
+        Assert.Equal("OneDrive was not reset", card.Title);
+        Assert.DoesNotContain("reset requested", status, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("Not reset", OneDriveReset.OutcomeWords(outcome.Result));
+        Assert.Equal("6|run1|not-reset", OneDriveReset.HistoryResult(outcome, "run1"));
+        Assert.Contains("restart=old-running", OneDriveReset.LogLine(outcome, "run1"));
+    }
+
+    [Fact]
+    public void OneDrive_that_ran_before_the_reset_and_closed_is_started_again()
+    {
+        var oneDrive = FakeOneDrive.Installed();
+        oneDrive.ComesBack = false;
+        oneDrive.Before.Add("4242@639000000000000000");
+        var outcome = OneDriveReset.Run(oneDrive);
+        Assert.Equal(OneDriveResetResult.ResetRequestedStarted, outcome.Result);
+    }
+
+    [Fact]
     public void OneDrive_that_does_not_come_back_within_a_few_minutes_is_started_again()
     {
         var oneDrive = FakeOneDrive.Installed();
@@ -98,9 +136,21 @@ public class OneDriveResetTests
         var oneDrive = FakeOneDrive.Installed();
         oneDrive.ResetRun = ProgramRun.StillRunning;
         var outcome = OneDriveReset.Run(oneDrive);
-        Assert.Equal(OneDriveResetResult.ResetRequested, outcome.Result);
+        Assert.Equal(OneDriveResetResult.ResetStillRunning, outcome.Result);
         Assert.Single(oneDrive.Starts);
         Assert.Empty(oneDrive.Waits);
+
+        // No restart was observed, so none is claimed; the request stays a request.
+        var (status, tone, card) = OneDriveReset.Present(outcome);
+        Assert.Equal(Tone.Neutral, tone);
+        Assert.Equal("Reset requested: OneDrive", card.Title);
+        Assert.Contains("did not start a second OneDrive", card.Detail);
+        Assert.Contains("Whether OneDrive started again was not seen", card.Detail);
+        Assert.DoesNotContain("started again.", card.Detail);
+        Assert.DoesNotContain("started again.", status);
+        Assert.EndsWith("restart=not-observed result=reset-still-running", OneDriveReset.LogLine(outcome, "local-ab12cd34"));
+        Assert.Equal("5|local-ab12cd34|reset-still-running", OneDriveReset.HistoryResult(outcome, "local-ab12cd34"));
+        Assert.Contains("reset requested, still running", RunWords.HistoryLine("2026-11-13 10:42:00 +01:00;CONTOSO\\user;ResetOneDrive;5|local-ab12cd34|reset-still-running"));
     }
 
     [Fact]

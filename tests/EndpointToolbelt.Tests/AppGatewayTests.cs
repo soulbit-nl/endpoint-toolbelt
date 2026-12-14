@@ -334,7 +334,7 @@ public class AppPackageSaveTests : IDisposable
         File.WriteAllText(history, "h");
         using (new FileStream(history, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
-            var (path, notAdded) = SupportPackage.Save(Package(("a.txt", "x")), downloads, DateTime.Now, null, history, null, "u", "pc");
+            var (path, notAdded) = SupportPackage.Save(Package(("a.txt", "x")), downloads, DateTime.Now, null, history, null, "u", "pc", null, "Device report");
             Assert.Equal(new[] { SupportPackage.HistoryEntry }, notAdded);
             Assert.True(File.Exists(path));
         }

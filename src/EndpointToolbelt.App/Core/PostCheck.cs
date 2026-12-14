@@ -77,6 +77,12 @@ public enum PostCheckReason
     /// <summary>More than one record matches the app ID and scope.</summary>
     TwoCandidates,
 
+    /// <summary>The record is older than the failure the step came from: it cannot show what the step did.</summary>
+    OlderRecord,
+
+    /// <summary>The app's assignment changed (to be removed instead of installed, or the other way round): another goal.</summary>
+    IntentChanged,
+
     /// <summary>
     /// The app installs but is not detected, and nothing newer says otherwise: a step on the device
     /// cannot change that, only a fix of its package or detection rule in Intune. Shown as its own
@@ -121,6 +127,9 @@ public sealed class RemedyRecord
     [DataMember(Name = "checkobserved", Order = 15)] public string CheckObservedText { get; set; } = "";
     [DataMember(Name = "checkcode", Order = 16)] public string CheckCode { get; set; } = "";
     [DataMember(Name = "checkedat", Order = 17)] public string CheckedAtText { get; set; } = "";
+
+    /// <summary>The assignment the step was taken for ("required", "uninstall", ...): what the step was meant to reach. Empty in older records.</summary>
+    [DataMember(Name = "intent", Order = 18)] public string Intent { get; set; } = "";
 
     public RemedyKind? Kind => Enum.TryParse<RemedyKind>(RemedyText, false, out var kind) && Enum.IsDefined(typeof(RemedyKind), kind) ? kind : null;
 
@@ -186,6 +195,7 @@ public static class PostCheck
             RemedyText = kind.ToString(),
             AtText = RemedyRecord.Utc(atUtc),
             RunId = runId ?? "",
+            Intent = app.Intent ?? "",
         };
     }
 
@@ -250,15 +260,29 @@ public static class PostCheck
         }
         var sameId = newer.Apps.Where(a => a.Case != AppCase.Unmatched && SameApp(a.App.AppId, remedy.AppId)).ToList();
         if (sameId.Count == 0) { return (PostCheckState.Unknown, PostCheckReason.Missing, null); }
-        var same = sameId.Where(a => a.App.Scope == remedy.Scope || a.ForBothScopes).ToList();
+        // A merged finding is compared through its row for the step's own scope: the other scope's
+        // record (its time, revision and state) says nothing about this one.
+        var same = sameId.Select(a => a.RowFor(remedy.Scope)).Where(a => a != null).ToList();
         if (same.Count == 0) { return (PostCheckState.Unknown, PostCheckReason.OtherScope, null); }
         if (same.Count > 1) { return (PostCheckState.Unknown, PostCheckReason.TwoCandidates, null); }
         var match = same[0];
         if (Rev(match.App.Revision) != Rev(remedy.Revision)) { return (PostCheckState.Unknown, PostCheckReason.RevisionChanged, match); }
-        var detected = match.Case == AppCase.Detected && match.Observation == AppObservation.Detected && match.App.Intent != "uninstall";
+        if (!string.IsNullOrEmpty(remedy.Intent) && !string.Equals(remedy.Intent, match.App.Intent ?? "", StringComparison.OrdinalIgnoreCase))
+        {
+            return (PostCheckState.Unknown, PostCheckReason.IntentChanged, match);
+        }
+        // The step's goal: an app assigned to be removed reaches it when it is proven absent, any other when it is detected.
+        var detected = match.App.Intent == "uninstall"
+            ? match.Case == AppCase.NotInstalledAsAssigned && match.Observation == AppObservation.NotInstalledAsAssigned
+            : match.Case == AppCase.Detected && match.Observation == AppObservation.Detected;
         if (match.App.ObservedUtc is not DateTime observed)
         {
             return detected ? (PostCheckState.Detected, PostCheckReason.NowDetected, match) : Packaging(PostCheckState.AwaitingEvidence, PostCheckReason.TimeUnknown, match);
+        }
+        // A record older than the failure the step came from is not this attempt at all.
+        if (remedy.ObservedUtc is DateTime failedAt && observed < failedAt)
+        {
+            return (PostCheckState.Unknown, PostCheckReason.OlderRecord, match);
         }
         if (remedy.AtUtc is not DateTime at || observed <= at || (remedy.ObservedUtc is DateTime before && observed <= before))
         {
@@ -354,8 +378,9 @@ public static class PostCheck
                 continue;
             }
             used.Add(remedy);
-            var (state, reason, _) = Compare(remedy, diagnosis);
-            view.Apps.Add(Shown(app, remedy, state, reason, zone));
+            var (state, reason, match) = Compare(remedy, diagnosis);
+            // A merged finding shows the post-check with the record of the step's own scope (its time and revision).
+            view.Apps.Add(Shown(match != null && app.ScopeRows.Contains(match) ? match : app, remedy, state, reason, zone));
         }
         if (diagnosis.Run == DiagnosisRunState.Finished)
         {
@@ -416,6 +441,18 @@ public static class PostCheck
         }
         switch (state)
         {
+            case PostCheckState.Detected when app.App.Intent == "uninstall":
+                // A removal reached its goal: the new record proves the app absent, as assigned.
+                f.Observation = AppObservation.NotInstalledAsAssigned;
+                f.Severity = FindingSeverity.Ok;
+                f.Next = AppNextStep.None;
+                f.Title = "App removed: " + label;
+                f.Text = after + ", a new reading shows it removed as assigned: the Intune Management Extension recorded it at "
+                    + (app.App.ObservedUtc is DateTime removedAt ? AppDecisions.When(removedAt, zone) : "an unknown time") + " (diagnosis " + app.DiagnosisId + ").";
+                f.NextText = "";
+                f.Caveat = "";
+                f.Uncertainty = "";
+                break;
             case PostCheckState.Detected:
                 f.Observation = AppObservation.Detected;
                 f.Severity = FindingSeverity.Ok;
@@ -518,6 +555,8 @@ public static class PostCheck
             PostCheckReason.OtherScope => "this app is only listed for another assignment (" + OtherScope(f.App.Scope) + "), so it is not the same record.",
             PostCheckReason.RevisionChanged => "the app has a new revision: it is a different deployment, so its record says nothing about the step taken.",
             PostCheckReason.TwoCandidates => "more than one record matches this app, so neither is taken as its result.",
+            PostCheckReason.OlderRecord => "the newest record of this app is older than the failure the step came from, so it says nothing about the result.",
+            PostCheckReason.IntentChanged => "the app's assignment changed since the step, so its record shows another goal than the one the step was for.",
             _ => "the newest record of this app does not say whether it is installed.",
         };
         f.NextText = "Copy details for IT and send it to your IT support.";
@@ -584,7 +623,11 @@ public static class PostCheck
     /// package needs fixing, which keeps its own word; the finding's own word without a step.
     /// </summary>
     public static string Word(AppFinding finding)
-        => finding?.AfterRemedy is PostCheckState state && finding.AfterRemedyReason != PostCheckReason.PackageUnchanged ? Word(state) : AppDecisions.Word(finding);
+        => finding?.AfterRemedy is PostCheckState state && finding.AfterRemedyReason != PostCheckReason.PackageUnchanged ? Word(state, finding.App?.Intent) : AppDecisions.Word(finding);
+
+    /// <summary>The post-check state in words for an app of this assignment: "App removed" when a removal reached its goal.</summary>
+    public static string Word(PostCheckState state, string intent)
+        => state == PostCheckState.Detected && intent == "uninstall" ? "App removed" : Word(state);
 
     private const string StillNotDetected = "Still not detected";
 
@@ -593,7 +636,7 @@ public static class PostCheck
     {
         if (finding?.Remedy == null || finding.AfterRemedy is not PostCheckState state) { return ""; }
         var remedy = finding.Remedy;
-        var line = "Post-check: " + (finding.AfterRemedyReason == PostCheckReason.PackageUnchanged ? StillNotDetected : Word(state)) + " · " + Capital(RemedyName(remedy)) + " at " + Taken(remedy, zone) + " · from diagnosis " + remedy.DiagnosisId;
+        var line = "Post-check: " + (finding.AfterRemedyReason == PostCheckReason.PackageUnchanged ? StillNotDetected : Word(state, finding.App.Intent)) + " · " + Capital(RemedyName(remedy)) + " at " + Taken(remedy, zone) + " · from diagnosis " + remedy.DiagnosisId;
         if (finding.AfterRemedyReason == PostCheckReason.NotCheckedYet) { return line + " · not checked again yet"; }
         var seen = finding.App.ObservedUtc is DateTime observed ? ", recorded " + AppDecisions.When(observed, zone) : "";
         return line + " · checked in diagnosis " + finding.DiagnosisId + seen;
@@ -612,7 +655,7 @@ public static class PostCheck
             ? StillNotDetected + ", the package or its detection rule needs fixing (diagnosis " + finding.DiagnosisId + ")"
             : finding.AfterRemedyReason == PostCheckReason.NotCheckedYet
             ? Word(state) + ", not checked again yet"
-            : Word(state) + (state == PostCheckState.Failed && !string.IsNullOrEmpty(finding.App.Code) ? " " + finding.App.Code : "")
+            : Word(state, finding.App.Intent) + (state == PostCheckState.Failed && !string.IsNullOrEmpty(finding.App.Code) ? " " + finding.App.Code : "")
                 + " in diagnosis " + finding.DiagnosisId
                 + (finding.App.ObservedUtc is DateTime observed ? ", recorded " + AppDecisions.When(observed, zone) : ", record time unknown")
                 + (state == PostCheckState.Unknown ? " (" + Reason(finding.AfterRemedyReason) + ")" : "");
@@ -626,6 +669,8 @@ public static class PostCheck
         PostCheckReason.OtherScope => "only another scope listed",
         PostCheckReason.RevisionChanged => "revision changed",
         PostCheckReason.TwoCandidates => "two matching records",
+        PostCheckReason.OlderRecord => "record older than the failure",
+        PostCheckReason.IntentChanged => "assignment changed",
         _ => "state not recognised",
     };
 

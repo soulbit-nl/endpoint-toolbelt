@@ -422,7 +422,9 @@ never another caller's; null from an older service, which runs one thing per cal
 `EndedRuns` (order 43: the caller's own runs that ended and started within the last day, still
 kept, newest first, in the same form; null from an older service),
 `OtherSessions`, `AllowMachineWideOnMultiSession`, `SupportText` and `SupportUrl` (the
-device's configured IT support text and link), `Enrolled`, `RestartRequiredSinceUtc` and
+device's configured IT support text and link), `Branding` (order 44: the organization's look as the
+service resolved it, with each value's source and each image's path and SHA-256; see
+[Branding](admin-guide.md#branding)), `Enrolled`, `RestartRequiredSinceUtc` and
 `RestartRequiredBy`, `Cooldowns` (action and `AvailableAtUtc`), the caller's own last result
 summary (`HasLastResult`, `LastResultAction`, `LastResultRunId`, `LastResultInProgress`,
 `LastResultCode`, `LastResultExitCode`), the last MDM sync (`LastSyncUtc`, `LastSyncSource`),

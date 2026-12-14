@@ -441,4 +441,23 @@ public class ComplianceCheckTests
             // A result below the page may make it scroll, as on the other paths; the page itself fits.
         });
     }
+
+    [Fact]
+    public void The_path_with_one_warning_still_fits_once_its_check_ran_and_its_result_shows_below_it()
+    {
+        MainWindowPagesTests.OnSta(() =>
+        {
+            // A device with a restart waiting: the check ran from the path, its result line below the page.
+            var detailed = Detailed();
+            detailed[detailed.FindIndex(r => r.Name == HealthChecks.PendingRestart)] = HealthChecks.Make(HealthChecks.PendingRestart, HealthStatus.Warn, "Windows servicing waits for a restart");
+            var window = Window(detailed, Status(AllOn()));
+            MainWindowPagesTests.Call(window, "ShowProblem", Problem.DeviceBlocked, false);
+            MainWindowPagesTests.Call(window, "OnComplianceCheck", window, new RoutedEventArgs());
+            Assert.Equal("WARNING", MainWindowPagesTests.Get<TextBlock>(window, "StatusWord").Text);
+            // The verdict above the rows already says what to look at; the answer line does not repeat it.
+            Assert.Equal("To look at: 1 of 5 items.", MainWindowPagesTests.Get<TextBlock>(window, "ProblemVerdict").Text);
+            Assert.Equal(Visibility.Collapsed, MainWindowPagesTests.Get<TextBlock>(window, "StatusAnswerText").Visibility);
+            AssertFitsAtEveryScale(window, CompliancePath.Title + " with the check's result");
+        });
+    }
 }

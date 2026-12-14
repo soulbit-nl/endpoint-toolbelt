@@ -160,6 +160,7 @@ public sealed partial class RequestHandler : IRequestHandler
             AllowMachineWideOnMultiSession = config.AllowMachineWideOnMultiSession,
             SupportText = config.SupportText,
             SupportUrl = config.SupportUrl,
+            Branding = config.Branding,
             Enrolled = enrolled,
             RestartRequiredSinceUtc = restartSince?.ToString("o", CultureInfo.InvariantCulture),
             RestartRequiredBy = restartBy,

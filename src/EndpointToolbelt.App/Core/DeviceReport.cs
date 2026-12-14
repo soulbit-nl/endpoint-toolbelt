@@ -270,6 +270,11 @@ public static class DeviceReport
             lines.Add(DeviceSettingRows.MachineLine(status.Readouts?.Machine));
         }
         lines.Add("");
+        lines.Add("----- DEVICE REGISTRATION -----");
+        var registration = DeviceRegistration.Lines(dsreg);
+        if (registration.Count == 0) { lines.Add("(dsregcmd did not show these facts)"); }
+        else { lines.AddRange(registration); }
+        lines.Add("");
         lines.Add("----- RECENT ENDPOINT TOOLBELT ACTIONS -----");
         var recent = history?.ToList();
         if (recent == null) { lines.Add("(history unavailable)"); }

@@ -246,9 +246,18 @@ public class PipeServerTests
         {
             foreach (var w in watchers) { w.Dispose(); }
         }
-        // Once the watchers are gone, the user is served again.
-        Thread.Sleep(300);
-        Assert.Equal(ResponseType.Ack, Ask(name, new Request { Type = RequestType.GetStatus }).Type);
+        // Once the server has seen the watchers go, the user is served again. Each closed connection
+        // is counted off when the server notices it, so this asks until then, for at most ten seconds.
+        Response again = null;
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (again == null && DateTime.UtcNow < deadline)
+        {
+            try { again = Ask(name, new Request { Type = RequestType.GetStatus }); }
+            catch (IOException) { }
+            if (again == null) { Thread.Sleep(100); }
+        }
+        Assert.NotNull(again);
+        Assert.Equal(ResponseType.Ack, again.Type);
     }
 
     [Fact]

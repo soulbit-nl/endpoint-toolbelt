@@ -359,6 +359,40 @@ public static class FileSystemSafety
         }
     }
 
+    /// <summary>
+    /// The bytes of a file only an administrator can have put there: no link, one hard link, owned by
+    /// SYSTEM, Administrators or TrustedInstaller and writable by nobody else (read through the open
+    /// handle), and at most <paramref name="maxBytes"/> long, checked before it is read. Null with the
+    /// reason otherwise; "missing" when there is no such file.
+    /// </summary>
+    public static byte[] ReadAdminOnlyFile(string path, long maxBytes, out string problem)
+    {
+        problem = null;
+        try
+        {
+            if (!File.Exists(path)) { problem = "missing"; return null; }
+            using var stream = NativeFile.OpenReadNoFollow(path);
+            var reason = ValidateWriterSecurity(NativeFile.ReadSecurity(stream.SafeFileHandle));
+            if (reason != null) { problem = reason; return null; }
+            if (stream.Length > maxBytes) { problem = "larger than " + maxBytes.ToString(System.Globalization.CultureInfo.InvariantCulture) + " bytes"; return null; }
+            var bytes = new byte[stream.Length];
+            var read = 0;
+            while (read < bytes.Length)
+            {
+                var n = stream.Read(bytes, read, bytes.Length - read);
+                if (n == 0) { break; }
+                read += n;
+            }
+            if (read != bytes.Length || stream.ReadByte() != -1) { problem = "changed while it was read"; return null; }
+            return bytes;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            problem = ex.Message.TrimEnd('.');
+            return null;
+        }
+    }
+
     internal static string ValidateWriterSecurity(FileSystemSecurity security)
     {
         var trusted = new[] { WellKnownSids.LocalSystem, WellKnownSids.Administrators, WellKnownSids.TrustedInstaller };

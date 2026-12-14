@@ -15,6 +15,18 @@ namespace EndpointToolbelt.App.Core;
 public static class SupportPackage
 {
     public const string ReportEntry = "HealthReport.txt";
+
+    /// <summary>
+    /// What the window says about a saved package: partial, with a warning, when the service left parts out
+    /// (its exit code) or the window could not add one of its own; complete otherwise.
+    /// </summary>
+    public static (string Status, Tone Tone, string Title, FindingSeverity Severity) Shown(bool serviceLeftPartsOut, IReadOnlyCollection<string> notAdded)
+        => serviceLeftPartsOut || notAdded is { Count: > 0 }
+            ? ("Support package saved to your Downloads folder, but parts are missing. See the details.", Tone.Warning, "Support package saved, but parts are missing", FindingSeverity.Warning)
+            : ("Support package saved to your Downloads folder.", Tone.Success, "Support package saved to your Downloads folder", FindingSeverity.Ok);
+
+    /// <summary>The entry that names what the window could not add to the package; only there when something is missing.</summary>
+    public const string NotAddedEntry = "NotAdded.txt";
     public const string HistoryEntry = "history.log";
     public const string DsregEntry = "dsregcmd_status_user.txt";
 
@@ -42,11 +54,15 @@ public static class SupportPackage
     /// added, and the report on disk is never changed.
     /// </para>
     /// </remarks>
+    /// <param name="reportFile">A device report on disk to add; only used when <paramref name="reportText"/> is null.</param>
+    /// <param name="reportText">The device report built for this package. The window hands the new report over directly, so a
+    /// report file that could not be written again (or one left from an earlier day) never travels with a new package.</param>
     public static (string Path, List<string> NotAdded) Save(ReceivedFile file, string downloads, DateTime localNow,
-        string reportFile, string historyFile, string[] dsregLines, string userName, string computerName, Func<DiagnosisAnalysis> userDiagnosis = null)
+        string reportFile, string historyFile, string[] dsregLines, string userName, string computerName, Func<DiagnosisAnalysis> userDiagnosis = null,
+        string reportText = null)
     {
         var notAdded = new List<string>();
-        var ours = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ReportEntry, HistoryEntry, DsregEntry, UserDiagnosis.Entry, DiagnosisPage.Entry };
+        var ours = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ReportEntry, HistoryEntry, DsregEntry, UserDiagnosis.Entry, DiagnosisPage.Entry, NotAddedEntry };
         string destination = null, partial = null;
         try
         {
@@ -83,12 +99,16 @@ public static class SupportPackage
                 }
                 // The device report in the package ends with the diagnosis in short; the file on disk stays as it is.
                 string section = null;
-                if (readable && !string.IsNullOrEmpty(reportFile) && File.Exists(reportFile))
+                var hasReport = reportText != null || (!string.IsNullOrEmpty(reportFile) && File.Exists(reportFile));
+                if (readable && hasReport)
                 {
                     section = Built(() => DiagnosisPage.Text(device, user, null, deviceNote));
                     if (section == null) { notAdded.Add(ReportSectionName); }
                 }
-                AddFile(zip, reportFile, ReportEntry, notAdded, section);
+                if (reportText != null) { AddText(zip, ReportEntry, reportText + (string.IsNullOrEmpty(section) ? "" : "\r\n" + section)); }
+                else if (hasReport) { AddFile(zip, reportFile, ReportEntry, notAdded, section); }
+                // A package without the device report says so, in the package and on screen.
+                else { notAdded.Add(ReportEntry); }
                 AddFile(zip, historyFile, HistoryEntry, notAdded);
                 if (dsregLines != null && dsregLines.Length > 0)
                 {
@@ -113,6 +133,12 @@ public static class SupportPackage
                     var page = Built(() => DiagnosisPage.Html(device, user, user?.Header?.ProductVersion ?? device?.Header?.ProductVersion ?? "", null, deviceNote));
                     if (page == null) { notAdded.Add(DiagnosisPage.Entry); }
                     else { AddText(zip, DiagnosisPage.Entry, page); }
+                }
+                // What could not be added, named inside the package too, so whoever opens it knows what is missing.
+                if (notAdded.Count > 0)
+                {
+                    AddText(zip, NotAddedEntry, "Not added to this support package by " + ProductInfo.DisplayName + ":\r\n"
+                        + string.Join("\r\n", notAdded.Select(n => "- " + n)) + "\r\n");
                 }
             }
             File.Move(partial, destination);

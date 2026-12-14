@@ -170,6 +170,59 @@ public sealed class Response
     [DataMember(Order = 40, EmitDefaultValue = false)] public ToolbeltAction? BusyWith { get; set; }
 }
 
+/// <summary>
+/// The organization's look for the app, as the service resolved it per value (policy, then the managed
+/// brand kit, then the installation, then the built-in look). Image files are named with their SHA-256:
+/// the app reads a file itself and shows it only when its hash matches.
+/// </summary>
+[DataContract]
+public sealed class BrandingInfo
+{
+    [DataMember(Order = 1, EmitDefaultValue = false)] public string DisplayName { get; set; }
+    [DataMember(Order = 2, EmitDefaultValue = false)] public string PrimaryColor { get; set; }
+    [DataMember(Order = 3, EmitDefaultValue = false)] public string AccentColor { get; set; }
+    [DataMember(Order = 4, EmitDefaultValue = false)] public BrandImageInfo Logo { get; set; }
+
+    /// <summary>"builtin" (the product's own mascot), "custom" (<see cref="MascotImages"/>) or "none".</summary>
+    [DataMember(Order = 5)] public string MascotMode { get; set; } = "builtin";
+    [DataMember(Order = 6, EmitDefaultValue = false)] public string MascotName { get; set; }
+
+    /// <summary>A custom mascot's images by mood (idle, working, done, attention, error, scanning); idle is always there.</summary>
+    [DataMember(Order = 7, EmitDefaultValue = false)] public List<BrandImageInfo> MascotImages { get; set; }
+    [DataMember(Order = 8, EmitDefaultValue = false)] public string SupportPhone { get; set; }
+    [DataMember(Order = 9, EmitDefaultValue = false)] public string SupportEmail { get; set; }
+    [DataMember(Order = 10, EmitDefaultValue = false)] public List<BrandLinkInfo> SupportLinks { get; set; }
+    [DataMember(Order = 11, EmitDefaultValue = false)] public string HomeIntro { get; set; }
+    [DataMember(Order = 12, EmitDefaultValue = false)] public string NotListedText { get; set; }
+
+    /// <summary>Per value, where it came from: "policy", "managed", "installation" or "builtin" (as "logo=managed").</summary>
+    [DataMember(Order = 13, EmitDefaultValue = false)] public List<string> Sources { get; set; }
+
+    /// <summary>The same values as <see cref="StatusInfo.SupportText"/> and <see cref="StatusInfo.SupportUrl"/>.</summary>
+    [DataMember(Order = 14, EmitDefaultValue = false)] public string SupportText { get; set; }
+    [DataMember(Order = 15, EmitDefaultValue = false)] public string SupportUrl { get; set; }
+}
+
+[DataContract]
+public sealed class BrandImageInfo
+{
+    /// <summary>The mood of a mascot image; empty for the logo.</summary>
+    [DataMember(Order = 1, EmitDefaultValue = false)] public string Mood { get; set; }
+
+    /// <summary>The full path of the PNG file, which standard users can read.</summary>
+    [DataMember(Order = 2)] public string Path { get; set; }
+
+    /// <summary>The file's SHA-256 as lowercase hex, as the service read it.</summary>
+    [DataMember(Order = 3)] public string Sha256 { get; set; }
+}
+
+[DataContract]
+public sealed class BrandLinkInfo
+{
+    [DataMember(Order = 1)] public string Label { get; set; }
+    [DataMember(Order = 2)] public string Url { get; set; }
+}
+
 [DataContract]
 public sealed class StatusInfo
 {
@@ -302,6 +355,9 @@ public sealed class StatusInfo
     /// the caller's own. An addition: an older service leaves it null.
     /// </summary>
     [DataMember(Order = 43, EmitDefaultValue = false)] public List<OwnRunInfo> EndedRuns { get; set; }
+
+    /// <summary>The organization's look; null from a service that does not read branding.</summary>
+    [DataMember(Order = 44, EmitDefaultValue = false)] public BrandingInfo Branding { get; set; }
 }
 
 /// <summary>One run of the caller's own that goes on now.</summary>

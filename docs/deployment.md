@@ -179,6 +179,9 @@ WiX elements only):
    and on "My problem is not listed" and points to Contact IT on Home; with
    only `SupportText` it points to that text; with neither it says "Copy details for IT, then send it the
    way you normally reach IT support", which works but leaves the user to find the way.
+8. To give the app the organization's look (colours, logo, its own mascot, support phone, mail and
+   links), put a brand kit folder next to the MSI in the package and pass `BRANDKIT="%~dp0Branding"`,
+   or set the values as policy. See [Branding](admin-guide.md#branding).
 
 ## Logs and Intune *Collect diagnostics*
 

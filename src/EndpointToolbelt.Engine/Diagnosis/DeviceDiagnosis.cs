@@ -22,6 +22,11 @@ internal sealed class DiagnosisReadNotes
 
 internal static class DeviceDiagnosis
 {
+    /// <summary>The issue of an app that installed while its detection rule does not find it.</summary>
+    private const string PackagingTitle = "The app installed, but its detection rule does not find it.";
+
+    private static DiagnosisNext PackagingNext() => new() { Kind = DiagnosisNextKinds.Support, Text = "Fix the app's package or its detection rule in Intune; another attempt repeats the same result." };
+
     private static readonly int[] SettingFailureIds = { 404 };
 
     /// <summary>A setting's readable path is cut to this many characters, as in the package's workbook.</summary>
@@ -74,10 +79,16 @@ internal static class DeviceDiagnosis
             var checkIn = ImeCheckInEvents.Read(run, snapshot.Coverage, depthSteps, cutoff, apps, (item, row) =>
             {
                 var removing = row.Intent == "Uninstall";
-                if (item.Outcome == "succeeded") Confirm(snapshot, item, removing ? "absent" : "present", true);
-                else AddFailure(snapshot, item, item.Phase == "detect" ? "win32Detection" : removing ? "win32Removal" : "win32Install",
-                    item.Phase == "detect" ? "Detection did not find the wanted app state." :
+                if (item.Outcome == "succeeded") { Confirm(snapshot, item, removing ? "absent" : "present", true); return; }
+                // An app whose installer reported success and that its rule still does not find: the log's
+                // detection is that same failure, so it says so and carries the app's own code.
+                var packaging = item.Phase == "detect" && row.Verdict == "PACKAGING";
+                if (packaging && !item.Parts.Exists(p => p.Kind == "code")) AppStateEvidence.AddCode(item, row);
+                AddFailure(snapshot, item, item.Phase == "detect" ? "win32Detection" : removing ? "win32Removal" : "win32Install",
+                    packaging ? PackagingTitle : item.Phase == "detect" ? "Detection did not find the wanted app state." :
                     removing ? "The app failed to uninstall." : "The app failed to install.", row.Revision, removing ? "remove" : "install", forPackage ? row.Name : null);
+                var issue = snapshot.Issues.Find(i => i.SubjectKey == item.SubjectKey);
+                if (packaging && issue?.Title == PackagingTitle) issue.Next = PackagingNext();
             });
             if (checkIn != null) AddFailure(snapshot, checkIn, "imeCheckIn", "The management extension failed to check in.", null, null);
         }
@@ -119,11 +130,15 @@ internal static class DeviceDiagnosis
             var item = AppStateEvidence.NotDetected(row, user, index);
             if (item == null) continue;
             var issue = snapshot.Issues.Find(i => i.SubjectKey == item.SubjectKey);
-            if (issue == null)
+            // The record is the newest event of an issue the log already holds (a failure, or a failure and a
+            // recovery after it): it decides the issue's state, time and advice, and the history stays.
+            var newest = issue != null && string.CompareOrdinal(item.Utc, issue.LastFailureUtc) > 0
+                && (issue.LastConfirmed == null || string.CompareOrdinal(item.Utc, issue.LastConfirmed.Utc) > 0);
+            if (issue == null || newest)
             {
-                AddFailure(snapshot, item, DiagnosisIssueTypes.Win32Detection, "The app installed, but its detection rule does not find it.", row.Revision, "install", row.Name);
+                AddFailure(snapshot, item, DiagnosisIssueTypes.Win32Detection, PackagingTitle, row.Revision, "install", row.Name);
                 issue = snapshot.Issues.Find(i => i.SubjectKey == item.SubjectKey);
-                issue.Next = new DiagnosisNext { Kind = DiagnosisNextKinds.Support, Text = "Fix the app's package or its detection rule in Intune; another attempt repeats the same result." };
+                issue.Next = PackagingNext();
             }
             issue.DetectionRules = DiagnosisDetectionRuleBounds.Clean(check.Rules.Select(r => new DiagnosisDetectionRule
             {

@@ -252,9 +252,10 @@ public sealed class DiagnosisPageTests : IDisposable
     public void Without_any_diagnosis_no_page_is_written_and_a_service_page_is_never_copied()
     {
         var (path, notAdded) = SupportPackage.Save(Package(("a.txt", new byte[] { 1 }), (DiagnosisPage.Entry, Encoding.UTF8.GetBytes("theirs"))), _folder.Combine("Downloads"), DateTime.Now, null, null, null, "u", "pc");
-        Assert.Empty(notAdded);
+        // No device report was handed over: it is named as missing, in the list and inside the package.
+        Assert.Equal(new[] { SupportPackage.ReportEntry }, notAdded);
         using var zip = ZipFile.OpenRead(path);
-        Assert.Equal(AllEntries, zip.Entries.Select(e => e.FullName).ToArray());
+        Assert.Equal(AllEntries.Concat(new[] { SupportPackage.NotAddedEntry }).ToArray(), zip.Entries.Select(e => e.FullName).ToArray());
     }
 
     [Fact]
@@ -269,7 +270,7 @@ public sealed class DiagnosisPageTests : IDisposable
 
         // The user entry fails: it is named, and the page shows the device's areas only.
         var (path, notAdded) = SupportPackage.Save(Package(("diagnosis/analysis.json", DiagnosisJson.Serialize(Device()))), _folder.Combine("Downloads"), DateTime.Now, null, null, null, "u", "pc",
-            () => throw new InvalidOperationException("broken"));
+            () => throw new InvalidOperationException("broken"), "Device report");
         Assert.Equal(new[] { UserDiagnosis.Entry }, notAdded);
         using var zip = ZipFile.OpenRead(path);
         var page = Read(zip, DiagnosisPage.Entry);

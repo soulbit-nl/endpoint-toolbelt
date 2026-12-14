@@ -124,6 +124,11 @@ another person, and anything in it, cannot be scanned this way, also not through
 a folder inside a folder scan shows its name and the size the service measures. A path
 that passes a junction or symbolic link is not scanned: type the folder's own path.
 
+On a device where Windows does not let the app read the list of user profiles or the profile
+storage settings, the app cannot tell which folders belong to other people. **Analyze disk
+space** then lists the drives but scans nothing, and says so; your IT support can check the access to
+that list.
+
 - **Folders** shows the drive as a tree, the largest folder first, with each folder's size.
   The files directly in a folder are one row of their own. The tree fills in while the scan
   runs: the folders appear as they are found and their sizes grow, about once a second, the
@@ -181,7 +186,10 @@ FSLogix or a system folder, shows a lock and its name only. The Toolbelt service
 those folders and returns their size, never what is in them, so you see where the space goes
 without seeing anyone else's files. The sizes come in a few folders at a time while the results
 are already on screen; **Stop** ends the measurement too, and the folders not measured yet
-show without a size. Links (junctions and symbolic links) are not followed, so
+show without a size. A folder the service could measure only in part shows "in part": its size
+is at least what is shown, and when nothing could be counted in it, its size is unknown. The
+shares and the file counts are worked out again as the sizes come in; a folder's tooltip tells the
+files read apart from the files the service only counted. Links (junctions and symbolic links) are not followed, so
 nothing is counted twice; OneDrive files count at the space they take on this device.
 
 Select a folder or file and choose **Open in File Explorer** to look at it there; any cleanup
@@ -190,7 +198,10 @@ with an overview on one screen: free, used and total space, one bar of the large
 top of the drive, the ten folders that hold the most space and the ten largest files. Below it,
 tabs show the folder tree (three levels, smaller folders counted in one "other" line), the
 largest files grouped by folder, the file types and a map; a line says what the scan could not
-read. Printed, the tabs follow each other. The page holds the names of your own folders and
+read. The page shows when the scan ran and when you exported it, and says so when the service was
+still measuring: it is the scan at the moment of the export, and sizes that arrive while it is made
+are taken in right after. If the page could not be saved, **Export HTML** can be used again at once.
+Printed, the tabs follow each other. The page holds the names of your own folders and
 files: share it only with your IT support. Use
 **Scan again** to read the drive or folder again.
 
@@ -463,6 +474,8 @@ laptop or unplug a monitor.
 
 Only that window moves. It comes back onto a screen that is connected now, at its own size when
 that fits. A window that is already fully on your screen is not moved, only brought to the front.
+If Windows does not let it come to the front, the result says so: the window may still be behind
+other windows, and its button on the taskbar brings it forward.
 
 If the list is out of date, select **Refresh the window list** above the list. Select **Cancel**
 to go back without moving anything.
@@ -598,7 +611,9 @@ organization went out; the app is tried again later by itself.
 **Will a repair delete my files?**
 No. The repairs remove caches and temporary files that Windows or an app creates again by itself.
 Your documents stay where they are. **Reset OneDrive** makes OneDrive sync again from the start;
-your files stay where they are.
+your files stay where they are. When the reset is still running after two minutes, the app does not
+start OneDrive a second time and does not say that OneDrive started again: look for its icon in
+the notification area a few minutes later.
 
 **Can I use the app without a network connection?**
 Partly. The checks and some tools work offline. Repairs that need Microsoft services, such as a

@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Threading;
 
 namespace EndpointToolbelt.App.Core;
@@ -24,11 +26,14 @@ public interface IOneDrive
     /// <summary>OneDrive runs in this user's session.</summary>
     bool IsRunning();
 
+    /// <summary>The OneDrive processes in this user's session now, each as its ID and start time, so a new one is told from one that ran before.</summary>
+    IReadOnlyCollection<string> Running();
+
     /// <summary>Starts the program with these arguments as the user and waits at most <paramref name="wait"/> for it to end.</summary>
     ProgramRun Start(string path, string arguments, TimeSpan wait);
 
-    /// <summary>Waits until OneDrive runs in this session, at most <paramref name="limit"/>; true when it does.</summary>
-    bool WaitUntilRunning(TimeSpan limit);
+    /// <summary>Waits until a OneDrive runs in this session that is not one of <paramref name="before"/>, at most <paramref name="limit"/>; true when one does.</summary>
+    bool WaitUntilRunning(TimeSpan limit, IReadOnlyCollection<string> before);
 }
 
 /// <summary>
@@ -58,16 +63,23 @@ public sealed class OneDriveOnThisPc : IOneDrive
         return null;
     }
 
-    public bool IsRunning()
+    public bool IsRunning() => Running().Count > 0;
+
+    public IReadOnlyCollection<string> Running()
     {
         int session;
         using (var self = Process.GetCurrentProcess()) { session = self.SessionId; }
-        var running = false;
+        var running = new List<string>();
         foreach (var p in Process.GetProcessesByName(ProcessName))
         {
             using (p)
             {
-                if (p.SessionId == session) { running = true; }
+                if (p.SessionId != session) { continue; }
+                // A process ID can be used again once its process ended; with the start time it names one process.
+                string started;
+                try { started = p.StartTime.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture); }
+                catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or NotSupportedException) { started = "?"; }
+                running.Add(p.Id.ToString(CultureInfo.InvariantCulture) + "@" + started);
             }
         }
         return running;
@@ -88,12 +100,12 @@ public sealed class OneDriveOnThisPc : IOneDrive
         }
     }
 
-    public bool WaitUntilRunning(TimeSpan limit)
+    public bool WaitUntilRunning(TimeSpan limit, IReadOnlyCollection<string> before)
     {
         var clock = Stopwatch.StartNew();
         while (true)
         {
-            if (IsRunning()) { return true; }
+            if (Running().Any(p => !before.Contains(p))) { return true; }
             if (clock.Elapsed >= limit) { return false; }
             Thread.Sleep(TimeSpan.FromSeconds(5));
         }
@@ -115,6 +127,15 @@ public enum OneDriveResetResult
 
     /// <summary>Windows did not start <c>onedrive.exe /reset</c>: nothing was reset.</summary>
     CouldNotReset,
+
+    /// <summary>The reset command still ran when the wait was over: the reset is under way, a restart was not observed.</summary>
+    ResetStillRunning,
+
+    /// <summary>
+    /// The reset command ended, but the OneDrive that ran before it still runs and no new one started:
+    /// a reset closes OneDrive, so this one did not take place (OneDrive itself says it could not reset).
+    /// </summary>
+    NotReset,
 }
 
 /// <summary>One OneDrive reset: the result only; no account, path or file name.</summary>
@@ -166,12 +187,16 @@ public static class OneDriveReset
         }
         var path = oneDrive.Find();
         if (path == null) { return End(OneDriveResetResult.NotInstalled); }
+        var before = oneDrive.Running();
         var reset = oneDrive.Start(path, Argument, ResetWait);
         if (reset == ProgramRun.NotStarted) { return End(OneDriveResetResult.CouldNotReset); }
-        // The reset command still running counts as OneDrive running: no second instance is started.
-        if (reset == ProgramRun.StillRunning) { return End(OneDriveResetResult.ResetRequested); }
+        // The reset command still running counts as OneDrive running: no second instance is started,
+        // and since no restart was observed, none is claimed.
+        if (reset == ProgramRun.StillRunning) { return End(OneDriveResetResult.ResetStillRunning); }
         waiting?.Invoke();
-        if (oneDrive.WaitUntilRunning(RestartWait)) { return End(OneDriveResetResult.ResetRequested); }
+        if (oneDrive.WaitUntilRunning(RestartWait, before)) { return End(OneDriveResetResult.ResetRequested); }
+        // No new OneDrive: when the one from before the reset still runs, it was never closed, so nothing was reset.
+        if (before.Count > 0 && oneDrive.Running().Any(before.Contains)) { return End(OneDriveResetResult.NotReset); }
         return End(oneDrive.Start(path, "", TimeSpan.Zero) == ProgramRun.NotStarted ? OneDriveResetResult.ResetRequestedNotRunning : OneDriveResetResult.ResetRequestedStarted);
     }
 
@@ -181,10 +206,12 @@ public static class OneDriveReset
         OneDriveResetResult.ResetRequestedStarted => "reset-requested-started",
         OneDriveResetResult.ResetRequestedNotRunning => "reset-requested-not-running",
         OneDriveResetResult.NotInstalled => "not-installed",
+        OneDriveResetResult.ResetStillRunning => "reset-still-running",
+        OneDriveResetResult.NotReset => "not-reset",
         _ => "could-not-reset",
     };
 
-    /// <summary>The history code: 0 reset requested, 1 reset requested and started again, 2 reset requested but not running, 3 not installed, 4 could not reset.</summary>
+    /// <summary>The history code: 0 reset requested, 1 reset requested and started again, 2 reset requested but not running, 3 not installed, 4 could not reset, 5 the reset still running, 6 not reset (the OneDrive from before still runs).</summary>
     public static int Code(OneDriveResetResult result) => (int)result;
 
     /// <summary>What OneDrive did after the reset, for the run log: started by itself, started by the app, not running, or none.</summary>
@@ -193,6 +220,8 @@ public static class OneDriveReset
         OneDriveResetResult.ResetRequested => "self",
         OneDriveResetResult.ResetRequestedStarted => "started",
         OneDriveResetResult.ResetRequestedNotRunning => "failed",
+        OneDriveResetResult.ResetStillRunning => "not-observed",
+        OneDriveResetResult.NotReset => "old-running",
         _ => "none",
     };
 
@@ -203,6 +232,8 @@ public static class OneDriveReset
         "reset-requested-not-running" => "reset requested, OneDrive not running",
         "not-installed" => "not installed",
         "could-not-reset" => "could not reset",
+        "reset-still-running" => "reset requested, still running",
+        "not-reset" => "not reset, OneDrive kept running",
         _ => null,
     };
 
@@ -211,6 +242,7 @@ public static class OneDriveReset
     {
         OneDriveResetResult.NotInstalled => "Not installed",
         OneDriveResetResult.CouldNotReset => "Could not reset",
+        OneDriveResetResult.NotReset => "Not reset",
         _ => "Reset requested",
     };
 
@@ -240,7 +272,12 @@ public static class OneDriveReset
         {
             case OneDriveResetResult.ResetRequested:
                 return ("OneDrive reset requested. It syncs all accounts again from the start; this can take a while.", Tone.Neutral,
-                    Requested("OneDrive was reset and started again. " + Syncing, Check));
+                    Requested("OneDrive closed and started again after the reset. " + Syncing, Check));
+            case OneDriveResetResult.ResetStillRunning:
+                return ("OneDrive reset requested. The reset was still running when this app stopped waiting; whether OneDrive started again was not seen.", Tone.Neutral,
+                    Requested("The reset was still running after " + Words.Count((int)ResetWait.TotalMinutes, "minute") + ", so this app did not start a second OneDrive. Whether OneDrive started again was not seen. " + Syncing,
+                        "Wait a few minutes, then look for the OneDrive icon in the notification area. If it is not there, type OneDrive in the Start menu search and open the OneDrive app. If files still do not sync, contact your IT support and give them Copy details for IT.",
+                        "onedrive.exe /reset still ran in the user's context when the app's wait ended; no second instance was started and no restart was observed."));
             case OneDriveResetResult.ResetRequestedStarted:
                 return ("OneDrive reset requested and OneDrive started again. It syncs all accounts again from the start.", Tone.Neutral,
                     Requested("OneDrive was reset; it did not start again by itself within a few minutes, so it was started. " + Syncing, Check));
@@ -250,6 +287,12 @@ public static class OneDriveReset
                         "The reset ran, but OneDrive did not start again and Windows did not start it either. Files stay where they are.",
                         "Type OneDrive in the Start menu search and open the OneDrive app. If it does not start, contact your IT support and give them Copy details for IT.",
                         "onedrive.exe /reset ran in the user's context; OneDrive did not restart and a plain start failed."));
+            case OneDriveResetResult.NotReset:
+                return ("OneDrive was not reset: it kept running, so the reset did not take place. Nothing was changed.", Tone.Warning,
+                    ResultCard.From(FindingSeverity.Warning, "OneDrive was not reset",
+                        "The reset ran, but OneDrive was not closed and started again, so it did not reset. OneDrive may say it couldn't reset. Files stay where they are.",
+                        "Quit OneDrive from its icon in the notification area (Settings, then Pause syncing, then Quit OneDrive), then use Reset OneDrive again. If it does not reset again, contact your IT support and give them Copy details for IT.",
+                        "onedrive.exe /reset ended in the user's context, but the OneDrive process that ran before it still ran after the wait and no new one started."));
             case OneDriveResetResult.NotInstalled:
                 return (NotInstalledText + ".", Tone.Neutral,
                     ResultCard.From(FindingSeverity.Info, NotInstalledText, "The OneDrive sync app is not in any of the places Microsoft documents. Nothing was changed."));

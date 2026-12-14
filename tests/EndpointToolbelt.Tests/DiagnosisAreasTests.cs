@@ -214,6 +214,25 @@ public class DiagnosisAreasTests : IDisposable
         return issues;
     }
 
+    [Fact]
+    public void A_newer_log_detection_of_an_app_installed_but_not_detected_keeps_its_code_and_its_advice()
+    {
+        var logs = _folder.Combine("imelogs-packaging");
+        Directory.CreateDirectory(logs);
+        File.WriteAllText(Path.Combine(logs, "AppWorkload.log"),
+            ImeLine("[Win32App][DetectionActionHandler] Detection for policy with id: " + AppDetection + " resulted in action status: Success and detection state: NotDetected.", Now.AddHours(-1), thread: 5));
+        _h.Services.ImePaths.LogsFolder = logs;
+        var apps = new AppStateReadout { Present = true };
+        apps.Rows.Add(new AppStateRow { AppId = AppDetection, ScopeId = AppState.DeviceScopeId, Verdict = "PACKAGING", Intent = "Required", ErrorCode = "0x87D1041C", KeyWrittenUtc = Now.AddDays(-7) });
+        _h.Clock.UtcNow = Now;
+
+        var issue = Assert.Single(DeviceDiagnosis.Read(_h.NewRun(), apps, new string('a', 32)).Issues);
+
+        Assert.Equal("The app installed, but its detection rule does not find it.", issue.Title);
+        Assert.Equal("0x87D1041C", Assert.Single(issue.LastFailure.Codes).Value);
+        Assert.Equal(DiagnosisNextKinds.Support, issue.Next.Kind);
+    }
+
     // --- The device areas ------------------------------------------------------------------------
 
     [Fact]
@@ -825,7 +844,7 @@ public class DiagnosisAreasTests : IDisposable
         }
         var downloads = _folder.Combine("downloads");
         var user = UserDiagnosis.Build(UserDsreg(), new List<HealthResult>(), Now, "1.2.0", Now);
-        var (path, notAdded) = EndpointToolbelt.App.Core.SupportPackage.Save(new ReceivedFile { Name = "pkg.zip", Path = received }, downloads, Now, null, null, null, "CONTOSO\\alex", "PC-01", () => user);
+        var (path, notAdded) = EndpointToolbelt.App.Core.SupportPackage.Save(new ReceivedFile { Name = "pkg.zip", Path = received }, downloads, Now, null, null, null, "CONTOSO\\alex", "PC-01", () => user, "Device report");
         Assert.Empty(notAdded);
         using (var zip = ZipFile.OpenRead(path))
         {
@@ -853,7 +872,7 @@ public class DiagnosisAreasTests : IDisposable
             using (var writer = new StreamWriter(zip.CreateEntry("diagnosis/analysis.json").Open()))
                 writer.Write("{\"header\":{}}");
             var (path, notAdded) = EndpointToolbelt.App.Core.SupportPackage.Save(new ReceivedFile { Name = "pkg.zip", Path = received }, _folder.Combine("downloads"), Now,
-                null, null, null, "CONTOSO\\alex", "PC-01", build);
+                null, null, null, "CONTOSO\\alex", "PC-01", build, "Device report");
             Assert.Equal(new[] { UserDiagnosis.Entry }, notAdded);
             using var saved = ZipFile.OpenRead(path);
             Assert.Null(saved.GetEntry(UserDiagnosis.Entry));
