@@ -120,7 +120,13 @@ public static class HtmlReport
             html.Append("<h2>Intune connection</h2>\r\n");
             FactTable(html, DeviceSettingRows.IntuneConnectionLines(status.Readouts?.IntuneConnection).Concat(new[] { DeviceSettingRows.MachineLine(status.Readouts?.Machine) }));
         }
-        html.Append("</div></div>\r\n</section>\r\n");
+        html.Append("</div></div>\r\n");
+        // The deeper dsregcmd facts for a hard join or sign-in problem, each with what it means.
+        html.Append("<h2 id=\"registration\" style=\"margin-top:28px\">").Append(E(DeviceRegistration.Heading)).Append("</h2>\r\n");
+        var registration = DeviceRegistration.Lines(dsreg);
+        if (registration.Count == 0) { Paragraph(html, "dsregcmd did not show these facts."); }
+        else { FactTable(html, registration); }
+        html.Append("</section>\r\n");
 
         Panel(html, "recent", "Recent " + ProductInfo.DisplayName + " actions");
         var recent = history?.ToList();

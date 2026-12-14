@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Text;
 using EndpointToolbelt.Platform;
@@ -147,10 +148,21 @@ public static class DetectionRules
 
     // --- The policy lists ---------------------------------------------------------------------
 
+    /// <summary>The newest IME log files per pattern read for the policy lists.</summary>
+    private const int PolicyFiles = 3;
+
+    /// <summary>The bytes of one log file scanned for policy lines (from its end).</summary>
+    private const long PolicyBytesPerFile = 32L * 1024 * 1024;
+
+    /// <summary>The newest policy lines kept per file: the IME writes one list per check-in and scope.</summary>
+    private const int PolicyLinesPerFile = 4;
+
     /// <summary>
-    /// The newest policy list per app of <paramref name="appIds"/> in the IME's logs, read with the
-    /// bounded reader of every IME log (the newest 3 files per pattern, the last 4 MB of each, the
-    /// last <see cref="Days"/> days, <paramref name="maxSeconds"/> in all). Never throws.
+    /// The newest policy list per app of <paramref name="appIds"/> in the IME's logs: the newest
+    /// files per pattern of the last <see cref="Days"/> days, each streamed (by handle, no link
+    /// followed) for the lines that hold the list, within <paramref name="maxSeconds"/> in all.
+    /// The IME writes a whole list as one line, which in a tenant with many apps is several MB,
+    /// so the lines are found by a scan of the file rather than in a fixed tail. Never throws.
     /// </summary>
     public static Dictionary<string, DetectionPolicy> ReadPolicies(RunContext run, IEnumerable<string> appIds, int maxSeconds = 10)
     {
@@ -160,15 +172,34 @@ public static class DetectionRules
         {
             var started = run.Services.Clock.Elapsed;
             TimeSpan Elapsed() => run.Services.Clock.Elapsed - started;
-            IReadOnlyList<string> files;
-            try { files = ImeLog.Rules(run.Services.ImePaths.PatternFile).AssignmentFiles; }
-            catch (Exception) { files = Array.Empty<string>(); }
-            if (files.Count == 0) { files = new[] { "AppWorkload*.log" }; }
+            IReadOnlyList<string> patterns;
+            try { patterns = ImeLog.Rules(run.Services.ImePaths.PatternFile).AssignmentFiles; }
+            catch (Exception) { patterns = Array.Empty<string>(); }
+            if (patterns.Count == 0) { patterns = new[] { "AppWorkload*.log" }; }
             var notBefore = run.Services.Clock.UtcNow.AddDays(-Days);
             var records = new List<CmTraceRecord>();
-            foreach (var filter in files)
+            foreach (var pattern in patterns)
             {
-                records.AddRange(CmTraceReader.Read(run.Services.ImePaths.LogsFolder, filter, Elapsed, 3, 4L * 1024 * 1024, maxSeconds, notBefore).Records);
+                FileInfo[] files;
+                try
+                {
+                    files = new DirectoryInfo(run.Services.ImePaths.LogsFolder).GetFiles(pattern)
+                        .Where(f => (f.Attributes & FileAttributes.ReparsePoint) == 0 && f.LastWriteTimeUtc >= notBefore)
+                        .OrderByDescending(f => f.LastWriteTimeUtc).Take(PolicyFiles).ToArray();
+                }
+                catch (Exception) { continue; }
+                foreach (var file in files)
+                {
+                    if (Elapsed().TotalSeconds >= maxSeconds) { break; }
+                    IReadOnlyList<string> lines;
+                    try { lines = SafeFileReader.FindLines(file.FullName, ListMarker, PolicyBytesPerFile, PolicyLinesPerFile); }
+                    catch (Exception) { continue; }
+                    foreach (var line in lines)
+                    {
+                        try { records.AddRange(CmTraceReader.ParseText(line, notBefore, file.Name, Elapsed, maxSeconds)); }
+                        catch (Exception) { }
+                    }
+                }
             }
             return Policies(records, wanted);
         }

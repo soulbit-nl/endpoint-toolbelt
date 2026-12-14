@@ -106,6 +106,15 @@
             <Grid x:Name="TabsGrid" Grid.Row="0" MaxWidth="{StaticResource ContentMaxWidth}">
                 <Grid.ColumnDefinitions><ColumnDefinition x:Name="TabsColumn" Width="*" MaxWidth="{StaticResource ContentMaxWidth}" /></Grid.ColumnDefinitions>
                 <Border x:Name="TabsLine" Margin="24,8,24,0" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
+                    <DockPanel LastChildFill="True">
+                    <!-- The organization's logo and name when its branding sets them; the product's credit stays in About. -->
+                    <StackPanel x:Name="BrandMark" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed" Margin="12,0,0,4"
+                                AutomationProperties.AutomationId="BrandMark">
+                        <Image x:Name="BrandLogo" MaxHeight="28" MaxWidth="120" Stretch="Uniform" Visibility="Collapsed" Margin="0,0,8,0" Focusable="False"
+                               RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.AutomationId="BrandLogo" />
+                        <TextBlock x:Name="BrandName" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextMuted}" Visibility="Collapsed"
+                                   AutomationProperties.AutomationId="BrandName" />
+                    </StackPanel>
                     <StackPanel x:Name="NavBar" Orientation="Horizontal" AutomationProperties.Name="Sections">
                         <Button x:Name="HomeNav" Style="{StaticResource NavButton}" Content="Ho_me" Click="OnNavHome" Tag="Selected"
                                 AutomationProperties.Name="Home" AutomationProperties.HelpText="How this device is doing, and its next step." />
@@ -114,6 +123,7 @@
                         <Button x:Name="ItNav" Style="{StaticResource NavButton}" Content="_For IT support" Click="OnNavIt"
                                 AutomationProperties.Name="For IT support" AutomationProperties.HelpText="Every tool in one place, recent runs, the device report and the support package." />
                     </StackPanel>
+                    </DockPanel>
                 </Border>
             </Grid>
 
@@ -168,6 +178,9 @@
                     <!-- The status beside the mascot: its severity written out (never colour alone), the
                          finding in plain words, and one short line. -->
                     <StackPanel x:Name="StatusCard" Margin="{StaticResource BesideMascot}" MinHeight="{StaticResource MascotSize}">
+                        <!-- The organization's own short welcome, when its branding sets one. -->
+                        <TextBlock x:Name="BrandHomeIntro" Visibility="Collapsed" TextWrapping="Wrap" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,6"
+                                   AutomationProperties.AutomationId="BrandHomeIntro" />
                         <TextBlock x:Name="SeverityWord" FontSize="11" FontWeight="Bold" Visibility="Collapsed" Margin="0,0,0,2"
                                    AutomationProperties.AutomationId="SeverityWord" />
                         <TextBlock x:Name="MainFindingTitle" Style="{StaticResource PageTitle}"
@@ -310,6 +323,9 @@
                             <!-- The organization's support contact in its own words ("SoulBit Service Desk - ext. 5555"), then Contact IT. -->
                             <TextBlock x:Name="SupportText" Visibility="Collapsed" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextMuted}" Margin="0,1,12,6"
                                        AutomationProperties.AutomationId="SupportText" />
+                            <!-- The organization's phone, mail and other links, when its branding sets them. -->
+                            <TextBlock x:Name="BrandContactBlock" Visibility="Collapsed" FontSize="12" TextWrapping="Wrap" Margin="0,1,12,6"
+                                       AutomationProperties.AutomationId="BrandContactBlock" />
                             <TextBlock x:Name="ContactBlock" Visibility="Collapsed" FontSize="12" Margin="0,1,0,6">
                                 <Hyperlink x:Name="ContactLink" Style="{StaticResource QuietHyperlink}" RequestNavigate="OnSupportLink" Foreground="{DynamicResource LinkText}">Contact IT</Hyperlink>
                             </TextBlock>
@@ -640,9 +656,9 @@
                     <ItemsControl x:Name="ProblemTools" Focusable="False" ItemTemplate="{StaticResource ToolRowTemplate}" AutomationProperties.Name="Try these" />
                     <!-- A heavy tool (a long repair, red outline) in a group of its own below a line: it stays in view,
                          and the group says to use it when IT support asks. -->
-                    <StackPanel x:Name="ProblemHeavyGroup" Visibility="Collapsed" Margin="0,4,0,0">
-                        <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Margin="0,0,0,8" />
-                        <WrapPanel Margin="0,0,0,4">
+                    <StackPanel x:Name="ProblemHeavyGroup" Visibility="Collapsed">
+                        <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Margin="0,0,0,4" />
+                        <WrapPanel Margin="0,0,0,2">
                             <TextBlock x:Name="ProblemHeavyHeading" Style="{StaticResource SectionHeading}" Text="With IT support" Margin="0,0,12,0" VerticalAlignment="Center" />
                             <TextBlock Text="Use these when IT support asks." FontSize="12" Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center" />
                         </WrapPanel>

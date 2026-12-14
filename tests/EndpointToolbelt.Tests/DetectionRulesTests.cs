@@ -445,6 +445,33 @@ public sealed class DetectionRulesTests : IDisposable
         Assert.False(string.IsNullOrEmpty(app.Str("rulesutc")));
     }
 
+    [Fact]
+    public void A_policy_list_of_several_megabytes_on_one_line_far_from_the_end_of_the_log_is_read()
+    {
+        var now = DateTime.UtcNow;
+        _h.Clock.UtcNow = now;
+        // A tenant with many apps: the IME writes the whole list as one line of several MB, and more
+        // than the list's own size of other records follows it in the same file.
+        var others = string.Join(",", Enumerable.Range(0, 6000).Select(i =>
+            "{\"Id\":\"" + i.ToString("x8", CultureInfo.InvariantCulture) + "-0000-0000-0000-000000000000\",\"Name\":\"Contoso App " + i.ToString(CultureInfo.InvariantCulture)
+            + "\",\"Version\":1,\"Intent\":3,\"DetectionRule\":" + DetectionRule((0, RegistryRule(@"HKEY_LOCAL_MACHINE\SOFTWARE\Contoso\App" + i.ToString(CultureInfo.InvariantCulture)))) + ",\"InstallCommandLine\":\"" + new string('x', 400) + "\"}"));
+        var wanted = "{\"Id\":\"" + AppId + "\",\"Name\":\"Contoso Notes\",\"Version\":3,\"Intent\":3,\"DetectionRule\":" + DetectionRule((0, RegistryRule(@"HKEY_LOCAL_MACHINE\" + NotesKey))) + "}";
+        var list = "Get policies = [" + others + "," + wanted + "]";
+        Assert.True(list.Length > 4 * 1024 * 1024);
+        var log = new System.Text.StringBuilder();
+        log.Append(ImeLine("Before the list", now.AddHours(-2)));
+        log.Append(ImeLine(list, now.AddHours(-2)));
+        var filler = ImeLine("[Win32App] other work " + new string('y', 200), now.AddHours(-1));
+        while (log.Length < list.Length + 5 * 1024 * 1024) { log.Append(filler); }
+        Directory.CreateDirectory(_h.Services.ImePaths.LogsFolder);
+        File.WriteAllText(Path.Combine(_h.Services.ImePaths.LogsFolder, "AppWorkload.log"), log.ToString());
+
+        var policies = DetectionRules.ReadPolicies(_h.NewRun(), new[] { AppId }, 30);
+
+        var policy = policies[AppId];
+        Assert.Equal(@"HKEY_LOCAL_MACHINE\" + NotesKey, Assert.Single(policy.Rules).Body.Get("Path").AsText());
+    }
+
     // --- The support package's analysis and the live answer ------------------------------------------
 
     private static AppStateReadout PackagingApps(DateTime now)
@@ -605,6 +632,12 @@ public sealed class DetectionRulesTests : IDisposable
 
         var none = AppDecisions.Decide(Packaging(problem: "no policy list of this app in the IME logs of the last 7 days"), Array.Empty<AppEvidence>(), new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc), TimeZoneInfo.Utc);
         Assert.Contains("Detection rules not checked: no policy list", none.Record);
+        Assert.DoesNotContain(AppDecisions.AvailableRulesHint, none.Record);
+        // An app offered in Company Portal: its rules are not logged, but a fixed rule shows at the next check-in.
+        var offered = Packaging(problem: "no policy list of this app in the IME logs of the last 7 days");
+        offered.Intent = "available";
+        var portal = AppDecisions.Decide(offered, Array.Empty<AppEvidence>(), new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc), TimeZoneInfo.Utc);
+        Assert.Contains(AppDecisions.AvailableRulesHint, portal.Record);
     }
 
     [Fact]

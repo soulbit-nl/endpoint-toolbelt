@@ -56,7 +56,8 @@ public class ProxyConnectTests
     {
         var name = HttpsObservation.Failed(RouteOutcome.NameNotResolved);
         Assert.False(ProxyConnect.MayHideAnswer(Through(null), name));
-        Assert.False(ProxyConnect.MayHideAnswer(Through(Proxy), HttpsObservation.Failed(RouteOutcome.TimedOut)));
+        // A redirect's host that does not answer at all hides the proxy's answer as well as one that refuses.
+        Assert.True(ProxyConnect.MayHideAnswer(Through(Proxy), HttpsObservation.Failed(RouteOutcome.TimedOut)));
         Assert.False(ProxyConnect.MayHideAnswer(Through(Proxy), HttpsObservation.Failed(RouteOutcome.TlsFailed)));
         Assert.False(ProxyConnect.MayHideAnswer(Through(Proxy), new HttpsObservation { Failure = RouteOutcome.Unknown, TlsSeen = true }));
         Assert.False(ProxyConnect.MayHideAnswer(Through(Proxy), new HttpsObservation { TlsSeen = true, Status = 200 }));
@@ -245,6 +246,32 @@ public class ProxyConnectTests
         Assert.Equal(status, answer.HttpStatus);
         Assert.Equal("", answer.RedirectHost);
         lock (proxy.Requests) { Assert.All(proxy.Requests, r => Assert.Equal("CONNECT manage.microsoft.com:443 HTTP/1.1", r)); }
+    }
+
+    [Fact]
+    public void A_proxy_given_by_name_is_looked_up_and_asked()
+    {
+        using var proxy = new LoopbackProxy(307, null);
+        var named = new Uri("http://proxy.contoso.example:" + proxy.Address.Port);
+
+        var status = SystemProxyRoutes.ConnectStatus(named, "manage.microsoft.com", 4000, name => name == "proxy.contoso.example" ? new[] { IPAddress.Loopback } : Array.Empty<IPAddress>());
+
+        Assert.Equal(307, status);
+    }
+
+    [Fact]
+    public void A_name_lookup_that_does_not_answer_ends_the_bare_CONNECT_within_its_time_out()
+    {
+        using var stuck = new ManualResetEventSlim();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var status = SystemProxyRoutes.ConnectStatus(new Uri("http://proxy.contoso.example:8080"), "manage.microsoft.com", 1000, _ => { stuck.Wait(); return new[] { IPAddress.Loopback }; });
+
+        Assert.Null(status);
+        // The lookup never answers: without the time-out this would not return at all. The upper bound
+        // leaves room for a busy build machine.
+        Assert.InRange(watch.ElapsedMilliseconds, 900, 6000);
+        stuck.Set();
     }
 
     [Fact]

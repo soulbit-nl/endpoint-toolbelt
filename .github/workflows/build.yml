@@ -3,7 +3,8 @@
 # Runs on pull requests and on version tags (v*). A pull request builds, tests and attaches the
 # unsigned MSI as a workflow artifact. A v* tag also signs the tested binaries and then the MSI
 # built from them with SoulBit's Artifact Signing certificate profile, verifies every signature,
-# and publishes a GitHub release with the signed MSI and its SHA-256. Only the sign job can sign:
+# publishes a GitHub release with the signed MSI and its SHA-256, and then starts the deploy of the
+# publisher's site, which reads that release. Only the sign job can sign:
 # it runs in the environment `release`, which only v* tags may use, and logs in to Azure over
 # OpenID Connect (no secret). Actions are pinned to full commit SHAs (Dependabot updates them).
 # Every job runs on GitHub-hosted runners.
@@ -282,3 +283,25 @@ jobs:
           fi
           gh release upload "$TAG" msi/* --clobber --repo "$GITHUB_REPOSITORY"
           gh release edit "$TAG" --draft=false --repo "$GITHUB_REPOSITORY"
+
+  site:
+    name: Update the publisher's site (v* tags only)
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Start the site's deploy
+        # The site builds its product page, install page and version feed from the newest published
+        # release, so its deploy starts only now. The token may only start that workflow; without the
+        # token or the repository variable this step says so and the deploy is started by hand.
+        env:
+          GH_TOKEN: ${{ secrets.SITE_DEPLOY_TOKEN }}
+          SITE_REPOSITORY: ${{ vars.SITE_REPOSITORY }}
+        run: |
+          if [ -z "$GH_TOKEN" ] || [ -z "$SITE_REPOSITORY" ]; then
+            echo "::notice::No SITE_DEPLOY_TOKEN or SITE_REPOSITORY: start the site's deploy by hand."
+            exit 0
+          fi
+          gh workflow run deploy.yml --repo "$SITE_REPOSITORY" --ref main

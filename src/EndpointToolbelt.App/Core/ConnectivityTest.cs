@@ -246,6 +246,9 @@ public enum TargetAnswer
     /// <summary>The user's route was answered; the machine proxy, which system components use, was not.</summary>
     AnsweredForUserOnly,
 
+    /// <summary>The machine proxy's route was answered; the user's own route (direct or the user's proxy) was not, so apps that run as the user are not confirmed.</summary>
+    AnsweredForDeviceOnly,
+
     /// <summary>Answered, through a proxy that inspects the secure connection.</summary>
     Inspected,
 
@@ -291,6 +294,7 @@ public sealed class TargetResult
                 var user = User;
                 var machine = Machine;
                 if (user != null && RouteRules.Answered(user.Outcome) && machine != null && !RouteRules.Answered(machine.Outcome)) { return TargetAnswer.AnsweredForUserOnly; }
+                if (machine != null && RouteRules.Answered(machine.Outcome) && user != null && !RouteRules.Answered(user.Outcome)) { return TargetAnswer.AnsweredForDeviceOnly; }
                 return answered.Any(r => r.Outcome == RouteOutcome.Inspected) ? TargetAnswer.Inspected : TargetAnswer.Answered;
             }
             if (tried.Any(r => RouteRules.SecureFailure(r.Outcome))) { return TargetAnswer.SecureConnectionFailed; }
@@ -323,9 +327,11 @@ public enum ConnectionVerdict
     SecureConnectionFailed,
     NotConfirmed,
     DeviceRouteNotConfirmed,
+    UserRouteNotConfirmed,
     Inspected,
     OutlookNotAnswered,
     DownloadOptimizationNotReachable,
+    DownloadOptimizationInspected,
 }
 
 /// <summary>Earlier contact with Intune the app already knows from the status: a separate observation, never part of the check.</summary>
@@ -527,13 +533,15 @@ public static class ConnectivityTest
         if (core.Any(t => t.Answer == TargetAnswer.SecureConnectionFailed)) { return ConnectionVerdict.SecureConnectionFailed; }
         if (core.Any(t => t.Answer == TargetAnswer.NotConfirmed)) { return ConnectionVerdict.NotConfirmed; }
         if (core.Any(t => t.Answer == TargetAnswer.AnsweredForUserOnly)) { return ConnectionVerdict.DeviceRouteNotConfirmed; }
+        if (core.Any(t => t.Answer == TargetAnswer.AnsweredForDeviceOnly)) { return ConnectionVerdict.UserRouteNotConfirmed; }
         if (targets.Any(t => t.Answer == TargetAnswer.Inspected && t.Target.Role != TargetRole.Optional)) { return ConnectionVerdict.Inspected; }
         if (targets.Any(t => t.Target.Role == TargetRole.Separate && !IsAnswered(t.Answer))) { return ConnectionVerdict.OutlookNotAnswered; }
-        if (targets.Any(t => t.Target.Role == TargetRole.Optional && t.Answer != TargetAnswer.Answered)) { return ConnectionVerdict.DownloadOptimizationNotReachable; }
+        if (targets.Any(t => t.Target.Role == TargetRole.Optional && !IsAnswered(t.Answer))) { return ConnectionVerdict.DownloadOptimizationNotReachable; }
+        if (targets.Any(t => t.Target.Role == TargetRole.Optional && t.Answer != TargetAnswer.Answered)) { return ConnectionVerdict.DownloadOptimizationInspected; }
         return ConnectionVerdict.AllAnswered;
     }
 
-    private static bool IsAnswered(TargetAnswer answer) => answer is TargetAnswer.Answered or TargetAnswer.Inspected or TargetAnswer.AnsweredForUserOnly;
+    private static bool IsAnswered(TargetAnswer answer) => answer is TargetAnswer.Answered or TargetAnswer.Inspected or TargetAnswer.AnsweredForUserOnly or TargetAnswer.AnsweredForDeviceOnly;
 
     /// <summary>The verdict in the run log and the history: "all-answered", "captive-portal" ...</summary>
     public static string VerdictSlug(ConnectionVerdict verdict) => verdict switch
@@ -545,8 +553,10 @@ public static class ConnectivityTest
         ConnectionVerdict.SecureConnectionFailed => "secure-connection-failed",
         ConnectionVerdict.NotConfirmed => "not-confirmed",
         ConnectionVerdict.DeviceRouteNotConfirmed => "device-route-not-confirmed",
+        ConnectionVerdict.UserRouteNotConfirmed => "user-route-not-confirmed",
         ConnectionVerdict.Inspected => "inspected",
         ConnectionVerdict.OutlookNotAnswered => "outlook-not-answered",
+        ConnectionVerdict.DownloadOptimizationInspected => "download-optimization-inspected",
         _ => "download-optimization-not-reachable",
     };
 
@@ -554,6 +564,7 @@ public static class ConnectivityTest
     {
         TargetAnswer.Answered => "answered",
         TargetAnswer.AnsweredForUserOnly => "answered-for-user-only",
+        TargetAnswer.AnsweredForDeviceOnly => "answered-for-device-only",
         TargetAnswer.Inspected => "inspected",
         TargetAnswer.CaptivePortal => "captive-portal",
         TargetAnswer.SecureConnectionFailed => "secure-connection-failed",
@@ -702,14 +713,30 @@ public static class ConnectivityTest
                 var auth = core.Any(t => t.Answer == TargetAnswer.AnsweredForUserOnly && t.Machine?.Outcome == RouteOutcome.ProxyAuthRequired);
                 return ("Your route works; the device's own route (machine proxy) is not confirmed: " + (auth ? "the proxy asks for sign-in." : "it did not reach the services."), Tone.Warning);
             }
+            case ConnectionVerdict.UserRouteNotConfirmed:
+            {
+                var auth = core.Any(t => t.Answer == TargetAnswer.AnsweredForDeviceOnly && t.User?.Outcome == RouteOutcome.ProxyAuthRequired);
+                return ("The device's own route (machine proxy) works; your route is not confirmed: " + (auth ? "your proxy asks for sign-in." : "it did not reach the services."), Tone.Warning);
+            }
             case ConnectionVerdict.Inspected:
                 return ("The Microsoft services answered, but a proxy on this network looks inside the secure connections. Copy details for IT.", Tone.Warning);
             case ConnectionVerdict.OutlookNotAnswered:
                 return ("The device management services answered; Outlook on the web did not.", Tone.Warning);
+            case ConnectionVerdict.DownloadOptimizationInspected:
+                return ("The device management services answered. The download optimization service answered " + DownloadOptimizationHow(targets.First(t => t.Target.Role == TargetRole.Optional).Answer) + ". The app download itself wasn't tested.", Tone.Warning);
             default:
                 return ("This PC couldn't reach the download optimization service. The app download itself wasn't tested.", Tone.Warning);
         }
     }
+
+    /// <summary>How download optimization answered when it answered with a reservation.</summary>
+    private static string DownloadOptimizationHow(TargetAnswer answer) => answer switch
+    {
+        TargetAnswer.Inspected => "through a proxy that looks inside the secure connection",
+        TargetAnswer.AnsweredForUserOnly => "on your route only, not through the machine proxy",
+        TargetAnswer.AnsweredForDeviceOnly => "through the machine proxy only, not on your route",
+        _ => "with a reservation",
+    };
 
     /// <summary>One target's card: its answer as the title, each step as evidence, and one next step.</summary>
     internal static ResultCard Card(TargetResult target, ManagementContact contact = null, TimeZoneInfo zone = null)
@@ -717,9 +744,13 @@ public static class ConnectivityTest
         var t = target.Target;
         var lines = new List<string>();
         var optional = t.Role == TargetRole.Optional;
-        if (optional && target.Answer != TargetAnswer.Answered)
+        if (optional && !IsAnswered(target.Answer))
         {
             lines.Add("This PC couldn't reach the download optimization service. The app download itself wasn't tested. Device management is not affected.");
+        }
+        else if (optional && target.Answer != TargetAnswer.Answered)
+        {
+            lines.Add("The download optimization service answered " + DownloadOptimizationHow(target.Answer) + ". The app download itself wasn't tested. Device management is not affected.");
         }
         lines.Add(t.Host + ", port " + ConnectionTarget.Port.ToString(CultureInfo.InvariantCulture) + ".");
         foreach (var route in target.Routes.Where(r => r.Outcome != RouteOutcome.Skipped))
@@ -752,12 +783,22 @@ public static class ConnectivityTest
                 var machine = target.Machine;
                 var auth = machine?.Outcome == RouteOutcome.ProxyAuthRequired;
                 return ResultCard.From(check, t.Purpose + ": answered for you, not confirmed for the device", detail,
-                    auth
+                    optional ? NothingForManagement : auth
                         ? "Contact your IT support: system components on this PC use the machine proxy, and it asks for a sign-in they cannot give."
                         : "Contact your IT support: system components on this PC use the machine proxy, and it did not reach this service.",
                     auth
                         ? "Allow " + t.Host + " through the machine (WinHTTP) proxy without sign-in, or bypass the proxy for it."
                         : "Check the machine (WinHTTP) proxy for " + t.Host + ": " + RouteWords(machine) + ".");
+            }
+            case TargetAnswer.AnsweredForDeviceOnly:
+            {
+                var user = target.User;
+                var auth = user?.Outcome == RouteOutcome.ProxyAuthRequired;
+                return ResultCard.From(check, t.Purpose + ": answered for the device, not confirmed for you", detail,
+                    optional ? NothingForManagement : auth
+                        ? "Contact your IT support: apps you run, such as Company Portal and your browser, use your proxy, and it asks for a sign-in this check could not give."
+                        : "Contact your IT support: apps you run, such as Company Portal and your browser, use your route, and it did not reach this service.",
+                    "The machine (WinHTTP) proxy reached " + t.Host + "; the user's route did not: " + RouteWords(user) + ". Check the user's proxy settings (PAC file or WinINET proxy) for this host.");
             }
             case TargetAnswer.Inspected:
                 return ResultCard.From(check, t.Purpose + ": answered through an inspecting proxy", detail,
@@ -816,6 +857,9 @@ public static class ConnectivityTest
         TargetAnswer.Answered => "reachable",
         TargetAnswer.Inspected => "inspected",
         TargetAnswer.AnsweredForUserOnly => "userOnly",
+        // The word list is a fixed contract with readers of the diagnosis file; an answer
+        // for the device's route alone does not confirm the user's, so it reads as unknown.
+        TargetAnswer.AnsweredForDeviceOnly => "unknown",
         TargetAnswer.CaptivePortal => "redirected",
         TargetAnswer.NotConfirmed => "unknown",
         _ => "blocked",
@@ -838,6 +882,8 @@ public static class ConnectivityTest
                 return (HealthStatus.Warn, host + " answered through a proxy that looks inside the secure connection");
             case TargetAnswer.AnsweredForUserOnly:
                 return (HealthStatus.Warn, "Answered for you, not confirmed for the device: the machine proxy " + (quick.Machine?.Outcome == RouteOutcome.ProxyAuthRequired ? "asks for sign-in" : "did not reach it"));
+            case TargetAnswer.AnsweredForDeviceOnly:
+                return (HealthStatus.Warn, "Answered for the device, not confirmed for you: your " + (quick.User?.Route == RouteKind.UserProxy ? "proxy " : "route ") + (quick.User?.Outcome == RouteOutcome.ProxyAuthRequired ? "asks for sign-in" : "did not reach it"));
             case TargetAnswer.CaptivePortal:
                 return (HealthStatus.Fail, "The network's sign-in page answered instead. Sign in to the network in a browser");
             case TargetAnswer.SecureConnectionFailed:
@@ -870,10 +916,12 @@ public static class ConnectivityTest
         "secure-connection-failed" => "the secure connection to a device management service failed",
         "not-confirmed" => "a device management connection not confirmed",
         "device-route-not-confirmed" => "answered for the user, the device's route (machine proxy) not confirmed",
+        "user-route-not-confirmed" => "answered for the device (machine proxy), the user's route not confirmed",
         "inspected" => "answered through a proxy that inspects the secure connections",
         "outlook-not-answered" => "Outlook on the web did not answer",
         "outlook-not-reachable" => "Outlook on the web not reachable",
         "download-optimization-not-reachable" => "download optimization not reachable",
+        "download-optimization-inspected" => "download optimization answered with a reservation (an inspecting proxy or one route only)",
         _ => null,
     };
 }

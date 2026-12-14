@@ -1,8 +1,10 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.ServiceProcess;
+using EndpointToolbelt.Service.Configuration;
 
 namespace EndpointToolbelt.Service;
 
@@ -93,12 +95,13 @@ public static class Program
         SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
 
         if (args.Length == 1 && args[0] == "--remove-state") { return RemoveState(); }
+        if (args.Length == 6 && args[0] == "--import-brand-kit") { return ImportBrandKit(args); }
 #if DEBUG
         if (args.Length == 1 && args[0] == "--console") { return RunConsole(); }
 #endif
         if (args.Length > 0)
         {
-            Console.Error.WriteLine("Usage: EndpointToolbelt.Service.exe [--remove-state]");
+            Console.Error.WriteLine("Usage: EndpointToolbelt.Service.exe [--remove-state | --import-brand-kit kit| logo| mascot| mode| name|]");
             return 87;
         }
         ServiceBase.Run(new ToolbeltWindowsService());
@@ -150,7 +153,57 @@ public static class Program
         try { UninstallCleanup.WaitForOtherServiceProcesses(TimeSpan.FromSeconds(20)); } catch (Exception) { }
         using var hklm = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64);
         RemoveState(IsSystem, root, UninstallCleanup.SystemProfileFolder, hklm, ProductInfo.RegistryRoot, Report);
+        // The installation's brand kit goes with the product; the Managed kit stays with the product that wrote it.
+        if (IsSystem())
+        {
+            try
+            {
+                var files = new MachineBrandFiles();
+                var problem = BrandKitImport.RemoveInstallKit(files.BrandingFolder, files);
+                if (problem != null) { Report("The installation's brand kit was not removed: " + problem + "."); }
+            }
+            catch (Exception ex) { Report("The installation's brand kit could not be removed: " + ex.Message); }
+        }
         return 0;
+    }
+
+    /// <summary>
+    /// Called by the MSI (deferred, as SYSTEM) when a rollout passes branding: replaces the Install kit
+    /// with the rollout's kit, logo and mascot. Each argument ends in "|", so a folder ending in a
+    /// backslash does not escape the quote after it. Never fails the install: a kit that cannot be used
+    /// leaves the Install kit as it was, and the reason goes to the event log.
+    /// </summary>
+    private static int ImportBrandKit(string[] args)
+    {
+        using (var identity = WindowsIdentity.GetCurrent())
+        {
+            if (!identity.IsSystem) { return 0; }
+        }
+        string Value(string arg) => arg.EndsWith("|", StringComparison.Ordinal) ? arg.Substring(0, arg.Length - 1).Trim() : null;
+        var values = args.Skip(1).Select(Value).ToArray();
+        if (values.Any(v => v == null))
+        {
+            ReportBranding("The branding arguments are not in the expected form; nothing was changed.");
+            return 0;
+        }
+        try
+        {
+            var files = new MachineBrandFiles();
+            var sources = new BrandKitImport.Sources { KitFolder = values[0], LogoPath = values[1], MascotPath = values[2], MascotMode = values[3], MascotName = values[4] };
+            var problem = BrandKitImport.Run(sources, files.BrandingFolder, files);
+            if (problem != null) { ReportBranding("The installation's branding was not changed: " + problem + "."); }
+        }
+        catch (Exception ex)
+        {
+            ReportBranding("The installation's branding could not be written: " + ex.Message);
+        }
+        return 0;
+    }
+
+    private static void ReportBranding(string message)
+    {
+        try { Console.Error.WriteLine(message); } catch (Exception) { }
+        new Logging.EventLogWriter().Write(EndpointToolbelt.EventId.ServiceError, System.Diagnostics.EventLogEntryType.Warning, "Install: " + message);
     }
 
     /// <summary>The steps of <c>--remove-state</c>, with the environment passed in (tests).</summary>

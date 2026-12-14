@@ -253,11 +253,21 @@ public class CheckInAndAppCardTests
     [Fact]
     public void An_uninstall_assignment_with_nothing_to_remove_is_not_installed_as_assigned()
     {
+        // Proven absent: Intune wants it absent and it is not detected.
+        var gone = Evidence("NO-ACTION", intent: "uninstall", scope: "user", state: "not present, as assigned: Intune wants it absent on this device");
+        var g = AppDecisions.Decide(gone, new[] { gone }, Now, Amsterdam);
+        Assert.Equal(AppCase.NotInstalledAsAssigned, g.Case);
+        Assert.Equal("Not installed (as assigned)", AppDecisions.Word(g.Observation));
+        Assert.Contains("absent on this device", g.Text);
+        Assert.Equal(AppNextStep.None, g.Next);
+
+        // No uninstall attempt and no detection result: the record does not say whether the app is still here.
         var app = Evidence("NO-ACTION", intent: "uninstall", scope: "user", state: "uninstall assignment; no uninstall attempt recorded");
         var f = AppDecisions.Decide(app, new[] { app }, Now, Amsterdam);
-        Assert.Equal(AppCase.NotInstalledAsAssigned, f.Case);
-        Assert.Equal("Not installed (as assigned)", AppDecisions.Word(f.Observation));
-        Assert.Equal("This app is assigned to be removed, and it is not on this device. Nothing to do.", f.Text);
+        Assert.Equal(AppCase.UnknownState, f.Case);
+        Assert.Equal(AppObservation.Unknown, f.Observation);
+        Assert.Equal("Contoso Agent: removal not confirmed", f.Title);
+        Assert.Contains("does not show whether it is still on this device", f.Text);
         Assert.Equal(AppNextStep.None, f.Next);
         Assert.False(f.NeedsAttention);
         // Company Portal does not offer an app assigned to be removed.

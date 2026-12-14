@@ -122,7 +122,7 @@ confirmation as the tool's own button.
 | App installer (IME) ("Work app installer") | The IME service state; its last check-in from the IME's own log (the service) | Service not running is a Problem; not installed is a Problem without a fix. Check-in: same ages as the sync. A failed check-in after the last good one (401, 403, a proxy error, no sign-in token) is a Warning, or a Problem when the last good one is older than 7 days. Right after a start the row is OK: "The app installer (IME) started again; first check-in in about N min" (after a device restart: "Starting after the device restarted; first check-in in a few minutes") | Retry work apps and settings |
 | Work account | `dsregcmd /status` as the user: join type and sign-in token (PRT) | Entra or hybrid joined without a token is a Warning. Registered or not joined needs no token. Domain joined only or not joined is a Warning | Refresh work account sign-in (for the token) |
 | Windows Hello | `dsregcmd` (NgcSet, policy, eligibility, remote session) and the "Use Windows Hello for Business" policy | Set up: OK. Required and not set up: Warning with the PIN step. Required on a device that cannot use it: Warning, contact IT. A virtual machine, a multi-session host, a remote session or not required: Info | None |
-| Network to Intune ("Connection to work services") | One TCP and one HTTPS attempt to the device management service, directly or through the user's proxy, and through the machine proxy | Answered: OK. An inspecting proxy, answered for the user only, or not confirmed: Warning. A network sign-in page, a failed secure connection or not reachable: Problem | Check Microsoft connections |
+| Network to Intune ("Connection to work services") | One TCP and one HTTPS attempt to the device management service, directly or through the user's proxy, and through the machine proxy | Answered: OK. An inspecting proxy, answered for the user only, answered for the device (machine proxy) only, or not confirmed: Warning. A network sign-in page, a failed secure connection or not reachable: Problem | Check Microsoft connections |
 | Configuration profiles ("Work settings") | The MDM admin event log (the service): settings that failed to apply or to be removed in the last 7 days; the Microsoft 365 Apps installation (Office CSP) is an app and is judged with the work apps instead | Any failed setting is a Warning, with the first three named in plain words and when each last failed; a failed removal reads "removing ... failed". The log is not compared with the current assignment: a failure stays listed for 7 days, also after the setting applied or its profile was unassigned, and the hint says so. Never a Problem. Only Windows Hello settings that cannot apply on a virtual machine or multi-session host: Info | Retry work apps and settings (a link; Check this PC again is the main step) |
 | Free disk space | The system drive | Under 5 GB a Problem, under 15 GB a Warning | Free up disk space |
 | Pending restart ("Restart") | The servicing and Windows Update restart flags, and the Toolbelt's own restart marker | A Warning or OK, never a Problem; flags that cannot be read give the Warning "Restart status unknown" (the marker still wins), never OK | None: the user restarts when the organization allows it |
@@ -151,7 +151,29 @@ or none. A row without a fix whose hint names IT support ends with "Contact your
 6. MICROSOFT 365 APPS: version, platform and update channel.
 7. INTUNE CONNECTION (when the service answered): the enrollment's tasks, a disabled Intune
    task by name, and the machine kind.
-8. RECENT ENDPOINT TOOLBELT ACTIONS: the last five history lines.
+8. DEVICE REGISTRATION: the dsregcmd facts behind a hard join or sign-in problem, each with one
+   sentence on what it means and what to check (below).
+9. RECENT ENDPOINT TOOLBELT ACTIONS: the last five history lines.
+
+#### Device registration
+
+The health checks already turn the join type, the tenant, the sign-in token and Windows Hello for
+Business into a verdict with a next step. This part adds the deeper facts from `dsregcmd /status`
+in the user's own context:
+
+| Line | From dsregcmd | What it says |
+| --- | --- | --- |
+| Device auth | DeviceAuthStatus | SUCCESS: the device proved itself to Microsoft Entra ID. FAILED: most often the device object is disabled or deleted there; a deleted device has to join again. FAILED. ERROR: the test could not run, which needs a connection to Microsoft Entra ID as the system account |
+| TPM key | TpmProtected | Whether the device key is in the TPM. NO is normal on a virtual machine without a virtual TPM |
+| Key provider | KeyProvider | The TPM's provider or Windows' software provider |
+| Key sign test | KeySignTest | Whether a test signature with the device key worked; FAILED means the device has to register again. dsregcmd only tests it when it runs as an administrator |
+| Key recovery | AadRecoveryEnabled | YES: the device's keys cannot be used and the next sign-in should register the device again |
+| Token attempt, Token credential, Token network, Token answer | Attempt Status, Credential Type, HTTP Error and HTTP status, Server Error Code and the AADSTS code of Server Error Description | Only when there is no sign-in token, of the newest attempt dsregcmd shows (its acquire and refresh attempts each have their own block; the fields of two are never mixed, and an on-premises token's attempt on a hybrid device is never taken for it): its status code, the credential it used, whether the request got through to Microsoft Entra ID or was refused, and Entra ID's reason |
+
+A value is shown only in the form it is expected to have (a status word, a code); otherwise the
+line says so. The user's identity, the correlation ID, the endpoint and the error description are
+never shown: of the description only its AADSTS code. The full output is in the support package
+(`dsregcmd_status_user.txt`).
 
 The copy in a support package ends with one more part, DIAGNOSIS: the package's diagnosis in
 short (below). The file on the device does not have it.
@@ -191,7 +213,8 @@ the checks and the work apps:
   and **Results**: the health checks in counts, the work apps and each check's result.
 - **Health checks:** the counts, then every check with its status, what was found and the hint for
   IT support.
-- **Device:** the device's facts beside the Intune connection.
+- **Device:** the device's facts beside the Intune connection, and below them the device
+  registration facts.
 - **Checks:** each read-only check with when it ran, its result and its cards (a problem or a
   warning open, the rest folded). The app diagnosis, Check Windows Update and Check Defender
   blocks run in the service and count toward its limit of read-only checks per hour, as any run of
@@ -517,7 +540,8 @@ knows why" on the device itself, without the Defender portal.
   refused, not reached under these rules, or left when the time ran out.
 - **Results:** DISKMEASURE-DONE, DISKMEASURE-CUT (stopped on its time limit), DISKMEASURE-NO-PATHS
   (the folders were not named correctly), DISKMEASURE-NO-DRIVE, DISKMEASURE-NO-CALLER,
-  DISKMEASURE-NO-CHECK.
+  DISKMEASURE-NO-CHECK, DISKMEASURE-NO-SCOPES (Windows refused the read of the profile list or of the
+  FSLogix settings, so nothing was measured; the app then scans nothing either).
 - **Logged:** counts only (folders asked, measured, not measured, bytes); never a folder name.
 
 ## Tools that run as the user
@@ -532,9 +556,9 @@ another user's profile. An organization can hide them, but a user could do the s
 | Reset sign-in cache | Empties the user's cached work account sign-in (the token broker's accounts). Word, Excel, PowerPoint, Outlook, OneNote, Access and Teams are asked to close first and get 20 seconds | Ends an app by force | Yes, then "Close open apps first" | Done; most files still in use; nothing there; apps still open or cancelled |
 | Clear Teams cache | Empties the new Teams' local cache. The app never closes Teams on its own: while Teams runs, the user quits it and chooses Continue, or chooses End Teams for me | Other Teams folders | Yes; a call or meeting ends | Done; still open or most files in use; not installed or no cache; cancelled |
 | Reset Company Portal data | Resets the Company Portal app's data, which signs the user out of Company Portal | Removes installed apps; closes it by force | Yes, then the close question | The in-box reset command's result |
-| Reset OneDrive | Runs OneDrive's own `/reset`, then starts OneDrive again if it did not | Deletes files; claims that files sync | Yes | OneDrive runs again; whether it syncs shows later |
+| Reset OneDrive | Runs OneDrive's own `/reset`, then starts OneDrive again if it did not | Deletes files; claims that files sync or that the reset worked (OneDrive starts again also after a reset it could not do, and says so only in its own window); starts a second OneDrive while the reset still runs | Yes | OneDrive runs again; whether it syncs shows later. A reset still running after 2 minutes stays "Reset requested" without a restart claim (`restart=not-observed`, history code 5). Only a OneDrive that started after the reset counts as restarted; when the OneDrive from before the reset still runs, the reset did not take place: "Not reset" (`restart=old-running`, history code 6) |
 | Start Word, Excel, Outlook (classic) or PowerPoint in safe mode | Starts the app with the documented `/safe` switch | Closes an open app; starts it a second time | None | From the problem page, the user's answer: "works in safe mode" (points to an add-in or a setting, not proven) or "also fails in safe mode" (points to an Office repair). From For IT: "Start requested" |
-| Bring my window back | Moves the one window the user picks onto a screen that is connected now, or brings a visible one to the front | Moves other windows; logs window titles | None | The window lies wholly on a current screen |
+| Bring my window back | Moves the one window the user picks onto a screen that is connected now, or brings a visible one to the front | Moves other windows; logs window titles | None | The window lies wholly on a current screen. When Windows refuses to bring a visible one to the front, the result says it may still be behind other windows (`front=refused`, history code 7) |
 | Check compliance settings | Nothing. Shows the enrollment and last sync, BitLocker, Defender with the firewall, Secure Boot and the TPM, and the Windows version with a pending restart | Gives a compliance verdict | None | The device cannot see the compliance verdict or a Conditional Access reason; it points to Company Portal's Check status |
 | Open IME logs | Opens the IME Logs folder in File Explorer | Anything else | None | None |
 
@@ -608,7 +632,7 @@ Each app has one observed state and at most one next step.
 | Failed | The newest attempt failed, with its code |
 | Unknown | The record cannot be trusted or matched; handed to IT |
 | Not applicable | The IME says the app is not meant for this device |
-| Not installed (as assigned) | Assigned to be removed, or only a dependency, and not on the device |
+| Not installed (as assigned) | Assigned to be removed, or only a dependency, and not on the device. An uninstall assignment without that record ("removal not confirmed") stays Unknown |
 
 | Case | Step |
 |---|---|
@@ -619,10 +643,10 @@ Each app has one observed state and at most one next step.
 | Install failed | Retry work apps and settings, with the same warning |
 | Install canceled (exit code 1602, 0x80070642): "The installation was canceled before it finished" | Retry work apps and settings |
 | An Intune code (0x87D...) that Microsoft does not document: "Intune reported an error that Microsoft does not describe (0x...)" | Copy details for IT, not Retry; the IME logs in a support package show what happened before it |
-| Retry planned by the IME | Wait; the estimated time is shown |
+| Retry planned by the IME | Wait; the estimated time is shown, only for an app assigned as required. An available app gets no retry time: it is installed again from Company Portal. Where the device does not record how the app is assigned, the card says that when the next attempt comes is not known |
 | Available app that failed, or not installed | Open in Company Portal |
 | Restart needed | Restart |
-| Blocked by a dependency | The dependency is named where the device records it |
+| Blocked by a dependency | The dependency is named as the cause only where the device records the link. Otherwise the card says that an app it depends on blocks the install and lists the failing apps of the same scope that may be it, marked "not confirmed" |
 | Requirements not met | Copy details for IT, with a plain sentence |
 | Removal failed | Retried like an install; the same failure after Retry goes to IT |
 | MSI line-of-business app | Identified by product code; never Retry, no Company Portal link |
@@ -663,10 +687,20 @@ not exist; a similar key exists: HKLM\SOFTWARE\Contoso\DetectionRules\ContosoNot
 Where a key, path or value name does not exist, similar names that do exist are listed, best
 first: at most 2 typos per name (1 for a name of 4 characters or fewer), 4 in all, at most 5. They
 are names only, never data; a value is shown only where the rule compares that exact value. The
-search stops after 2 seconds per app or 400 listings, so a list can be incomplete. The card shows
+search stops after 2 seconds per app or 400 listings, so a list can be incomplete. The card counts
+the rules checked, passed, failed and not checked ("3 rules of 4 checked: 2 pass, 1 fails, 1 not checked."),
+says that none fails only when every rule was checked, and shows
 the failing rules, and Copy details for IT carries all of them. In a support package they are in
 `diagnosis/analysis.json` (`detectionRules`, see [diagnosis-contract.md](diagnosis-contract.md))
 and in `Diagnosis.html`.
+
+When the IME's logs hold no policy list with the app, the card says "no policy list of this app" and
+checks no rule. For an app offered in Company Portal (available, not required) this is normal: the
+IME logs an available app's rules only when someone installs it from Company Portal. The card then
+adds that the IME still checks the app's detection at every check-in, so once the rule is fixed in
+Intune the app shows as installed after the next check-in, without installing it again. To check
+the rules themselves, read them in the Intune admin center (the app's Detection rules) and compare
+them with the device.
 
 ### Exit codes and phases
 
@@ -720,11 +754,11 @@ advice to restart, the app's Company Portal page, Copy details for IT), the app 
 
 | A later diagnosis finds | Result |
 |---|---|
-| A newer record of the same app (ID, scope, revision) that says installed and detected | App detected, with the diagnosis and the record time |
+| A newer record of the same app (ID, scope, revision) that says installed and detected | App detected, with the diagnosis and the record time. For an uninstall assignment: a newer record that says the app is not on the device, "App removed" |
 | A record that now says installed and detected though its time did not move | App detected ("though its record still carries the time ...") |
 | An unchanged record | Still awaiting evidence; an app installed but not detected keeps its own finding instead ("Still not detected": its package needs fixing in Intune). Before a later diagnosis it awaits evidence like any app |
 | A newer failure | Failed, with the new code; the same code after Retry goes to IT |
-| The app gone, listed for another scope, a new revision, or two matching records | Unknown, with Copy details for IT |
+| The app gone, listed for another scope, a new revision, two matching records, a record older than the step's failure, or an assignment whose intent changed | Unknown, with Copy details for IT. On a shared device the device's and the user's records of one app are compared each with its own scope |
 
 The absence of an error is never taken as success. Steps are kept per user in
 `%LOCALAPPDATA%\EndpointToolbelt\remedies.json` (the newest 100 of the last 30 days); a step
@@ -748,6 +782,7 @@ the 20 actions per hour.
 | Entry | What it is |
 |---|---|
 | `PackageIndex.txt` | What was taken, cut and left out, with sizes. Start here. |
+| `NotAdded.txt` | Added by the app only when something it should add is missing, such as the device report: what is missing. The result then says the package is incomplete |
 | `Diagnosis.html` | Added by the app: the device's and the user's diagnosis as one page to open in a browser, made from the two entries below |
 | `diagnosis/analysis.json` | The device diagnosis as SYSTEM: the device's IDs, what could not be collected, a verdict per area (join, IME service, MDM certificate, last sync, BitLocker, TPM, Secure Boot, firewall, clock, free space, pending restart) and the failed Win32, MSI and MSIX apps, remediations, Enrollment Status Page items and configuration settings |
 | `diagnosis/user.json` | Added by the app: the user's sign-in token, Windows Hello and the device management connection through the user's route, from the app's last health check; never the user name |
@@ -755,7 +790,7 @@ the 20 actions per hour.
 | `IMELogs/` | The IME logs by the rules below |
 | `dsregcmd_status.txt` | `dsregcmd /status` as SYSTEM, device sections only |
 | `dsregcmd_status_user.txt` | `dsregcmd /status` in the user's context (added by the app; names the user and the computer) |
-| `HealthReport.txt` | The device report, made just before the package, with the diagnosis in short at its end |
+| `HealthReport.txt` | The device report, made for this package just before it, with the diagnosis in short at its end; never an older copy |
 | `history.log` | The user's action history |
 | `IntuneState.xlsx` | The tables below, as tabs |
 | `Win32AppState.csv`, `MsiApps.csv`, `MsixApps.csv`, `Remediations.csv` | The same data as plain CSV; the MSI and MSIX files only when there are records |

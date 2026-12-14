@@ -90,13 +90,25 @@ internal sealed class DiskNode
     public bool MeasuredInPart { get; set; }
 
     /// <summary>
+    /// The files below this folder that the service counted in folders the user cannot open: part
+    /// of <see cref="FileCount"/>, but never read, so not in the largest files or the file types.
+    /// </summary>
+    public long CountedFiles { get; set; }
+
+    /// <summary>
     /// The folders directly in this one, the largest first once the scan is done; a folder without any keeps no list.
     /// While the scan runs the list is empty until the folder's own list was read, and does not change after that.
     /// </summary>
     public IReadOnlyList<DiskNode> Folders => (IReadOnlyList<DiskNode>)Volatile.Read(ref _folders) ?? NoFolders;
 
-    /// <summary>The size is known: an open, partial or link folder, or a closed one the service measured.</summary>
-    public bool SizeKnown => Access != DiskAccess.Closed || Measured;
+    /// <summary>
+    /// The size is known: an open, partial or link folder, or a closed one the service measured. A
+    /// measurement in part that counted nothing says nothing about the size, so it stays unknown.
+    /// </summary>
+    public bool SizeKnown => Access != DiskAccess.Closed || (Measured && !ZeroInPart);
+
+    /// <summary>The service measured this closed folder in part only and counted nothing in it.</summary>
+    public bool ZeroInPart => Measured && MeasuredInPart && Allocated == 0;
 
     /// <summary>The folder's own list was read: its folders and its own files are all known.</summary>
     public bool Listed => Volatile.Read(ref _listed);
@@ -638,8 +650,11 @@ internal sealed class DiskScan
     /// <summary>The space the views and the page measure shares against: the used space of the drive, or the folder's own size.</summary>
     public long Whole => IsFolder ? Root.Allocated : Math.Max(0, DriveTotal - DriveFree);
 
-    /// <summary>The closed folders the service has not given a size for.</summary>
-    public int ClosedWithoutSize => Closed.Count(c => !c.Measured);
+    /// <summary>The closed folders the service has not given a size for (also one it measured in part and counted nothing in).</summary>
+    public int ClosedWithoutSize => Closed.Count(c => !c.SizeKnown);
+
+    /// <summary>The files the service counted in closed folders: counted, never read.</summary>
+    public long CountedFiles => Root?.CountedFiles ?? 0;
 
     /// <summary>
     /// Folders read at the same time. Opening and listing a folder is mostly waiting (the file
@@ -1043,10 +1058,12 @@ internal sealed class DiskScan
             node.MeasuredInPart = !item.Complete;
             node.Allocated = item.Allocated;
             node.FileCount = item.Files;
+            node.CountedFiles = item.Files;
             for (var up = node.Parent; up != null; up = up.Parent)
             {
                 up.Allocated += item.Allocated;
                 up.FileCount += item.Files;
+                up.CountedFiles += item.Files;
                 grown.Add(up);
             }
             applied++;

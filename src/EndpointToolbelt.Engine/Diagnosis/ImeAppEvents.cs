@@ -52,6 +52,10 @@ internal static class ImeAppEvents
                 if (rule.Result != "Failed" && !detects) break;
                 var outcome = detects && hit.Groups["state"].Value.Equals(wanted, StringComparison.OrdinalIgnoreCase)
                     ? "succeeded" : "failed";
+                // The IME runs an app's detection before anything else, also for an app offered in Company Portal
+                // that nobody asked to install and for an app its requirements then rule out (an update for an app
+                // that is not there): that it is not found is then the app's normal state, not a failed install.
+                if (detects && outcome == "failed" && (row.Verdict == "AVAILABLE" || row.Verdict == "NO-ACTION")) break;
                 var item = new DiagnosisEvent
                 {
                     EventId = eventId, SubjectKey = "app:" + row.AppId.ToLowerInvariant() +

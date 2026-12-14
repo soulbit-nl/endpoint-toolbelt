@@ -15,6 +15,10 @@
   can pass any of them.
 
   Keep the entries identical apart from the names.
+
+  The brand kit's files (BRANDKIT, a folder with brand.json and its PNGs; BRANDLOGO; BRANDMASCOT with
+  BRANDMASCOTMODE and BRANDMASCOTNAME) are not Config values: the service copies them into the Install
+  kit (ImportBrandKit in Package.wxs), which an upgrade keeps unless the rollout passes branding.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Fragment>
@@ -39,6 +43,21 @@
       </Component>
       <Component Id="Config_SupportUrl" Condition="SUPPORTURL" Bitness="always64">
         <RegistryValue Root="HKLM" Key="SOFTWARE\EndpointToolbelt\Config" Name="SupportUrl" Type="string" Value="[SUPPORTURL]" KeyPath="yes" />
+      </Component>
+      <Component Id="Config_BrandDisplayName" Condition="BRANDDISPLAYNAME" Bitness="always64">
+        <RegistryValue Root="HKLM" Key="SOFTWARE\EndpointToolbelt\Config" Name="BrandDisplayName" Type="string" Value="[BRANDDISPLAYNAME]" KeyPath="yes" />
+      </Component>
+      <Component Id="Config_BrandPrimaryColor" Condition="BRANDPRIMARYCOLOR" Bitness="always64">
+        <RegistryValue Root="HKLM" Key="SOFTWARE\EndpointToolbelt\Config" Name="BrandPrimaryColor" Type="string" Value="[BRANDPRIMARYCOLOR]" KeyPath="yes" />
+      </Component>
+      <Component Id="Config_BrandAccentColor" Condition="BRANDACCENTCOLOR" Bitness="always64">
+        <RegistryValue Root="HKLM" Key="SOFTWARE\EndpointToolbelt\Config" Name="BrandAccentColor" Type="string" Value="[BRANDACCENTCOLOR]" KeyPath="yes" />
+      </Component>
+      <Component Id="Config_SupportPhone" Condition="SUPPORTPHONE" Bitness="always64">
+        <RegistryValue Root="HKLM" Key="SOFTWARE\EndpointToolbelt\Config" Name="SupportPhone" Type="string" Value="[SUPPORTPHONE]" KeyPath="yes" />
+      </Component>
+      <Component Id="Config_SupportEmail" Condition="SUPPORTEMAIL" Bitness="always64">
+        <RegistryValue Root="HKLM" Key="SOFTWARE\EndpointToolbelt\Config" Name="SupportEmail" Type="string" Value="[SUPPORTEMAIL]" KeyPath="yes" />
       </Component>
       <Component Id="Config_UserRateLimitPerHour" Condition="USERRATELIMIT" Bitness="always64">
         <RegistryValue Root="HKLM" Key="SOFTWARE\EndpointToolbelt\Config" Name="UserRateLimitPerHour" Type="string" Value="[USERRATELIMIT]" KeyPath="yes" />
@@ -101,6 +120,52 @@
     </Property>
     <SetProperty Action="SaveCmdLine_SupportUrl" Id="SavedSupportUrl" Value="[SUPPORTURL]" Before="AppSearch" Sequence="first" Condition="SUPPORTURL" />
     <SetProperty Action="RestoreCmdLine_SupportUrl" Id="SUPPORTURL" Value="[SavedSupportUrl]" After="AppSearch" Sequence="first" Condition="SavedSupportUrl" />
+
+    <Property Id="BRANDDISPLAYNAME">
+      <RegistrySearch Id="Find_BrandDisplayName" Root="HKLM" Key="SOFTWARE\EndpointToolbelt\Config" Name="BrandDisplayName" Type="raw" Bitness="always64" />
+    </Property>
+    <SetProperty Action="SaveCmdLine_BrandDisplayName" Id="SavedBrandDisplayName" Value="[BRANDDISPLAYNAME]" Before="AppSearch" Sequence="first" Condition="BRANDDISPLAYNAME" />
+    <SetProperty Action="RestoreCmdLine_BrandDisplayName" Id="BRANDDISPLAYNAME" Value="[SavedBrandDisplayName]" After="AppSearch" Sequence="first" Condition="SavedBrandDisplayName" />
+
+    <Property Id="BRANDPRIMARYCOLOR">
+      <RegistrySearch Id="Find_BrandPrimaryColor" Root="HKLM" Key="SOFTWARE\EndpointToolbelt\Config" Name="BrandPrimaryColor" Type="raw" Bitness="always64" />
+    </Property>
+    <SetProperty Action="SaveCmdLine_BrandPrimaryColor" Id="SavedBrandPrimaryColor" Value="[BRANDPRIMARYCOLOR]" Before="AppSearch" Sequence="first" Condition="BRANDPRIMARYCOLOR" />
+    <SetProperty Action="RestoreCmdLine_BrandPrimaryColor" Id="BRANDPRIMARYCOLOR" Value="[SavedBrandPrimaryColor]" After="AppSearch" Sequence="first" Condition="SavedBrandPrimaryColor" />
+
+    <Property Id="BRANDACCENTCOLOR">
+      <RegistrySearch Id="Find_BrandAccentColor" Root="HKLM" Key="SOFTWARE\EndpointToolbelt\Config" Name="BrandAccentColor" Type="raw" Bitness="always64" />
+    </Property>
+    <SetProperty Action="SaveCmdLine_BrandAccentColor" Id="SavedBrandAccentColor" Value="[BRANDACCENTCOLOR]" Before="AppSearch" Sequence="first" Condition="BRANDACCENTCOLOR" />
+    <SetProperty Action="RestoreCmdLine_BrandAccentColor" Id="BRANDACCENTCOLOR" Value="[SavedBrandAccentColor]" After="AppSearch" Sequence="first" Condition="SavedBrandAccentColor" />
+
+    <Property Id="SUPPORTPHONE">
+      <RegistrySearch Id="Find_SupportPhone" Root="HKLM" Key="SOFTWARE\EndpointToolbelt\Config" Name="SupportPhone" Type="raw" Bitness="always64" />
+    </Property>
+    <SetProperty Action="SaveCmdLine_SupportPhone" Id="SavedSupportPhone" Value="[SUPPORTPHONE]" Before="AppSearch" Sequence="first" Condition="SUPPORTPHONE" />
+    <SetProperty Action="RestoreCmdLine_SupportPhone" Id="SUPPORTPHONE" Value="[SavedSupportPhone]" After="AppSearch" Sequence="first" Condition="SavedSupportPhone" />
+
+    <Property Id="SUPPORTEMAIL">
+      <RegistrySearch Id="Find_SupportEmail" Root="HKLM" Key="SOFTWARE\EndpointToolbelt\Config" Name="SupportEmail" Type="raw" Bitness="always64" />
+    </Property>
+    <SetProperty Action="SaveCmdLine_SupportEmail" Id="SavedSupportEmail" Value="[SUPPORTEMAIL]" Before="AppSearch" Sequence="first" Condition="SUPPORTEMAIL" />
+    <SetProperty Action="RestoreCmdLine_SupportEmail" Id="SUPPORTEMAIL" Value="[SavedSupportEmail]" After="AppSearch" Sequence="first" Condition="SavedSupportEmail" />
+
+    <!-- Branding (the brand kit contract): a rollout that passes any branding value replaces the
+         installation's branding as a whole, so a value it leaves out is not kept from the last rollout.
+         ETBBRANDNEW is set from the command line before AppSearch; each branding value the command line
+         did not give is then emptied (ETBNOVALUE is never set), so its Config value is not written.
+         ETBBRANDNEW is not Secure, like the branding values: a standard user who may start an elevated
+         repair cannot pass it to the elevated part, so cannot make the service clear the branding. -->
+    <SetProperty Action="SetBrandingNew" Id="ETBBRANDNEW" Value="1" Before="AppSearch" Sequence="first"
+                 Condition="BRANDKIT OR BRANDLOGO OR BRANDMASCOT OR BRANDMASCOTMODE OR BRANDMASCOTNAME OR SUPPORTTEXT OR SUPPORTURL OR BRANDDISPLAYNAME OR BRANDPRIMARYCOLOR OR BRANDACCENTCOLOR OR SUPPORTPHONE OR SUPPORTEMAIL" />
+    <SetProperty Action="ReplaceBranding_SupportText" Id="SUPPORTTEXT" Value="[ETBNOVALUE]" After="RestoreCmdLine_SupportText" Sequence="first" Condition="ETBBRANDNEW AND NOT SavedSupportText" />
+    <SetProperty Action="ReplaceBranding_SupportUrl" Id="SUPPORTURL" Value="[ETBNOVALUE]" After="RestoreCmdLine_SupportUrl" Sequence="first" Condition="ETBBRANDNEW AND NOT SavedSupportUrl" />
+    <SetProperty Action="ReplaceBranding_BrandDisplayName" Id="BRANDDISPLAYNAME" Value="[ETBNOVALUE]" After="RestoreCmdLine_BrandDisplayName" Sequence="first" Condition="ETBBRANDNEW AND NOT SavedBrandDisplayName" />
+    <SetProperty Action="ReplaceBranding_BrandPrimaryColor" Id="BRANDPRIMARYCOLOR" Value="[ETBNOVALUE]" After="RestoreCmdLine_BrandPrimaryColor" Sequence="first" Condition="ETBBRANDNEW AND NOT SavedBrandPrimaryColor" />
+    <SetProperty Action="ReplaceBranding_BrandAccentColor" Id="BRANDACCENTCOLOR" Value="[ETBNOVALUE]" After="RestoreCmdLine_BrandAccentColor" Sequence="first" Condition="ETBBRANDNEW AND NOT SavedBrandAccentColor" />
+    <SetProperty Action="ReplaceBranding_SupportPhone" Id="SUPPORTPHONE" Value="[ETBNOVALUE]" After="RestoreCmdLine_SupportPhone" Sequence="first" Condition="ETBBRANDNEW AND NOT SavedSupportPhone" />
+    <SetProperty Action="ReplaceBranding_SupportEmail" Id="SUPPORTEMAIL" Value="[ETBNOVALUE]" After="RestoreCmdLine_SupportEmail" Sequence="first" Condition="ETBBRANDNEW AND NOT SavedSupportEmail" />
 
     <Property Id="USERRATELIMIT">
       <RegistrySearch Id="Find_UserRateLimitPerHour" Root="HKLM" Key="SOFTWARE\EndpointToolbelt\Config" Name="UserRateLimitPerHour" Type="raw" Bitness="always64" />

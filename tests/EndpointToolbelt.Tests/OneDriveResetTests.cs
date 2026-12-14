@@ -30,15 +30,23 @@ public class OneDriveResetTests
 
         public string Find() => Path;
 
+        /// <summary>The OneDrive processes before the reset; after it, the ones that still run (by default none of them).</summary>
+        public List<string> Before { get; } = new();
+        public List<string> After { get; } = new();
+        private bool _reset;
+
         public bool IsRunning() => false;
+
+        public IReadOnlyCollection<string> Running() => _reset ? After : Before;
 
         public ProgramRun Start(string path, string arguments, TimeSpan wait)
         {
             Starts.Add((path, arguments, wait));
+            if (arguments == "/reset") { _reset = true; }
             return arguments == "/reset" ? ResetRun : PlainStart;
         }
 
-        public bool WaitUntilRunning(TimeSpan limit)
+        public bool WaitUntilRunning(TimeSpan limit, IReadOnlyCollection<string> before)
         {
             Waits.Add(limit);
             return ComesBack;
@@ -67,6 +75,55 @@ public class OneDriveResetTests
         // Never a claim that a stuck file uploads now.
         Assert.DoesNotMatch("(?i)(is|was|now) (fixed|synced|uploaded)|sync works", status + card.Detail + card.NextStep);
         Assert.Contains("not known yet", card.Detail);
+        // OneDrive starts again also after a reset it could not do: the card leaves that verdict to OneDrive.
+        Assert.DoesNotMatch("(?i)was reset|reset worked\\.|closed and started again after the reset", card.Detail);
+        Assert.Contains("Whether the reset worked, OneDrive itself shows", card.Detail);
+        Assert.Contains("couldn't reset", card.NextStep);
+    }
+
+    [Fact]
+    public void OneDrive_that_kept_running_through_the_reset_was_not_reset()
+    {
+        var oneDrive = FakeOneDrive.Installed();
+        oneDrive.ComesBack = false;
+        oneDrive.Before.Add("4242@639000000000000000");
+        oneDrive.After.Add("4242@639000000000000000");
+        var outcome = OneDriveReset.Run(oneDrive);
+        Assert.Equal(OneDriveResetResult.NotReset, outcome.Result);
+        // No second OneDrive is started next to the one that still runs.
+        Assert.Equal(new[] { "/reset" }, oneDrive.Starts.Select(s => s.Arguments));
+        var (status, tone, card) = OneDriveReset.Present(outcome);
+        Assert.Equal(Tone.Warning, tone);
+        Assert.Equal("OneDrive was not reset", card.Title);
+        Assert.DoesNotContain("reset requested", status, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("Not reset", OneDriveReset.OutcomeWords(outcome.Result));
+        Assert.Equal("6|run1|not-reset", OneDriveReset.HistoryResult(outcome, "run1"));
+        Assert.Contains("restart=old-running", OneDriveReset.LogLine(outcome, "run1"));
+    }
+
+    [Fact]
+    public void The_install_that_runs_is_the_one_reset_also_when_an_old_per_user_copy_is_found_first()
+    {
+        const string PerUser = @"C:\Users\Contoso\AppData\Local\Microsoft\OneDrive\OneDrive.exe";
+        const string PerMachine = @"C:\Program Files\Microsoft OneDrive\OneDrive.exe";
+        var documented = new[] { PerUser, PerMachine };
+        // A virtual desktop with a per-machine install and an old per-user copy: the running one wins.
+        Assert.Equal(PerMachine, OneDriveOnThisPc.Choose(documented, new[] { @"c:\program files\microsoft onedrive\onedrive.exe" }));
+        // Nothing runs: the documented order.
+        Assert.Equal(PerUser, OneDriveOnThisPc.Choose(documented, Array.Empty<string>()));
+        // A OneDrive from anywhere else is never the one reset.
+        Assert.Equal(PerUser, OneDriveOnThisPc.Choose(documented, new[] { @"D:\Tools\OneDrive.exe" }));
+        Assert.Null(OneDriveOnThisPc.Choose(Array.Empty<string>(), new[] { PerMachine }));
+    }
+
+    [Fact]
+    public void OneDrive_that_ran_before_the_reset_and_closed_is_started_again()
+    {
+        var oneDrive = FakeOneDrive.Installed();
+        oneDrive.ComesBack = false;
+        oneDrive.Before.Add("4242@639000000000000000");
+        var outcome = OneDriveReset.Run(oneDrive);
+        Assert.Equal(OneDriveResetResult.ResetRequestedStarted, outcome.Result);
     }
 
     [Fact]
@@ -98,9 +155,21 @@ public class OneDriveResetTests
         var oneDrive = FakeOneDrive.Installed();
         oneDrive.ResetRun = ProgramRun.StillRunning;
         var outcome = OneDriveReset.Run(oneDrive);
-        Assert.Equal(OneDriveResetResult.ResetRequested, outcome.Result);
+        Assert.Equal(OneDriveResetResult.ResetStillRunning, outcome.Result);
         Assert.Single(oneDrive.Starts);
         Assert.Empty(oneDrive.Waits);
+
+        // No restart was observed, so none is claimed; the request stays a request.
+        var (status, tone, card) = OneDriveReset.Present(outcome);
+        Assert.Equal(Tone.Neutral, tone);
+        Assert.Equal("Reset requested: OneDrive", card.Title);
+        Assert.Contains("did not start a second OneDrive", card.Detail);
+        Assert.Contains("Whether OneDrive started again was not seen", card.Detail);
+        Assert.DoesNotContain("started again.", card.Detail);
+        Assert.DoesNotContain("started again.", status);
+        Assert.EndsWith("restart=not-observed result=reset-still-running", OneDriveReset.LogLine(outcome, "local-ab12cd34"));
+        Assert.Equal("5|local-ab12cd34|reset-still-running", OneDriveReset.HistoryResult(outcome, "local-ab12cd34"));
+        Assert.Contains("reset requested, still running", RunWords.HistoryLine("2026-11-13 10:42:00 +01:00;CONTOSO\\user;ResetOneDrive;5|local-ab12cd34|reset-still-running"));
     }
 
     [Fact]
