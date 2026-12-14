@@ -266,6 +266,36 @@ public class DiskViewTests
         });
     }
 
+    [Fact]
+    public void The_drive_box_s_text_field_carries_the_box_s_name_and_help_for_a_screen_reader()
+    {
+        MainWindowPagesTests.OnSta(() =>
+        {
+            MainWindowPagesTests.NewWindow();
+            var view = new DiskAnalyzerView();
+            var window = new DiskWindow(view)
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false,
+            };
+            try
+            {
+                window.Show();
+                MainWindowPagesTests.Drain();
+                var drives = (System.Windows.Controls.ComboBox)view.FindName("Drives");
+                drives.ApplyTemplate();
+                var field = drives.Template.FindName("PART_EditableTextBox", drives) as System.Windows.Controls.TextBox;
+                Assert.NotNull(field);
+                Assert.Equal("Drive or folder to scan", System.Windows.Automation.AutomationProperties.GetName(field));
+                Assert.Equal(System.Windows.Automation.AutomationProperties.GetHelpText(drives), System.Windows.Automation.AutomationProperties.GetHelpText(field));
+                Assert.False(string.IsNullOrEmpty(System.Windows.Automation.AutomationProperties.GetHelpText(field)));
+            }
+            finally
+            {
+                if (window.IsLoaded) { window.Close(); }
+            }
+        });
+    }
+
     // --- Light scan ---------------------------------------------------------------------------------
 
     [Fact]

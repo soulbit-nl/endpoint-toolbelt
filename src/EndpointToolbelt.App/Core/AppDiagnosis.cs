@@ -327,6 +327,16 @@ public sealed class AppFinding
     /// </summary>
     public bool OtherScopeNotOffered { get; set; }
 
+    /// <summary>
+    /// The rows a merged finding was made from, one per scope, each with its own record (time, revision,
+    /// state). A post-check compares a step with the row of its own scope, never with the other one.
+    /// </summary>
+    public List<AppFinding> ScopeRows { get; } = new();
+
+    /// <summary>This finding's row for one scope: itself, or for a merged finding the row it was made from.</summary>
+    public AppFinding RowFor(string scope)
+        => ScopeRows.FirstOrDefault(r => r.App.Scope == scope) ?? (App.Scope == scope ? this : null);
+
     /// <summary>A warning said before the step (Retry work apps and settings affects more than this app).</summary>
     public string Caveat { get; set; } = "";
 
@@ -592,21 +602,24 @@ public static class AppDecisions
     }
 
     /// <summary>
-    /// One app with the same case for the device and for the user is one problem, not two: the
-    /// newer record stays (its facts are the latest), marked as for both, and the other goes. A
-    /// different case in each scope stays two rows, each with its own next step.
+    /// One app with the same case and the same revision for the device and for the user is one
+    /// problem, not two: the newer record is shown (its facts are the latest), marked as for both, and
+    /// both rows stay inside it for the post-check. A different case or revision in each scope stays two
+    /// rows, each with its own next step: another revision is another deployment.
     /// </summary>
     internal static void MergeScopes(List<AppFinding> apps)
     {
         var pairs = apps.Where(a => !string.IsNullOrEmpty(a.App.AppId) && a.App.Scope is "user" or "device")
             .GroupBy(a => a.App.AppId.ToLowerInvariant())
             // A record no longer assigned says to whom it is no longer assigned: never merged.
-            .Where(g => g.Count() == 2 && g.Select(a => a.App.Scope).Distinct().Count() == 2 && g.Select(a => a.Case).Distinct().Count() == 1 && g.All(a => a.Case != AppCase.NoLongerAssigned))
+            .Where(g => g.Count() == 2 && g.Select(a => a.App.Scope).Distinct().Count() == 2 && g.Select(a => a.Case).Distinct().Count() == 1 && g.All(a => a.Case != AppCase.NoLongerAssigned)
+                && g.Select(a => a.App.Revision is int r && r >= 0 ? r : -1).Distinct().Count() == 1)
             .ToList();
         foreach (var pair in pairs)
         {
             var keep = pair.OrderByDescending(a => a.App.ObservedUtc ?? DateTime.MinValue).First();
             keep.ForBothScopes = true;
+            keep.ScopeRows.AddRange(pair);
             keep.OtherScopeNotOffered = pair.Any(a => !string.Equals(a.App.Intent, "available", StringComparison.OrdinalIgnoreCase));
             foreach (var other in pair.Where(a => !ReferenceEquals(a, keep))) { apps.Remove(other); }
         }
@@ -705,6 +718,12 @@ public static class AppDecisions
         => "The installer ended with success within " + Words.Count(Math.Max(seconds, 1), "second") + ", and nothing the app's detection rules look for exists on this device, "
             + "not even the folder or key they look in. Trying again repeats exactly that; the packaging team should check that the package and its install command are complete.";
 
+    /// <summary>The start of the engine's reason when the IME logs hold no rule list of the app.</summary>
+    internal const string NoPolicyList = "no policy list of this app";
+
+    /// <summary>Where the rules of an app offered in Company Portal come from, and how to get them in the log.</summary>
+    public const string AvailableRulesHint = "For an app offered in Company Portal the management extension logs its rules only when it is installed from there, so they cannot be checked here. It still checks the app's detection at every check-in: once IT support fixes the rule in Intune, the app shows as installed after the next check-in, without installing it again.";
+
     /// <summary>
     /// The detection rules of an app that installed but is not detected: the failing ones as evidence
     /// (on the card and in Copy details for IT), all of them for IT support; or why they could not be checked.
@@ -714,17 +733,39 @@ public static class AppDecisions
         var lines = app.RuleLines;
         if (lines.Count == 0)
         {
-            if (!string.IsNullOrWhiteSpace(app.RulesProblem)) { f.Record = Join(f.Record, "Detection rules not checked: " + app.RulesProblem.Trim() + "."); }
+            if (!string.IsNullOrWhiteSpace(app.RulesProblem))
+            {
+                f.Record = Join(f.Record, "Detection rules not checked: " + app.RulesProblem.Trim() + ".");
+                // The management extension logs an offered app's rules only when it is installed from Company Portal,
+                // but it checks the app's detection at every check-in: a fixed rule shows without another install.
+                if (app.RulesProblem.StartsWith(NoPolicyList, StringComparison.Ordinal) && string.Equals(app.Intent, "available", StringComparison.OrdinalIgnoreCase))
+                {
+                    f.Record = Join(f.Record, AvailableRulesHint);
+                }
+            }
             return;
         }
         var listed = app.RulesListUtc is DateTime at ? " (rule list of " + When(at, zone) + ")" : "";
         // The failing rules by their result, never by the sentence's words.
         var results = app.RuleResults;
         var failing = lines.Where((l, i) => i < results.Count && results[i] == "fail").ToList();
+        // A rule that could not be checked (a per-user rule, a rule past the limit) proves nothing either way: only
+        // a whole list, every rule checked and none failing, reads as clear.
+        var notChecked = lines.Where((l, i) => i >= results.Count || results[i] != "fail" && results[i] != "pass").ToList();
+        var passing = lines.Count - failing.Count - notChecked.Count;
+        var total = app.RulesTotal is int t && t > lines.Count ? t : lines.Count;
+        var checkedCount = failing.Count + passing;
+        var counts = Words.Count(checkedCount, "rule") + " of " + total.ToString(CultureInfo.InvariantCulture) + " checked: "
+            + passing.ToString(CultureInfo.InvariantCulture) + " " + (passing == 1 ? "passes" : "pass") + ", "
+            + failing.Count.ToString(CultureInfo.InvariantCulture) + " " + (failing.Count == 1 ? "fails" : "fail")
+            + (total > checkedCount ? ", " + (total - checkedCount).ToString(CultureInfo.InvariantCulture) + " not checked" : "") + ".";
+        var notCheckedText = notChecked.Count > 0 ? " Not checked: " + string.Join(" ", notChecked) : "";
         f.Evidence = Join(f.Evidence, failing.Count > 0
-            ? "Detection rules checked on this device" + listed + ": " + string.Join(" ", failing)
-            : "Detection rules checked on this device" + listed + ": none fails now. Check the apps again.");
-        var more = app.RulesTotal is int total && total > lines.Count ? " Only the first " + lines.Count.ToString(CultureInfo.InvariantCulture) + " of " + total.ToString(CultureInfo.InvariantCulture) + " rules were checked." : "";
+            ? "Detection rules checked on this device" + listed + ": " + counts + " " + string.Join(" ", failing) + notCheckedText
+            : total > checkedCount
+            ? "Detection rules checked on this device" + listed + ": " + counts + " None of the checked rules fails, but not every rule could be checked, so this does not show the app is found." + notCheckedText
+            : "Detection rules checked on this device" + listed + ": " + counts + " None fails now. Check the apps again.");
+        var more = total > lines.Count ? " Only the first " + lines.Count.ToString(CultureInfo.InvariantCulture) + " of " + total.ToString(CultureInfo.InvariantCulture) + " rules were checked." : "";
         f.Record = Join(f.Record, "All detection rules: " + string.Join(" ", lines) + more);
     }
 
@@ -739,7 +780,9 @@ public static class AppDecisions
             : " (error " + app.Code + ")";
         // The IME log's newest attempt ("started, no step recorded yet") is a fact for Show technical details, not the story.
         var attempt = "";
-        var retryAt = app.NextRetryUtc is DateTime next && next > nowUtc ? next : (DateTime?)null;
+        // The IME tries again by itself only for a required install; the timer is kept per app ID, so for an app offered
+        // in Company Portal, a dependency or an app whose assignment is not known it promises nothing.
+        var retryAt = app.Intent == "required" && app.NextRetryUtc is DateTime next && next > nowUtc ? next : (DateTime?)null;
         var retryText = retryAt.HasValue ? " The Intune Management Extension tries again by itself around " + When(retryAt.Value, zone) + " (an estimate)." : "";
 
         // An MSI line-of-business app is the MDM stack's, not the IME's: its own wording and steps.
@@ -795,7 +838,8 @@ public static class AppDecisions
             case "RETRY-HELPS":
                 Set(f, AppCase.InstallFailed, AppObservation.Failed, FindingSeverity.Warning, AppNextStep.RetryAppsAndPolicies,
                     name + ": the install failed",
-                    Failure(app.Code) + code + ". A new attempt is the right next step." + attempt,
+                    Failure(app.Code) + code + ". A new attempt is the right next step." + attempt
+                        + (string.IsNullOrEmpty(app.Intent) ? " When the next attempt comes by itself is not known: this device does not record how the app is assigned." : ""),
                     "Use Retry work apps and settings. If it fails again with the same code, copy details for IT.",
                     "If it fails again with the same code, the code is the lead; the IME logs in a support package show the installer run.");
                 f.Caveat = RetryCaveat;
@@ -808,13 +852,17 @@ public static class AppDecisions
                     "");
                 break;
             case "DEPENDENCY":
-                var dependencies = all.Where(o => !ReferenceEquals(o, app) && o.Intent == "dependency" && o.NeedsAttention).ToList();
-                Set(f, AppCase.DependencyBlocked, AppObservation.Failed, FindingSeverity.Warning, dependencies.Count == 0 ? AppNextStep.CopyForIt : AppNextStep.None,
+                // The device records that a dependency blocks the app, not which one: no app ID links the two. An app in
+                // this list that is only installed as a dependency and fails too may be it, for the same assignment, but
+                // that is not proof, so it is named as a possibility and never as the cause or the app to select.
+                var candidates = all.Where(o => !ReferenceEquals(o, app) && o.Intent == "dependency" && o.NeedsAttention && o.Scope == app.Scope)
+                    .Select(d => d.Label).Distinct(StringComparer.CurrentCulture).OrderBy(l => l, StringComparer.CurrentCulture).ToList();
+                Set(f, AppCase.DependencyBlocked, AppObservation.Failed, FindingSeverity.Warning, AppNextStep.CopyForIt,
                     name + ": blocked by an app it depends on",
-                    dependencies.Count == 0
-                        ? "It waits for an app it depends on. This device does not record which app that is; your IT support can see it in Intune."
-                        : "It depends on " + string.Join(", ", dependencies.Select(d => d.Label)) + ", which " + (dependencies.Count == 1 ? "does" : "do") + " not install either. That app is the one to fix first: it is in this list.",
-                    dependencies.Count == 0 ? "Copy details for IT and send it to your IT support." : "Select " + dependencies[0].Label + " in this list for its next step.",
+                    "An app it depends on blocks the install. This device does not record which app that is; your IT support can see it in Intune."
+                        + (candidates.Count == 0 ? "" : " Not confirmed: " + string.Join(", ", candidates) + (candidates.Count == 1 ? " is" : " are")
+                            + " in this list as a dependency that does not install either, and may be the one."),
+                    "Copy details for IT and send it to your IT support.",
                     "Check the dependencies of this app in Intune and why the first of them does not install.");
                 break;
             case "NOT-APPLICABLE":
@@ -1030,6 +1078,18 @@ public static class AppDecisions
     /// (as assigned)", nothing to do; still detected with no attempt: waiting to be removed; a failed
     /// attempt: the removal failed, with its code. A restart it waits for keeps its own words.
     /// </summary>
+    private static void RemovalNotKnown(AppFinding f, AppEvidence app, string name)
+    {
+        Set(f, AppCase.UnknownState, AppObservation.Unknown, FindingSeverity.Info, AppNextStep.None,
+            name + ": removal not confirmed",
+            "This app is assigned to be removed. Its record does not show whether it is still on this device ("
+                + (string.IsNullOrEmpty(app.State) ? "no state recorded" : app.State) + "), so its removal is not confirmed.",
+            "Check the apps again later. If it is still listed then, copy details for IT.",
+            "The IME has not recorded a detection result for the removal; its logs in a support package show whether it evaluated the app.");
+        f.Uncertainty = "Not known whether the app is still on this device.";
+        f.Record = "IME record: " + app.State + ".";
+    }
+
     private static void Uninstall(AppFinding f, AppEvidence app, string name, string code, string attempt)
     {
         switch (f.Case)
@@ -1046,11 +1106,17 @@ public static class AppDecisions
                     name + ": removed as assigned",
                     "This app is assigned to be removed, and the Intune Management Extension removed it (" + app.State + "). Nothing to do.", "", "");
                 break;
-            case AppCase.NothingToDo:
+            case AppCase.NothingToDo when (app.State ?? "").StartsWith(NotPresentAsAssigned, StringComparison.OrdinalIgnoreCase):
                 Set(f, AppCase.NotInstalledAsAssigned, AppObservation.NotInstalledAsAssigned, FindingSeverity.Info, AppNextStep.None,
                     name + ": not installed (as assigned)",
                     "This app is assigned to be removed, and it is not on this device. Nothing to do.", "", "");
                 f.Record = "IME record: " + app.State + ".";
+                break;
+            case AppCase.NothingToDo:
+            case AppCase.UnknownState when string.IsNullOrEmpty(app.Code):
+                // No detection result, a read or compliance error, or no evaluation yet: the record does not say
+                // whether the app is still here, so its removal is neither confirmed nor failed.
+                RemovalNotKnown(f, app, name);
                 break;
             case AppCase.InProgress:
                 Set(f, AppCase.WaitingForRemoval, AppObservation.AwaitingEvidence, FindingSeverity.Info, AppNextStep.Wait,

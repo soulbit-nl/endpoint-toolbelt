@@ -191,6 +191,111 @@ next action without a restart.
   does not fall back to the `Config` value; it gives the default.
 
 
+## Branding
+
+An organization can give Endpoint Toolbelt its own look: its colours, its logo and name beside the
+tabs, its own mascot instead of the product's (or none), a short welcome on Home, its own words on
+"My problem is not listed", and its support phone, mail and links next to Contact IT. Branding is a
+local setting of every edition. The About dialog and the licence notices always keep the product's
+own name and publisher.
+
+### Where branding comes from
+
+Each value comes from the highest source that has it:
+
+| Order | Source | Where | Written by |
+|---|---|---|---|
+| 1 | Policy | `HKLM\SOFTWARE\Policies\EndpointToolbelt` | Intune or Group Policy |
+| 2 | Managed | `%ProgramData%\EndpointToolbelt\Branding\Managed\` (a brand kit) | a management product running as SYSTEM |
+| 3 | Installation | the `Config` key (MSI properties), then `%ProgramData%\EndpointToolbelt\Branding\Install\` (the brand kit given to the MSI) | the installer |
+| 4 | Built-in | the product's own look | |
+
+The policy value `AllowManagedBranding` = 0 (`REG_DWORD`) makes the Toolbelt skip the Managed kit.
+Values that belong together count as one: the two colours, the logo, the mascot (mode, name and
+images) and the list of links, so a look is never mixed from two sources. A value that is present but
+invalid gives the built-in value with a warning in the service log; it never falls through to a
+lower source. The service reads branding with the rest of its configuration, at most every 30
+seconds.
+
+### The values
+
+| Value | `brand.json` | Registry (policy and `Config`) | MSI property | Rule |
+|---|---|---|---|---|
+| Name of the IT department | `displayName` | `BrandDisplayName` | `BRANDDISPLAYNAME` | at most 40 characters, no control or bidirectional characters |
+| Colours | `primaryColor`, `accentColor` | `BrandPrimaryColor`, `BrandAccentColor` | `BRANDPRIMARYCOLOR`, `BRANDACCENTCOLOR` | `#RRGGBB` each, both needed. The primary colour colours the buttons, the accent colour links and focus; the app adjusts them until button text and links read at 4.5:1 on the light and the dark theme. High contrast keeps the system colours |
+| Logo | `logo` | `BrandLogoPath` | `BRANDLOGO` (a path; copied into the Install kit) | PNG, at most 256 KB and 1024 px a side |
+| Mascot | `mascot.mode`, `mascot.name`, `mascot.images` | `BrandMascotMode`, `BrandMascotName`, `BrandMascotPath` | `BRANDMASCOTMODE`, `BRANDMASCOTNAME`, `BRANDMASCOT` (copied into the Install kit) | mode `builtin`, `custom` or `none`; name at most 24 characters; images per mood: `idle` required, `working`, `done`, `attention`, `error`, `scanning` optional (a missing mood shows `idle`); square PNG with transparency, 64 to 512 px, at most 256 KB each. In the registry and for `BRANDMASCOT`, the path names the idle image and the other moods sit beside it, named after it: `pixel.png`, `pixel-done.png` |
+| Support text | `support.text` | `SupportText` | `SUPPORTTEXT` | at most 200 characters |
+| Support link | `support.url` | `SupportUrl` | `SUPPORTURL` | absolute `https://`, at most 500 characters |
+| Support phone | `support.phone` | `SupportPhone` | `SUPPORTPHONE` | at most 40: digits, spaces and `+-()` |
+| Support mail | `support.email` | `SupportEmail` | `SUPPORTEMAIL` | one address, at most 254; opened as `mailto:` only when the user clicks it |
+| More links | `support.links` (at most 4 `{label, url}`) | `SupportLinks` (`REG_MULTI_SZ`, `label|https://...` per line) | none (kit only) | label at most 40, URL as `SupportUrl` |
+| Home welcome | `texts.homeIntro` | `BrandHomeIntro` | none (kit only) | at most 160 characters; shown above Home's status |
+| Not listed | `texts.notListed` | `BrandNotListedText` | none (kit only) | at most 200 characters; shown on "My problem is not listed" |
+
+### A brand kit
+
+A brand kit is a folder with `brand.json` (schema 1, UTF-8, strict JSON, at most 16 KB; unknown keys
+are ignored) and its PNG files:
+
+```json
+{
+  "schema": 1,
+  "displayName": "Contoso IT Service Desk",
+  "primaryColor": "#0B3D91",
+  "accentColor": "#00A86B",
+  "logo": { "file": "logo.png" },
+  "mascot": { "mode": "custom", "name": "Pixel", "images": { "idle": { "file": "pixel.png" }, "done": { "file": "pixel-done.png" } } },
+  "support": { "text": "Contoso IT Service Desk, ext. 5555", "url": "https://support.contoso.example",
+               "phone": "+1 555 0100", "email": "servicedesk@contoso.example",
+               "links": [ { "label": "Self-service portal", "url": "https://portal.contoso.example" } ] },
+  "texts": { "homeIntro": "Fix the most common problems yourself.", "notListed": "Call us, we are here from 8 to 17." }
+}
+```
+
+Give the folder to the installer with `BRANDKIT=<folder>`, for example next to the MSI in the Intune
+package:
+
+```cmd
+msiexec /i EndpointToolbelt-<version>-x64.msi /qn BRANDKIT="%~dp0Branding" SUPPORTURL="https://support.contoso.example"
+```
+
+The installer copies each image into the Install kit under a name with its SHA-256
+(`logo-<sha256>.png`) and writes `brand.json` with those names and their `sha256`; a kit given by hand
+may use plain names and leave `sha256` out. `BRANDLOGO` and `BRANDMASCOT` (with `BRANDMASCOTMODE` and
+`BRANDMASCOTNAME`) can be passed without a kit, and override the kit's logo and mascot. The Managed
+kit has the same form, always with content-addressed names, `sha256` and `issuedAt` (Unix seconds).
+
+### Updates and uninstall
+
+- An upgrade keeps the policy values, the Managed kit, the `Config` values and the Install kit.
+- A rollout that passes any branding property (`BRANDKIT`, `BRANDLOGO`, `BRANDMASCOT`,
+  `BRANDMASCOTMODE`, `BRANDMASCOTNAME`, a `BRAND*` colour or name, or a `SUPPORT*` value) replaces the
+  installation's branding as a whole: values it leaves out are removed, and without a kit, logo or
+  mascot the Install kit is removed.
+- An install kit that cannot be used (an image that is too large, not a PNG, a name with a path, a
+  `sha256` that does not match) leaves the old one and writes a warning to the event log; it never
+  fails the install.
+- Uninstalling removes the Install kit and the `Config` values, and leaves the Managed kit to the
+  product that wrote it.
+
+### Security
+
+Branding is display only: nothing in it runs, and a link opens only when the user clicks it, only as
+`https://` (`mailto:` for the support mail). The service reads a kit or an image only when it is no
+link, is owned by SYSTEM, Administrators or TrustedInstaller and can be changed by nobody else; the
+same check holds for a file a registry value names (a full local path), and for the folders
+`%ProgramData%\EndpointToolbelt`, `Branding`, `Managed` and `Install`. A folder that fails the check
+is not read, with a warning in the service log, and the next source applies. The installer creates
+missing folders with SYSTEM and Administrators full control and Users read, not inherited
+(`D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)`), and never writes to one that exists
+with another owner, another access list or a link. Every image is checked against its SHA-256 and its
+size before anything else; the service reads only the PNG header and never decodes an image. The app
+reads the file itself, shows it only when its SHA-256 still matches, and decodes it in the user's
+process. While a kit is being replaced, an image that is missing or does not match makes the service
+read `brand.json` again (at most three times); otherwise it keeps the last whole kit it showed, or the
+next source. A kit is never shown in part.
+
 ## Security products: attack surface reduction rules and App Control
 
 The MSI, the three executables and the two assemblies are signed by SoulBit with a timestamp.

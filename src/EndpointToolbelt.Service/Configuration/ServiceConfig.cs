@@ -32,6 +32,9 @@ public sealed class ServiceConfig
     public bool WURemoveStalePackages { get; set; }
     public string SupportText { get; set; } = "";
     public string SupportUrl { get; set; } = "";
+
+    /// <summary>The organization's look, per value from policy, the managed kit, the installation or built in.</summary>
+    public EndpointToolbelt.Protocol.BrandingInfo Branding { get; set; } = new();
     public int UserRateLimitPerHour { get; set; } = 20;
     public bool AllowMachineWideOnMultiSession { get; set; } = true;
 
@@ -65,6 +68,7 @@ public sealed class ServiceConfig
 public sealed class ConfigProvider
 {
     private readonly IRegistryReader _reader;
+    private readonly BrandingLoader _branding;
     private readonly TimeSpan _ttl;
     private readonly Func<DateTime> _utcNow;
     private readonly Action<string> _onWarning;
@@ -73,9 +77,11 @@ public sealed class ConfigProvider
     private DateTime _loadedUtc;
     private string _lastWarnings = "";
 
-    public ConfigProvider(IRegistryReader reader, TimeSpan ttl, Action<string> onWarning, Func<DateTime> utcNow = null)
+    public ConfigProvider(IRegistryReader reader, TimeSpan ttl, Action<string> onWarning, Func<DateTime> utcNow = null, IBrandFiles brandFiles = null)
     {
         _reader = reader;
+        // One loader for the provider's life: it keeps the last whole brand kit it showed.
+        _branding = new BrandingLoader(brandFiles);
         _ttl = ttl;
         _onWarning = onWarning;
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
@@ -87,7 +93,7 @@ public sealed class ConfigProvider
         {
             var now = _utcNow();
             if (_cached != null && now - _loadedUtc < _ttl) { return _cached; }
-            _cached = ConfigLoader.Load(_reader);
+            _cached = ConfigLoader.Load(_reader, _branding);
             _loadedUtc = now;
             var warnings = string.Join("\n", _cached.Warnings);
             if (warnings != _lastWarnings)
@@ -101,7 +107,8 @@ public sealed class ConfigProvider
 }
 
 /// <summary>
-/// Precedence: policy key, then config key (written by the MSI), then built-in default.
+/// Precedence: policy key, then config key (written by the MSI), then built-in default. The support
+/// text and link are part of the branding (<see cref="BrandingLoader"/>), which adds the brand kits.
 /// Values may be REG_SZ (MSI) or REG_DWORD (policy). Invalid values fall back to the default
 /// and produce a warning; they never fall through to a lower-precedence source.
 /// </summary>
@@ -110,7 +117,7 @@ public static class ConfigLoader
     public const int MaxSupportTextLength = 200;
     public const int MaxSupportUrlLength = 500;
 
-    public static ServiceConfig Load(IRegistryReader reader)
+    public static ServiceConfig Load(IRegistryReader reader, BrandingLoader branding = null)
     {
         var c = new ServiceConfig();
         c.FullResetCooldownHours = ReadInt(reader, c, "FullResetCooldownHours", c.FullResetCooldownHours, 0, 168);
@@ -121,8 +128,9 @@ public static class ConfigLoader
         c.UserRateLimitPerHour = ReadInt(reader, c, "UserRateLimitPerHour", c.UserRateLimitPerHour, 1, 60);
         c.AllowMachineWideOnMultiSession = ReadInt(reader, c, "AllowMachineWideOnMultiSession", 1, 0, 1) == 1;
         c.UpdateCheck = ReadInt(reader, c, "UpdateCheck", 1, 0, 1) == 1;
-        c.SupportText = ReadText(reader, c, "SupportText", MaxSupportTextLength, isUrl: false);
-        c.SupportUrl = ReadText(reader, c, "SupportUrl", MaxSupportUrlLength, isUrl: true);
+        c.Branding = (branding ?? new BrandingLoader(null)).Load(reader, c.Warnings);
+        c.SupportText = c.Branding.SupportText ?? "";
+        c.SupportUrl = c.Branding.SupportUrl ?? "";
         c.TrustedServiceCaller = ReadServiceName(reader, c, ProductInfo.ServiceCallerPolicyValue);
         // From the policy key only, as TrustedServiceCaller: the MSI never switches a tool off.
         c.DisabledTools = ToolPolicy.Parse(reader.GetValue(ProductInfo.PolicyKey, ToolPolicy.ValueName), c.Warnings);
@@ -159,30 +167,6 @@ public static class ConfigLoader
         }
     }
 
-    private static string ReadText(IRegistryReader reader, ServiceConfig c, string name, int maxLength, bool isUrl)
-    {
-        var raw = ReadRaw(reader, name, out var source);
-        if (raw == null) { return ""; }
-        if (raw is not string s)
-        {
-            c.Warnings.Add($"{name} ({source}) is not a string; ignored.");
-            return "";
-        }
-        s = s.Trim();
-        if (s.Length == 0) { return ""; }
-        if (s.Length > maxLength || HasControlCharacters(s))
-        {
-            c.Warnings.Add($"{name} ({source}) is too long or contains control characters; ignored.");
-            return "";
-        }
-        if (isUrl && !(Uri.TryCreate(s, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps))
-        {
-            c.Warnings.Add($"{name} ({source}) is not an absolute https URL; ignored.");
-            return "";
-        }
-        return s;
-    }
-
     /// <summary>Service names Windows accepts and the SCM does not need quoting for.</summary>
     private static readonly System.Text.RegularExpressions.Regex ServiceNamePattern =
         new(@"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
@@ -213,13 +197,5 @@ public static class ConfigLoader
             return null;
         }
         return s;
-    }
-
-    private static bool HasControlCharacters(string s)
-    {
-        // Format characters too: a bidirectional override could make the support text read
-        // differently from what it is.
-        foreach (var ch in s) { if (char.IsControl(ch) || char.GetUnicodeCategory(ch) == System.Globalization.UnicodeCategory.Format) { return true; } }
-        return false;
     }
 }

@@ -149,8 +149,9 @@ public class RunningListWindowTests
                 Assert.Equal(Visibility.Collapsed, runs.Visibility);
                 Assert.Equal(Visibility.Collapsed, MainWindowPagesTests.Get<Border>(window, "RunsFlyout").Visibility);
                 Assert.Equal("run" + (int)ToolbeltAction.CheckWindowsUpdate, ((RunOutcome)MainWindowPagesTests.Field(window, "_shownRun")).RunId);
-                // The service was asked for each run once, and never twice for the same tool at once.
-                Assert.Equal(new[] { ToolbeltAction.CheckWindowsUpdate, ToolbeltAction.CheckDefenderBlocks }, service.Requests.Select(r => r.Action));
+                // The service was asked for each run once, and never twice for the same tool at once. Each
+                // request is sent from a worker thread, so the order in which the two arrive is not fixed.
+                Assert.Equal(new[] { ToolbeltAction.CheckWindowsUpdate, ToolbeltAction.CheckDefenderBlocks }.OrderBy(a => a), service.Requests.Select(r => r.Action).OrderBy(a => a));
             }
             finally
             {

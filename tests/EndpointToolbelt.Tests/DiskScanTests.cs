@@ -790,6 +790,34 @@ public class DiskScanTests
     }
 
     [Fact]
+    public void Without_the_list_of_other_users_folders_the_engine_measures_nothing_and_says_why()
+    {
+        using var folder = new TestFolder();
+        var h = new EngineHarness();
+        var drive = Drive();
+        drive.Denied.Clear();
+        bool? background = null;
+        var sourceMade = false;
+        var handler = new EndpointToolbelt.Engine.Actions.MeasureDiskSpaceHandler
+        {
+            CreateSource = _ => { sourceMade = true; return drive; },
+            IsFixedDrive = _ => true,
+            ClosedFor = _ => throw new DiskScopesUnreadableException(new System.Security.SecurityException("refused")),
+            LowerPriority = b => background = b,
+        };
+        var handlers = new Dictionary<string, EndpointToolbelt.Engine.IActionHandler>(StringComparer.Ordinal) { [nameof(ToolbeltAction.MeasureDiskSpace)] = handler };
+
+        var file = EngineHarness.WriteRequest(folder, "req.json", MeasureRequest(@"[""C:\\Locked""]", light: false));
+        EndpointToolbelt.Engine.RunFrame.Run(nameof(ToolbeltAction.MeasureDiskSpace), file, handlers, h.Services);
+
+        Assert.Single(h.Findings("DISKMEASURE-NO-SCOPES"));
+        Assert.False(sourceMade);
+        Assert.Null(background);
+        Assert.Empty(drive.Listed);
+        Assert.Empty(h.Records("disk-closed"));
+    }
+
+    [Fact]
     public void The_service_passes_the_checked_folders_and_the_background_flag_to_the_engine()
     {
         using var folder = new TestFolder();

@@ -130,7 +130,7 @@ public sealed class ToolbeltHost : IDisposable
         }
 
         var registry = new RegistryReader();
-        var config = new ConfigProvider(registry, TimeSpan.FromSeconds(30), w => _log.Warn("Configuration: " + w));
+        var config = new ConfigProvider(registry, TimeSpan.FromSeconds(30), w => _log.Warn("Configuration: " + w), brandFiles: new MachineBrandFiles());
         var multiSessionHost = MultiSessionHost.Detect(registry);
         if (multiSessionHost) { _log.Info("Multi-session host: support packages are limited per user."); }
 

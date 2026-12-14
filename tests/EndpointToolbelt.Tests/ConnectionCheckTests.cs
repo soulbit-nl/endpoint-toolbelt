@@ -429,6 +429,83 @@ public class ConnectionCheckTests
     // --- The verdict's other rules ----------------------------------------------------
 
     [Fact]
+    public void Machine_proxy_answers_and_user_proxy_asks_for_sign_in_is_not_confirmed_for_the_user()
+    {
+        var routes = new FakeRoutes
+        {
+            Browser = new Uri(UserProxy),
+            Machine = (new Uri(MachineProxy), "<local>"),
+            Answer = r => r.Proxy?.Host == "proxy.contoso.example" ? Itself(407) : Ok(r),
+        };
+        var c = Run(_ => ProbeAnswer.Failed(RouteOutcome.NameNotResolved), routes);
+
+        Assert.Equal(ConnectionVerdict.UserRouteNotConfirmed, c.Result.Verdict);
+        Assert.Equal("The device's own route (machine proxy) works; your route is not confirmed: your proxy asks for sign-in.", c.Status);
+        Assert.Equal(Tone.Warning, c.Tone);
+        var management = c.Card("Device management connection");
+        Assert.Equal(CardKind.Warning, management.Kind);
+        Assert.Equal("Device management connection: answered for the device, not confirmed for you", management.Title);
+        Assert.Contains("Through your proxy (proxy.contoso.example:8080): the proxy asks for sign-in (HTTP 407).", management.Detail);
+        Assert.Contains("Through the machine proxy (machine.contoso.example:3128): the service answered (HTTP 200).", management.Detail);
+        Assert.Contains("your proxy, and it asks for a sign-in", management.NextStep);
+        Assert.Contains("the user's route did not", management.Support);
+        Assert.EndsWith("answer=answered-for-device-only", c.Target("manage.microsoft.com"));
+        Assert.Equal("0|local-0a1b2c3d|user-route-not-confirmed", c.History);
+        Assert.Contains("the user's route not confirmed", c.HistoryShown);
+        Assert.Contains("answered for the device, not confirmed for you", c.Ticket);
+        Assert.Equal("unknown", ConnectivityTest.OutcomeWord(TargetAnswer.AnsweredForDeviceOnly));
+
+        Assert.Equal(HealthStatus.Warn, c.Home.Status);
+        Assert.Equal("Answered for the device, not confirmed for you: your proxy asks for sign-in", c.Home.Detail);
+    }
+
+    [Fact]
+    public void Machine_proxy_answering_while_the_direct_route_fails_is_not_confirmed_for_the_user()
+    {
+        var routes = new FakeRoutes
+        {
+            Machine = (new Uri(MachineProxy), "<local>"),
+            Answer = r => r.Proxy?.Host == "machine.contoso.example" ? Ok(r) : HttpsObservation.Failed(RouteOutcome.Refused),
+        };
+        var c = Run(_ => ProbeAnswer.Failed(RouteOutcome.Refused), routes);
+
+        Assert.Equal(ConnectionVerdict.UserRouteNotConfirmed, c.Result.Verdict);
+        Assert.Equal("The device's own route (machine proxy) works; your route is not confirmed: it did not reach the services.", c.Status);
+        Assert.Equal(HealthStatus.Warn, c.Home.Status);
+        Assert.Equal("Answered for the device, not confirmed for you: your route did not reach it", c.Home.Detail);
+    }
+
+    [Fact]
+    public void Download_optimization_through_an_inspecting_proxy_answered_and_its_download_was_not_tested()
+    {
+        var c = Run(_ => ProbeAnswer.Connected, new FakeRoutes { Answer = r => r.Host.StartsWith("geo.", StringComparison.Ordinal) ? Inspected(r) : Ok(r) });
+
+        Assert.Equal(ConnectionVerdict.DownloadOptimizationInspected, c.Result.Verdict);
+        Assert.Equal("The device management services answered. The download optimization service answered through a proxy that looks inside the secure connection. The app download itself wasn't tested.", c.Status);
+        Assert.Equal(Tone.Warning, c.Tone);
+        var optimization = c.Card("App and update download optimization");
+        Assert.Equal(CardKind.Info, optimization.Kind);
+        Assert.Equal("App and update download optimization: answered through an inspecting proxy", optimization.Title);
+        Assert.Contains("answered through a proxy that looks inside the secure connection. The app download itself wasn't tested.", optimization.Detail);
+        foreach (var text in c.Cards.Select(card => card.AccessibleText).Append(c.Status).Append(c.Ticket))
+        {
+            Assert.DoesNotContain("couldn't reach", text);
+            Assert.DoesNotContain("not reachable", text);
+        }
+        Assert.Equal(CardKind.Ok, c.Card("Device management connection").Kind);
+        Assert.Equal("0|local-0a1b2c3d|download-optimization-inspected", c.History);
+        Assert.Equal(HealthStatus.Pass, c.Home.Status);
+    }
+
+    [Fact]
+    public void Download_optimization_without_an_answer_still_says_it_was_not_reached()
+    {
+        var c = Run(_ => ProbeAnswer.Connected, new FakeRoutes { Answer = r => r.Host.StartsWith("geo.", StringComparison.Ordinal) ? HttpsObservation.Failed(RouteOutcome.TimedOut) : Ok(r) });
+        Assert.Equal(ConnectionVerdict.DownloadOptimizationNotReachable, c.Result.Verdict);
+        Assert.DoesNotContain("answered through", c.Card("App and update download optimization").Detail);
+    }
+
+    [Fact]
     public void Only_download_optimization_failing_keeps_management_ok_and_claims_nothing_about_downloads()
     {
         var c = Run(host => host.StartsWith("geo.", StringComparison.Ordinal) ? ProbeAnswer.Failed(RouteOutcome.Refused) : ProbeAnswer.Connected,

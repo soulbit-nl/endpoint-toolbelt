@@ -75,8 +75,12 @@ internal static class DiskReport
         // Printed, the folder colours are the light ones, as the rest of the page.
         + "@media print{:root{--c0:#c2410c;--c1:#2563eb;--c2:#0f766e;--c3:#7c3aed;--c4:#be185d;--c5:#0e7490;--c6:#6b7280;--map-text:#ffffff}.panels details>*{display:revert}.coverage{break-inside:avoid}}";
 
-    /// <summary>The whole page for one finished scan.</summary>
-    public static string Build(DiskScan scan, string driveLabel, DateTimeOffset now, string version)
+    /// <summary>
+    /// The whole page for one finished scan, exported at <paramref name="now"/>. The scan's own time
+    /// and the export's are shown apart; <paramref name="measuring"/> says that the service was still
+    /// measuring folders the user cannot open when the page was made, so their sizes may still grow.
+    /// </summary>
+    public static string Build(DiskScan scan, string driveLabel, DateTimeOffset now, string version, bool measuring = false)
     {
         if (scan == null) { throw new ArgumentNullException(nameof(scan)); }
         var used = scan.Whole;
@@ -84,10 +88,10 @@ internal static class DiskReport
         ReportPage.Head(html, "Disk space report " + driveLabel, Style);
         ReportPage.Aside(html, "Disk space report", new[] { ("overview", "Overview"), ("folders", "Folders"), ("files", "Largest files"), ("types", "File types"), ("map", "Map"), ("coverage", "Scan coverage") }, version);
 
-        ReportPage.Header(html, "Disk space report", driveLabel + " · scanned " + ReportPage.When(now) + " · " + ProductInfo.DisplayName + " " + version);
+        ReportPage.Header(html, "Disk space report", HeaderLine(scan, driveLabel, now, version, measuring));
 
         Overview(html, scan, used);
-        Coverage(html, scan);
+        Coverage(html, scan, measuring);
 
         ReportPage.Tabs(html, new[] { ("folders", "Folders"), ("files", "Largest files"), ("types", "File types"), ("map", "Map") });
         Folders(html, scan, used);
@@ -96,6 +100,15 @@ internal static class DiskReport
         Map(html, scan);
         ReportPage.End(html, version);
         return html.ToString();
+    }
+
+    /// <summary>"Windows (C:) · scanned ... · exported ... · ...": the scan's time and the export's apart.</summary>
+    internal static string HeaderLine(DiskScan scan, string driveLabel, DateTimeOffset now, string version, bool measuring)
+    {
+        var scanned = scan.FinishedUtc == default ? now : new DateTimeOffset(scan.FinishedUtc, TimeSpan.Zero).ToOffset(now.Offset);
+        return driveLabel + " · scanned " + ReportPage.When(scanned) + " · exported " + ReportPage.When(now)
+            + (measuring ? " · the service was still measuring folders you cannot open" : "")
+            + " · " + ProductInfo.DisplayName + " " + version;
     }
 
     // --- Overview -----------------------------------------------------------------------------------
@@ -118,7 +131,7 @@ internal static class DiskReport
         if (folder)
         {
             html.Append("<div class=\"tile\"><b>").Append(E(DiskSize.Text(used))).Append("</b><span>in this folder</span></div>")
-                .Append("<div class=\"tile\"><b>").Append(E(scan.Files.ToString("N0", CultureInfo.InvariantCulture))).Append("</b><span>files</span></div>")
+                .Append("<div class=\"tile\"><b>").Append(E(scan.Files.ToString("N0", CultureInfo.InvariantCulture))).Append("</b><span>").Append(E(FilesWords(scan))).Append("</span></div>")
                 .Append("<div class=\"tile free\"><b>").Append(E(DiskSize.Text(scan.DriveFree))).Append("</b><span>free on the drive</span></div>");
         }
         else
@@ -242,7 +255,7 @@ internal static class DiskReport
     {
         var minimum = (long)(used * SmallShare);
         var children = depth < TreeDepth && node.Access is DiskAccess.Open or DiskAccess.Partial
-            ? node.Folders.Where(f => f.Allocated >= minimum && f.Allocated > 0 || f.Access == DiskAccess.Closed && !f.SizeKnown).Take(ChildrenShown).ToList()
+            ? node.Folders.Where(f => f.Allocated >= minimum && f.Allocated > 0 || f.Access == DiskAccess.Closed && (!f.SizeKnown || f.MeasuredInPart)).Take(ChildrenShown).ToList()
             : new List<DiskNode>();
         var css = "d" + Math.Min(depth, 3).ToString(CultureInfo.InvariantCulture);
         if (children.Count == 0)
@@ -403,28 +416,52 @@ internal static class DiskReport
     // --- Coverage -----------------------------------------------------------------------------------
 
     /// <summary>"Scan complete · 3 folders shown by size only" and the like.</summary>
-    internal static string CoverageLine(DiskScan scan)
+    internal static string CoverageLine(DiskScan scan, bool measuring = false)
     {
-        var parts = new List<string> { "Scan complete" };
+        var parts = new List<string> { measuring ? "Scan complete, sizes of folders you cannot open still being measured" : "Scan complete" };
         if (scan.Closed.Count > 0) { parts.Add(Words.Count(scan.Closed.Count, "folder") + " shown by size only"); }
         if (scan.Links > 0) { parts.Add(Words.Count(scan.Links, "link") + " not followed"); }
         if (scan.PartialFolders > 0) { parts.Add(Words.Count(scan.PartialFolders, "folder") + " read in part"); }
         return string.Join(" · ", parts);
     }
 
-    private static void Coverage(StringBuilder html, DiskScan scan)
+    /// <summary>The overview's word below the number of files: "files read", and the files only counted when there are any.</summary>
+    internal static string FilesWords(DiskScan scan)
+        => scan.CountedFiles > 0
+            ? "files read; " + scan.CountedFiles.ToString("N0", CultureInfo.InvariantCulture) + " more counted by the service in folders you cannot open"
+            : "files read";
+
+    /// <summary>What the service measured of the closed folders, in full, in part, or not.</summary>
+    internal static string MeasuredWords(DiskScan scan, bool measuring)
     {
-        html.Append("<details class=\"coverage\" id=\"coverage\"><summary>").Append(E(CoverageLine(scan))).Append("</summary>");
+        var closed = scan.Closed.Count;
+        var full = scan.Closed.Count(c => c.Measured && !c.MeasuredInPart);
+        var inPart = scan.Closed.Count(c => c.Measured && c.MeasuredInPart && !c.ZeroInPart);
+        var unknown = scan.Closed.Count(c => !c.SizeKnown);
+        if (full == closed) { return "the service measured all of them."; }
+        if (unknown == closed && !measuring) { return "their size is unknown" + (scan.ServiceNote != null ? " (" + scan.ServiceNote + ")." : "."); }
+        var parts = new List<string>();
+        if (full > 0) { parts.Add(full.ToString(CultureInfo.InvariantCulture) + " in full"); }
+        if (inPart > 0) { parts.Add(inPart.ToString(CultureInfo.InvariantCulture) + " in part only (their size is at least what is shown)"); }
+        var said = parts.Count > 0 ? "the service measured " + string.Join(" and ", parts) + "; " : "";
+        return said + Words.Count(unknown, "folder") + (unknown == 1 ? " has" : " have") + " no known size" + (measuring ? " yet: the service was still measuring when this page was made." : ".");
+    }
+
+    private static void Coverage(StringBuilder html, DiskScan scan, bool measuring)
+    {
+        html.Append("<details class=\"coverage\" id=\"coverage\"><summary>").Append(E(CoverageLine(scan, measuring))).Append("</summary>");
         var lines = new List<string>
         {
             Words.Count(scan.Files, "file") + " in " + Words.Count(scan.FolderCount, "folder") + " read with your own rights.",
         };
-        var measured = scan.Closed.Count(c => c.Measured);
+        if (scan.CountedFiles > 0)
+        {
+            lines.Add(Words.Count(scan.CountedFiles, "more file") + " counted by the service in folders you cannot open: they are in the folders' numbers, never read, and not in Largest files or File types.");
+        }
         if (scan.Closed.Count > 0)
         {
             lines.Add(Words.Count(scan.Closed.Count, "folder") + " you cannot open, such as other people's profiles, are shown by name and size only, never with what is in them; "
-                + (measured == scan.Closed.Count ? "the service measured all of them." : measured == 0 ? "their size is unknown" + (scan.ServiceNote != null ? " (" + scan.ServiceNote + ")." : ".")
-                    : "the service measured " + measured.ToString(CultureInfo.InvariantCulture) + " of them."));
+                + MeasuredWords(scan, measuring));
         }
         if (scan.Links > 0) { lines.Add(Words.Count(scan.Links, "link") + " to other places were not followed, so nothing is counted twice."); }
         if (scan.PartialFolders > 0) { lines.Add(Words.Count(scan.PartialFolders, "folder") + " could be read in part only."); }
@@ -441,6 +478,7 @@ internal static class DiskReport
     /// <summary>The short note beside a folder that was not read in full; null for a folder that was.</summary>
     internal static string Note(DiskNode node) => node.Access switch
     {
+        DiskAccess.Closed when node.ZeroInPart => "size unknown, measured in part",
         DiskAccess.Closed when node.Measured && node.MeasuredInPart => "size only, in part",
         DiskAccess.Closed when node.Measured => "size only",
         DiskAccess.Closed => "no access, size unknown",

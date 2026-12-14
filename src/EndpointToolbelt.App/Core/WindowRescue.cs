@@ -263,6 +263,9 @@ public sealed class WindowRescueOutcome
     public bool AfterOnScreen { get; set; }
     public int? AfterMonitor { get; set; }
     public bool WasMinimized { get; set; }
+
+    /// <summary>Windows refused to bring the window to the front: it may still be behind other windows.</summary>
+    public bool FrontRefused { get; set; }
     public int Monitors { get; set; }
     public DateTime StartedUtc { get; set; }
     public DateTime EndedUtc { get; set; }
@@ -356,7 +359,7 @@ public static class WindowRescue
             outcome.AfterOnScreen = true;
             outcome.AfterMonitor = outcome.BeforeMonitor;
             // It may be behind other windows: the chosen one comes to the front, nothing else changes.
-            api.BringToFront(chosen.Handle);
+            outcome.FrontRefused = !api.BringToFront(chosen.Handle);
             return End(WindowRescueResult.AlreadyVisible);
         }
         // An app with higher rights: Windows would refuse; nothing is tried, so nothing changes.
@@ -412,22 +415,22 @@ public static class WindowRescue
     }
 
     /// <summary>The result in the run log and the history.</summary>
-    public static string Slug(WindowRescueResult result) => result switch
+    public static string Slug(WindowRescueResult result, bool frontRefused = false) => result switch
     {
         WindowRescueResult.MovedBack => "moved-back",
-        WindowRescueResult.AlreadyVisible => "already-visible",
+        WindowRescueResult.AlreadyVisible => frontRefused ? "already-visible-not-in-front" : "already-visible",
         WindowRescueResult.Closed => "closed",
         WindowRescueResult.CouldNotMove => "could-not-move",
         WindowRescueResult.RunsAsAdministrator => "runs-as-administrator",
         _ => "no-windows",
     };
 
-    /// <summary>The history code: 0 moved back, 1 could not move, 3 already visible, 4 closed, 5 runs as administrator, 6 no windows.</summary>
-    public static int Code(WindowRescueResult result) => result switch
+    /// <summary>The history code: 0 moved back, 1 could not move, 3 already visible, 4 closed, 5 runs as administrator, 6 no windows, 7 already visible but not brought to the front.</summary>
+    public static int Code(WindowRescueResult result, bool frontRefused = false) => result switch
     {
         WindowRescueResult.MovedBack => 0,
         WindowRescueResult.CouldNotMove => 1,
-        WindowRescueResult.AlreadyVisible => 3,
+        WindowRescueResult.AlreadyVisible => frontRefused ? 7 : 3,
         WindowRescueResult.Closed => 4,
         WindowRescueResult.RunsAsAdministrator => 5,
         _ => 6,
@@ -438,6 +441,7 @@ public static class WindowRescue
     {
         "moved-back" => "moved back",
         "already-visible" => "already on screen, nothing changed",
+        "already-visible-not-in-front" => "already on screen, not brought to the front",
         "closed" => "the window was closed meanwhile",
         "could-not-move" => "could not be moved",
         "runs-as-administrator" => "could not be moved: the app runs as administrator",
@@ -447,7 +451,7 @@ public static class WindowRescue
 
     /// <summary>"&lt;code&gt;|&lt;run ID&gt;|&lt;result&gt;", as the connection check writes its history.</summary>
     public static string HistoryResult(WindowRescueOutcome outcome, string runId)
-        => Code(outcome.Result).ToString(CultureInfo.InvariantCulture) + "|" + (string.IsNullOrEmpty(runId) ? "none" : runId) + "|" + Slug(outcome.Result);
+        => Code(outcome.Result, outcome.FrontRefused).ToString(CultureInfo.InvariantCulture) + "|" + (string.IsNullOrEmpty(runId) ? "none" : runId) + "|" + Slug(outcome.Result, outcome.FrontRefused);
 
     /// <summary>
     /// The run log line: the app's process name, the result, before and after (on screen, which
@@ -459,9 +463,10 @@ public static class WindowRescue
         return string.Format(CultureInfo.InvariantCulture,
             "WINDOW run={0} time={1:yyyy-MM-ddTHH:mm:ss.fffZ} ms={2} context=user-app app={3} result={4} before={5} before-monitor={6} after={7} after-monitor={8} minimized={9} monitors={10}",
             string.IsNullOrEmpty(runId) ? "none" : runId, outcome.StartedUtc, (int)Math.Max(0, (outcome.EndedUtc - outcome.StartedUtc).TotalMilliseconds),
-            string.IsNullOrEmpty(outcome.ProcessName) ? "none" : outcome.ProcessName.Replace(' ', '_'), Slug(outcome.Result),
+            string.IsNullOrEmpty(outcome.ProcessName) ? "none" : outcome.ProcessName.Replace(' ', '_'), Slug(outcome.Result, outcome.FrontRefused),
             outcome.BeforeOnScreen ? "on-screen" : "off-screen", Monitor(outcome.BeforeMonitor),
-            outcome.AfterOnScreen ? "on-screen" : "off-screen", Monitor(outcome.AfterMonitor), outcome.WasMinimized ? "yes" : "no", outcome.Monitors);
+            outcome.AfterOnScreen ? "on-screen" : "off-screen", Monitor(outcome.AfterMonitor), outcome.WasMinimized ? "yes" : "no", outcome.Monitors)
+            + (outcome.FrontRefused ? " front=refused" : "");
     }
 
     private const string KeyboardWay = "Click the app's button on the taskbar, then press Alt+Space, choose Move and use the arrow keys; or press Win+Shift+Left arrow or Right arrow. If that does not help, contact your IT support.";
@@ -480,6 +485,11 @@ public static class WindowRescue
                 return ("The " + app + " window is back on your screen.", Tone.Success,
                     ResultCard.From(FindingSeverity.Ok, "The " + app + " window is back on " + On(outcome.AfterMonitor), was + " It now fits the work area of " + On(outcome.AfterMonitor) + "; only this window was moved."));
             }
+            case WindowRescueResult.AlreadyVisible when outcome.FrontRefused:
+                return ("The " + app + " window was already on your screen, but Windows did not bring it to the front; it may still be behind other windows.", Tone.Neutral,
+                    ResultCard.From(FindingSeverity.Info, "The " + app + " window is on " + On(outcome.BeforeMonitor) + ", maybe behind other windows",
+                        "The whole window is on a current screen, so it was not moved. Windows refused to bring it to the front, so it may still be behind other windows.",
+                        "Click its button on the taskbar to bring it to the front."));
             case WindowRescueResult.AlreadyVisible:
                 return ("The " + app + " window was already on your screen; it is now in front.", Tone.Success,
                     ResultCard.From(FindingSeverity.Ok, "The " + app + " window was already on " + On(outcome.BeforeMonitor), "The whole window is on a current screen, so it was only brought to the front; it was not moved.",
