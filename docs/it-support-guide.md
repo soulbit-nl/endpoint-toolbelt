@@ -681,8 +681,8 @@ install folder, open it alone, without the main window (`EndpointToolbelt.exe /l
   (usually at the file's row; from an app's row or from a log that apps' rows also open, it can be
   the first row that opens the same log). Known limit: a file opened from a package is read up to its first 32 MB. A longer text
   file then shows only its start, without saying so, and a saved event log larger than 32 MB may
-  not open or may miss its later events (the four checks still read such an event log whole, up
-  to 200 MB). Unpack the file in File Explorer and open it on its own: a saved event log then
+  not open or may miss its later events (the four checks still unpack the event logs they use
+  whole, up to 200 MB, and read up to 50,000 events of each). Unpack the file in File Explorer and open it on its own: a saved event log then
   opens up to 200 MB, a text file in parts of 32 MB. The package is read in memory within limits (500 files and 400 MB together with the
   MDM diagnostics package inside it, 100 MB a file, 200 MB a saved event log, no file that unpacks
   to more than 100 times its size, no package that declares more than 2,000 files); a file whose
