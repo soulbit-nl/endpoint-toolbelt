@@ -32,7 +32,7 @@ notice raise the minor number; breaking changes raise the major number.
 - The log viewer lists the last 10 files you opened under Recent files, with one choice to clear them.
 - For IT support has a group of its own for the log viewer: Logs.
 - A bar above a merged timeline says how many logs it holds, with Back to tab.
-- A file opened from a package in the log viewer has a Back to package button, which returns to the file's row.
+- A file opened from a package in the log viewer has a Back to package button, which returns to the package's list.
 - The log viewer names each log for what writes it, such as Log (Intune Management Extension).
 
 ### Improved

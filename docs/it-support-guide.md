@@ -606,6 +606,7 @@ install folder, open it alone, without the main window (`EndpointToolbelt.exe /l
 - **Saved event logs.** An `.evtx` file shows one entry per event, in this PC's time zone, with
   its ID, its provider and its own fields under it. The fields are the evidence: the text Event
   Viewer renders needs the writer's message files, which another PC may not have. At most 200 MB
+  (one opened from a package: see the known limit under Packages)
   and 50,000 events are read.
 - **Packages.** A Toolbelt support package or an MDM diagnostics package (`mdmdiagnosticstool
   -zip`) opens with four checks first, each with the lines that prove it and a line that names
@@ -676,8 +677,13 @@ install folder, open it alone, without the main window (`EndpointToolbelt.exe /l
   diagnosis, such as an MDM diagnostics package, says so in one line. Below that are the
   package's files with their formats, and a note when `NotAdded.txt` names what the package could
   not add: Enter or a double-click opens one in the viewer (a file the package refused is listed
-  but not opened), and Back to package (Alt+B) or Backspace comes back to the file's row in the
-  package. The package is read in memory within limits (500 files and 400 MB together with the
+  but not opened), and Back to package (Alt+B) or Backspace comes back to the package's list
+  (usually at the file's row; from an app's row or from a log that apps' rows also open, it can be
+  the first row that opens the same log). Known limit: a file opened from a package is read up to its first 32 MB. A longer text
+  file then shows only its start, without saying so, and a saved event log larger than 32 MB may
+  not open or may miss its later events (the four checks still read such an event log whole, up
+  to 200 MB). Unpack the file in File Explorer and open it on its own: a saved event log then
+  opens up to 200 MB, a text file in parts of 32 MB. The package is read in memory within limits (500 files and 400 MB together with the
   MDM diagnostics package inside it, 100 MB a file, 200 MB a saved event log, no file that unpacks
   to more than 100 times its size, no package that declares more than 2,000 files); a file whose
   name climbs out of the package, names a stream, is a link or clashes with another file's name
