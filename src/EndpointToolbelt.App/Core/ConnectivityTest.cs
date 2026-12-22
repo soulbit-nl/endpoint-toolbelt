@@ -877,7 +877,7 @@ public static class ConnectivityTest
         switch (quick.Answer)
         {
             case TargetAnswer.Answered:
-                return (HealthStatus.Pass, host + " answered" + (best.Route switch { RouteKind.UserProxy => " through your proxy", RouteKind.MachineProxy => " through the machine proxy", _ => "" }) + " (HTTP " + Status(best) + ")");
+                return (HealthStatus.Pass, host + " answered" + (best.Route switch { RouteKind.UserProxy => " through your proxy", RouteKind.MachineProxy => " through the machine proxy", _ => "" }) + " (HTTP " + Status(best) + ": it is reachable)");
             case TargetAnswer.Inspected:
                 return (HealthStatus.Warn, host + " answered through a proxy that looks inside the secure connection");
             case TargetAnswer.AnsweredForUserOnly:

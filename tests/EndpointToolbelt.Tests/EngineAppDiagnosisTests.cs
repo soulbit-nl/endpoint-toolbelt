@@ -247,6 +247,47 @@ public class EngineAppDiagnosisTests : IDisposable
     }
 
     [Fact]
+    public void An_app_whose_script_was_refused_is_listed_with_attention_and_the_other_requirement_apps_keep_their_place()
+    {
+        // More apps that do not apply because of their requirement script than the list holds, one of them
+        // because PowerShell refused that script, next to an offered and an installed app.
+        string Report(string app)
+        {
+            var key = @"TEST\SideCarPolicies\StatusServiceReports\" + Device + "\\" + app;
+            _h.Registry.Put(key, "Status", "NotApplicable");
+            _h.Registry.Put(key, "ApplicabilityCode", "ScriptRequirementRuleNotMet");
+            return app;
+        }
+        for (var i = 0; i < DiagnoseAppsHandler.MaxApps + 20; i++)
+        {
+            var app = new Guid(i, 0, 0, new byte[8]).ToString();
+            AddApp(_h.Registry, Device, app, 1, intent: 3, state: null);
+            Report(app);
+        }
+        var refused = Report(new Guid(0x7FFFFFEF, 0, 0, new byte[8]).ToString());
+        AddApp(_h.Registry, Device, refused, 1, intent: 3, state: null);
+        var offered = new Guid(0x7FFFFFF0, 0, 0, new byte[8]).ToString();
+        var installed = new Guid(0x7FFFFFF1, 0, 0, new byte[8]).ToString();
+        AddApp(_h.Registry, Device, offered, 1, intent: 1, state: null, compliance: 2);
+        AddApp(_h.Registry, Device, installed, 1, intent: 3, state: 1000, compliance: 1);
+        var handler = new DiagnoseAppsHandler();
+        handler.Parts.Detections = (_, ids) =>
+        {
+            var runs = new ImeScriptRuns();
+            if (ids.Contains(refused)) { runs.Requirement[refused] = new ImeDetectionRun { AppId = refused, Revision = 1, ExitCode = 1, Refusal = "unsigned", Kind = ImeDetectionRun.RequirementKind }; }
+            return runs;
+        };
+
+        Assert.Equal(EngineExitCode.Success, handler.Run(_h.NewRun("diag0061", "DiagnoseApps")));
+
+        var apps = Apps();
+        Assert.Equal(DiagnoseAppsHandler.MaxApps, apps.Count);
+        Assert.Equal(new[] { refused, offered, installed }, apps.Take(3).Select(a => a.Str("app")));
+        Assert.Equal("unsigned", apps[0].Str("reqrefused"));
+        Assert.Equal("1 app need attention", Assert.Single(_h.Findings("DIAG-APPS-ATTENTION")).Str("title"));
+    }
+
+    [Fact]
     public void The_engine_log_names_only_the_apps_that_need_attention_or_are_offered_and_counts_the_rest()
     {
         Fixture();

@@ -207,7 +207,7 @@ public class AppWordingTests
         Assert.Contains("See the details", ResultPresenter.Final(Outcome(ToolbeltAction.FullReset, 5)).Status);
     }
 
-    private const string AppsPending = " Whether the failed apps install is not known yet: the IME retries them in the background, which can take a while, especially for large apps.";
+    private const string AppsPending = " Whether the failed apps are now installed or removed as assigned is not known yet: the IME retries them in the background, which can take a while, especially for large apps.";
 
     [Fact]
     public void Retry_texts_promise_nothing()
@@ -268,12 +268,12 @@ public class AppWordingTests
     public void Retry_says_done_only_when_the_apps_were_detected_and_the_checks_are_clean()
     {
         // Retry done, app still unknown: requested, not done (above). Apps detected again:
-        Assert.Equal(("Done. Every app that was retried is now detected, and the health checks are clean.", Tone.Success), ResultPresenter.RetryDone(0, 0, AppsAfterRetry.AllDetected));
-        Assert.Equal(("Every app that was retried is now detected, but 1 point needs checking in the health checks. See the list above.", Tone.Warning), ResultPresenter.RetryDone(0, 1, AppsAfterRetry.AllDetected));
+        Assert.Equal(("Done. Every app that was retried is now installed or removed as assigned, and the health checks are clean.", Tone.Success), ResultPresenter.RetryDone(0, 0, AppsAfterRetry.AllDetected));
+        Assert.Equal(("Every app that was retried is now installed or removed as assigned, but 1 point needs checking in the health checks. See the list above.", Tone.Warning), ResultPresenter.RetryDone(0, 1, AppsAfterRetry.AllDetected));
         Assert.Equal(Tone.Error, ResultPresenter.RetryDone(2, 0, AppsAfterRetry.AllDetected).Tone);
         // Apps that still fail are never a success, also with clean health checks.
-        Assert.Equal(("Retry requested, but apps still fail to install. Create a support package if this stays.", Tone.Warning), ResultPresenter.RetryDone(0, 0, AppsAfterRetry.SomeFailing));
-        Assert.Equal(("Retry requested, but apps still fail to install, and 1 problem remains in the health checks. Create a support package if this stays.", Tone.Error), ResultPresenter.RetryDone(1, 0, AppsAfterRetry.SomeFailing));
+        Assert.Equal(("Retry requested, but apps still fail. Create a support package if this stays.", Tone.Warning), ResultPresenter.RetryDone(0, 0, AppsAfterRetry.SomeFailing));
+        Assert.Equal(("Retry requested, but apps still fail, and 1 problem remains in the health checks. Create a support package if this stays.", Tone.Error), ResultPresenter.RetryDone(1, 0, AppsAfterRetry.SomeFailing));
     }
 
     [Fact]
@@ -363,9 +363,9 @@ public class AppWordingTests
             Assert.True(Enum.IsDefined(typeof(AppNextStep), finding.Next));
         }
         var none = new AppDiagnosis { Run = DiagnosisRunState.Finished, Present = true, Records = 4 };
-        Assert.Equal(("App diagnosis finished: no app needs attention. Nothing was changed.", Tone.Success), AppDecisions.Status(none));
+        Assert.Equal(("Check my apps finished: no app needs attention. Nothing was changed.", Tone.Success), AppDecisions.Status(none));
         Assert.Equal("No app needs attention", Assert.Single(none.Cards()).Title);
-        Assert.Equal("App diagnosis", ActionText.Name(ToolbeltAction.DiagnoseApps));
+        Assert.Equal("Check my apps", ActionText.Name(ToolbeltAction.DiagnoseApps));
     }
 }
 
@@ -401,7 +401,7 @@ public class AppHealthViewTests
         Assert.Contains("[OK     ] Join type (dsregcmd) ", report);
         Assert.DoesNotContain("Work account sign-in", report);
         // Without readouts the four device settings are not read yet; the report keeps their technical names.
-        Assert.Contains("[Warning] Compliance settings (local) Unknown: still being read", report);
+        Assert.Matches(@"\[Warning\] Compliance settings \(local\) +Unknown: still being read", report);
         Assert.Contains("[Warning] Time sync ", report);
         Assert.Equal("Unknown name", HealthChecks.ReportName("Unknown name"));
     }
@@ -439,7 +439,7 @@ public class AppHealthViewTests
         var generated = new DateTimeOffset(2026, 10, 15, 14, 0, 0, TimeSpan.FromHours(2));
         var status = new StatusInfo { ServiceVersion = "1.2.3", LastResultAction = ToolbeltAction.RepairWU, LastResultRunId = "run-7" };
         var report = DeviceReport.Build(new DeviceFacts(), null, new List<HealthResult>(), Array.Empty<string>(), generated, "1.2.3", status, zone);
-        Assert.Contains("Service   : available (version 1.2.3)", report);
+        Assert.Contains("Service   : Endpoint Toolbelt service available (version 1.2.3)", report);
         Assert.Contains("Time zone : local time, UTC+02:00 (" + zone.DaylightName + ")", report);
         Assert.Contains("Last run  : Repair Windows Update, finished (run ID run-7)", report);
         status.LastResultCode = ResultCode.Completed;
@@ -451,7 +451,7 @@ public class AppHealthViewTests
         Assert.Contains("Last run  : Repair Windows Update, interrupted (run ID run-7)",
             DeviceReport.Build(new DeviceFacts(), null, new List<HealthResult>(), Array.Empty<string>(), generated, "1.2.3", status, zone));
         var none = DeviceReport.Build(new DeviceFacts(), null, new List<HealthResult>(), Array.Empty<string>(), generated, "1.2.3", null, zone);
-        Assert.Contains("Service   : not available", none);
+        Assert.Contains("Service   : Endpoint Toolbelt service not available", none);
         Assert.DoesNotContain("Last run", none);
     }
 
@@ -620,7 +620,7 @@ public class AppHelperRuleTests
             new EngineRecord { Type = "finding", Severity = "INFO", Id = "MDM-SYNC-QUEUED", Title = "A sync is already queued by Windows; no new one was sent" },
         });
         Assert.Equal("2|8a2a9a11|info", ResultPresenter.HistoryResult(outcome));
-        Assert.EndsWith("Retry work apps and settings: completed (INFO) (2, reference 8a2a9a11)", RunWords.HistoryLine("2026-11-17 15:08:36 +01:00;user;RetryAppsAndPolicies;2|8a2a9a11|info"));
+        Assert.EndsWith("Retry work apps and settings: completed, with notes only (exit code 2, run ID 8a2a9a11)", RunWords.HistoryLine("2026-11-17 15:08:36 +01:00;user;RetryAppsAndPolicies;2|8a2a9a11|info"));
         // A warning keeps the words of exit 2; an older line (the number alone) too.
         var warned = new RunOutcome { Action = ToolbeltAction.RetryAppsAndPolicies, RunId = "8a2a9a12", Result = ResultCode.Completed, ExitCode = 2 }.With(new[] { new EngineRecord { Type = "finding", Severity = "WARNING", Id = "APPS-FAILED", Title = "Apps need attention" } });
         Assert.Equal("2", ResultPresenter.HistoryResult(warned));
@@ -643,7 +643,7 @@ public class AppHelperRuleTests
         };
         var outcome = new RunOutcome { Action = ToolbeltAction.RetryAppsAndPolicies, RunId = "8a2a9a13", Result = ResultCode.Completed, ExitCode = 0 }.With(records);
         Assert.Equal("0|8a2a9a13|info", ResultPresenter.HistoryResult(outcome));
-        Assert.EndsWith("Retry work apps and settings: completed (INFO) (0, reference 8a2a9a13)", RunWords.HistoryLine("2026-11-26 10:46:14 +01:00;user;RetryAppsAndPolicies;0|8a2a9a13|info"));
+        Assert.EndsWith("Retry work apps and settings: completed, with notes only (exit code 0, run ID 8a2a9a13)", RunWords.HistoryLine("2026-11-26 10:46:14 +01:00;user;RetryAppsAndPolicies;0|8a2a9a13|info"));
         Assert.StartsWith("RESULT: completed (INFO) (exit 0), 3 changes", RunWords.ResultLine(outcome, 3, false), StringComparison.Ordinal);
         var view = ResultPresenter.Final(outcome);
         Assert.Equal(Tone.Info, view.Tone);

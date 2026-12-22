@@ -158,6 +158,45 @@ public sealed class AppEvidence
     [DataMember(Name = "detectexit")] public string DetectExit { get; set; } = "";
     [DataMember(Name = "detectoutput")] public string DetectOutput { get; set; } = "";
 
+    /// <summary>Why Windows PowerShell refused the newest detection-script run: "unsigned", "disabled", "language" or "policy"; '' when it ran.</summary>
+    [DataMember(Name = "detectrefused")] public string DetectRefused { get; set; } = "";
+
+    /// <summary>"detection" when the IME's app log names the newest run as the detection script's; '' when it no longer covers it.</summary>
+    [DataMember(Name = "detectkind")] public string DetectKind { get; set; } = "";
+
+    /// <summary>"yes" when the app also has a requirement script and the logs no longer say which of the two the newest run was; '' otherwise.</summary>
+    [DataMember(Name = "detectmayreq")] public string DetectMayReq { get; set; } = "";
+
+    /// <summary>The newest run may have been the requirement script's: its exit code and output say nothing about the app being there.</summary>
+    public bool MayBeRequirement => DetectMayReq == "yes";
+
+    /// <summary>Why Windows PowerShell refused the newest run of this revision that the app log names as the requirement script's; '' when it ran or is not known.</summary>
+    [DataMember(Name = "reqrefused")] public string ReqRefused { get; set; } = "";
+
+    /// <summary>When that refused requirement run was, UTC ISO 8601; '' without one.</summary>
+    [DataMember(Name = "requtc")] public string ReqText { get; set; } = "";
+
+    /// <summary>"user" when the refused requirement script ran in the signed-in user's session (the requirement rule runs it with the user's credentials), "machine" in the system's; '' when not known.</summary>
+    [DataMember(Name = "reqsession")] public string ReqSession { get; set; } = "";
+
+    /// <summary>The requirement script of this revision never ran: PowerShell refused it, so Intune took the app as not meant for this device.</summary>
+    public bool RequirementRefused => ReqRefused is "unsigned" or "disabled" or "language" or "policy";
+
+    /// <summary>The newest detection run is known to be the detection script's (not its requirement script's).</summary>
+    public bool DetectionKnown => DetectKind == "detection";
+
+    /// <summary>The newest script run of this revision from the app's DetectionScripts file never ran: PowerShell refused it (the detection script, or the requirement script with the same file name).</summary>
+    public bool DetectionRefused => DetectRefused is "unsigned" or "disabled" or "language" or "policy"
+        && DetectRevision is int revision && Revision is int current && revision == current;
+
+    /// <summary>
+    /// The IME calls the app not applicable because of its requirement script, and PowerShell refused a
+    /// script of this revision: the requirement script, or a script the logs no longer name (the
+    /// requirement script uses the detection script's file name). A refused script always needs attention.
+    /// </summary>
+    public bool ScriptRefusedNotApplicable => RequirementRefused
+        || (DetectionRefused && AppDecisions.NotApplicableReason(State) == "ScriptRequirementRuleNotMet");
+
     /// <summary>How Intune deploys it: "win32" (or '' from an older service), "store" (WinGet, through the IME), "msi", "msix" or "office" (MDM, not the IME).</summary>
     [DataMember(Name = "kind")] public string Kind { get; set; } = "";
 
@@ -293,7 +332,9 @@ public sealed class AppEvidence
 
     /// <summary>The verdicts that need attention (the engine's order: the ones another attempt does not fix first).</summary>
     public bool NeedsAttention => Verdict is "PACKAGING" or "RESTART-FIRST" or "NOT-APPLICABLE" or "DEPENDENCY" or "RETRY-HELPS" or "UNKNOWN"
-        || (Download && Verdict is "IN-PROGRESS" or "PENDING");
+        || (Download && Verdict is "IN-PROGRESS" or "PENDING")
+        // The IME calls it not applicable, but only because PowerShell refused its requirement script.
+        || (ScriptRefusedNotApplicable && Verdict == "NO-ACTION");
 }
 
 /// <summary>
@@ -445,6 +486,9 @@ public sealed class AppDiagnosis
     /// <summary>The user's own apps could be read (an account Entra can match).</summary>
     public bool UserScope { get; set; } = true;
 
+    /// <summary>The remediations whose last run failed or still finds the issue (from the same run); 0 when none or not known.</summary>
+    public int RemediationsFailing { get; set; }
+
     public List<AppFinding> Apps { get; } = new();
 
     /// <summary>A finding about the diagnosis itself (service offline or too old, a run that did not finish); null when the apps were read.</summary>
@@ -494,7 +538,7 @@ public static class AppDecisions
     /// empty short list with only "Show all".
     /// </summary>
     public static string NothingNeedsAttention(int apps)
-        => apps > NothingNeedsAttentionListsUpTo ? "No app needs attention."
+        => apps > NothingNeedsAttentionListsUpTo || apps <= 0 ? "No app needs attention."
             : apps == 1 ? "No app needs attention. Your work app:" : "No app needs attention. Your " + apps.ToString(System.Globalization.CultureInfo.InvariantCulture) + " work apps:";
 
     /// <summary>Up to this many apps the page lists them all when none needs attention; above it, Show all.</summary>
@@ -508,6 +552,40 @@ public static class AppDecisions
     public static bool InShortList(AppFinding app)
         => app != null && app.Case != AppCase.NoLongerAssigned && (app.NeedsAttention || app.Remedy != null
             || (app.Observation == AppObservation.AwaitingEvidence && app.Case != AppCase.Offered));
+
+    /// <summary>
+    /// An app Intune no longer assigns (still on the device, nothing to do) is listed in a group of its
+    /// own at the bottom of the list, collapsed until opened, and is not counted among the work apps.
+    /// A search lists it with the other matches; the report, the support package and Copy details for
+    /// IT keep every app as it is.
+    /// </summary>
+    public static bool InNoLongerAssignedGroup(AppFinding app) => app?.Case == AppCase.NoLongerAssigned;
+
+    /// <summary>The header of that group: "No longer assigned (3)".</summary>
+    public static string NoLongerAssignedGroup(int apps)
+        => "No longer assigned (" + apps.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")";
+
+    /// <summary>
+    /// Whether an app's row in a list shows the start of its ID: only when another row of that same list
+    /// has its name. An app whose namesake is no longer assigned shows its name alone among the work
+    /// apps; in the group of apps no longer assigned every such record keeps its ID, so IT support can
+    /// tell the old record from the one in use.
+    /// </summary>
+    public static bool ShowIdInList(AppFinding app, IEnumerable<AppFinding> list)
+        => app?.SameNameAsAnother == true && (InNoLongerAssignedGroup(app) || (list ?? Enumerable.Empty<AppFinding>()).Any(o => o?.App != null && !ReferenceEquals(o, app)
+            && StringComparer.CurrentCultureIgnoreCase.Equals((o.App.Name ?? "").Trim(), (app.App.Name ?? "").Trim())
+            && !string.Equals(o.App.AppId ?? "", app.App.AppId ?? "", StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>
+    /// The full list split in two, each in list order (by name, then scope): the apps still assigned,
+    /// and those no longer assigned for the group at the bottom.
+    /// </summary>
+    public static (List<AppFinding> Assigned, List<AppFinding> NoLongerAssigned) ListGroups(IEnumerable<AppFinding> apps)
+    {
+        var ordered = (apps ?? Enumerable.Empty<AppFinding>()).Where(a => a?.App != null)
+            .OrderBy(a => a.App.Label, StringComparer.CurrentCultureIgnoreCase).ThenBy(a => a.App.Scope, StringComparer.Ordinal).ToList();
+        return (ordered.Where(a => !InNoLongerAssignedGroup(a)).ToList(), ordered.Where(InNoLongerAssignedGroup).ToList());
+    }
 
     /// <summary>
     /// The apps whose name (or ID) holds every word of the query, in their list order, over all apps
@@ -531,7 +609,7 @@ public static class AppDecisions
     internal const string NoLongerInstalled = "recorded as installed; Windows Installer no longer has it";
 
     /// <summary>Said before Retry work apps and settings is offered for one app: it is not only for that app.</summary>
-    public const string RetryCaveat = "Retry work apps and settings is not only for this app: it restarts the Intune Management Extension, makes it try every failed app again and asks Intune to apply all policies again.";
+    public const string RetryCaveat = "Retry work apps and settings is for all your work apps, not only this one: it restarts the app installer, tries every failed app again and asks Intune to apply all policies again. Nothing is removed, except an app your IT support assigned for removal whose removal failed: that is tried again too.";
 
     public const string NotDetectedCode = "0x87D1041C";
 
@@ -561,6 +639,7 @@ public static class AppDecisions
             diagnosis.Listed = close.Closing.Listed;
             diagnosis.OtherScopes = close.Closing.OtherScopes;
             diagnosis.UserScope = close.Closing.UserScope;
+            diagnosis.RemediationsFailing = close.Closing.RemediationsFailing;
         }
 
         if (outcome.InProgress)
@@ -681,6 +760,42 @@ public static class AppDecisions
     public static string CodeWords(string code)
         => InstallerExitCode(code) is int exit ? "exit code " + exit.ToString(CultureInfo.InvariantCulture) : "error " + code;
 
+    /// <summary>
+    /// "exit code 1603: fatal error during installation" for an exit code every installer shares, else
+    /// <see cref="CodeWords"/>. A code of the installer's own gets no meaning.
+    /// </summary>
+    public static string ExitWords(string code)
+    {
+        var words = CodeWords(code);
+        if (InstallerExitCode(code) is not int exit || Array.IndexOf(SharedExitCodes, exit) < 0 || EndpointToolbelt.Platform.CodeKnowledge.Get(code.Trim()) is not { } entry) { return words; }
+        // The table's name repeats the number ("MSI 1603, fatal error during installation"); only its words follow it here.
+        var comma = entry.Name.IndexOf(", ", StringComparison.Ordinal);
+        return comma < 0 ? words : words + ": " + entry.Name.Substring(comma + 2);
+    }
+
+    private static readonly int[] SharedExitCodes = { 1602, 1603, 1618, 1619, 1625, 1638, 1641, 3010 };
+
+    /// <summary>Why an app failed, in a few words with its code, for its row in the list; '' for an app that did not fail.</summary>
+    public static string ShortReason(AppFinding finding)
+    {
+        if (finding?.App == null || finding.Observation != AppObservation.Failed || finding.AfterRemedy is PostCheckState.Detected) { return ""; }
+        var code = string.IsNullOrWhiteSpace(finding.App.Code) ? "" : finding.App.Code.Trim();
+        return finding.Case switch
+        {
+            // A blocked requirement or detection script is said as such, also where the app counts as installed but not recognized.
+            _ when (finding.Case is AppCase.RequirementsNotMet or AppCase.NotApplicable && finding.App.ScriptRefusedNotApplicable)
+                || (finding.Case is AppCase.InstalledNotDetected or AppCase.NotDetectedByIntune && finding.App.DetectionRefused) => "A script of this app was blocked",
+            AppCase.InstalledNotDetected => "Installed, but not detected (" + (code.Length > 0 ? code : NotDetectedCode) + ")",
+            AppCase.DownloadError => "The download did not work" + (code.Length > 0 ? " (" + code + ")" : ""),
+            AppCase.DependencyBlocked => "Waits for another app",
+            AppCase.NotDetectedByIntune => "Installed, but not detected" + (code.Length > 0 ? " (" + code + ")" : ""),
+            AppCase.NotApplicable or AppCase.RequirementsNotMet => "Not meant for this device",
+            _ when finding.Case == AppCase.RemovalFailed || finding.App.Intent == "uninstall" => code.Length == 0 ? "The removal failed" : "The removal failed: " + ExitWords(code),
+            AppCase.InstallFailed or AppCase.AvailableFailed or AppCase.RetryPlanned => code.Length == 0 ? "The install failed" : "The install failed: " + ExitWords(code),
+            _ => code.Length == 0 ? "It did not work" : "It did not work: " + ExitWords(code),
+        };
+    }
+
     /// <summary>The plain sentence for a code in PSAppDeployToolkit's range; '' for any other code. No meaning per code is given.</summary>
     public static string PsadtSentence(string code)
         => InstallerExitCode(code) is int exit && exit >= PsadtFirst && exit <= PsadtLast
@@ -716,7 +831,7 @@ public static class AppDecisions
     /// </summary>
     public static string InstallerStoppedText(int seconds)
         => "The installer ended with success within " + Words.Count(Math.Max(seconds, 1), "second") + ", and nothing the app's detection rules look for exists on this device, "
-            + "not even the folder or key they look in. Trying again repeats exactly that; the packaging team should check that the package and its install command are complete.";
+            + "not even the folder or key they look in. Trying again gives the same result; your IT support must check that the app's package and its install command are complete.";
 
     /// <summary>The start of the engine's reason when the IME logs hold no rule list of the app.</summary>
     internal const string NoPolicyList = "no policy list of this app";
@@ -728,6 +843,59 @@ public static class AppDecisions
     /// The detection rules of an app that installed but is not detected: the failing ones as evidence
     /// (on the card and in Copy details for IT), all of them for IT support; or why they could not be checked.
     /// </summary>
+    /// <summary>
+    /// A script of the app never ran because PowerShell refused it: that is the cause, in the title,
+    /// the explanation and IT's step, instead of a detection rule that "does not find" the app. The IME
+    /// runs the requirement script from the detection script's file name and its agent log does not
+    /// say which one ran, so the card names both.
+    /// </summary>
+    private static void RefusedDetection(AppFinding f, AppEvidence app, string name)
+    {
+        var script = app.DetectionKnown ? DetectionScript : EitherScript;
+        f.Title = name + (app.DetectionKnown ? ": the detection script was blocked" : ": a script of this app was blocked");
+        f.Text = RefusalExplanation(app.DetectRefused, script);
+        f.NextText = "Copy details for IT and send it to your IT support. Do not retry: it gives the same result.";
+        f.Support = RefusalSupport(app.DetectRefused, script);
+        // A retry repeats the refusal, and the cause is known: no retry caveat, no open question.
+        f.Caveat = "";
+        f.Uncertainty = "";
+    }
+
+    /// <summary>
+    /// The app's requirement script never ran because PowerShell refused it, and Intune counts that as a
+    /// requirement not met: the app is not "not meant for this device", its script was blocked.
+    /// </summary>
+    private static void RefusedRequirement(AppFinding f, AppEvidence app, string name, TimeZoneInfo zone)
+    {
+        // The requirement script when the app log named it; else the run the logs no longer name, or a refused detection script.
+        var refusal = app.RequirementRefused ? app.ReqRefused : app.DetectRefused;
+        var script = app.RequirementRefused ? RequirementScript : app.DetectionKnown ? DetectionScript : EitherScript;
+        var title = script == RequirementScript ? ": the requirement script was blocked" : script == DetectionScript ? ": the detection script was blocked" : ": a script of this app was blocked";
+        var label = script == RequirementScript ? "Last requirement script run: " : script == DetectionScript ? "Last detection run: " : "Last script run (detection or requirement): ";
+        var at = TimeText.ParseUtc(app.RequirementRefused ? app.ReqText : app.DetectText);
+        // A blocked script is a failure, not an app that does not apply: its pill says so.
+        var inUserSession = app.RequirementRefused && app.ReqSession == "user";
+        Set(f, AppCase.RequirementsNotMet, AppObservation.Failed, FindingSeverity.Warning, AppNextStep.CopyForIt,
+            name + title,
+            RefusalExplanation(refusal, script) + (inUserSession ? UserSessionText : ""),
+            "Copy details for IT and send it to your IT support. Do not retry: it gives the same result.",
+            RefusalSupport(refusal, script) + (inUserSession ? UserSessionSupport : ""));
+        f.Record = "IME record: " + app.State + "."
+            + (at is DateTime when ? " " + label + When(when, zone) + ", refused by Windows PowerShell (" + RefusalWords(refusal) + ")." : "");
+        f.Caveat = "";
+        f.Uncertainty = "";
+    }
+
+    /// <summary>Where the refused requirement script ran, when the app log says it was the signed-in user's session.</summary>
+    public const string UserSessionText = " It ran in the signed-in user's session, not as the system.";
+
+    /// <summary>The two ways out for a requirement script refused in the user's session.</summary>
+    public const string UserSessionSupport = " The app's requirement rule runs the script with the signed-in user's credentials (Run this script using the logged on credentials). Scripts in the user's session follow the execution policy that Group Policy sets for users or for the machine, which -ExecutionPolicy Bypass does not override. Sign the script, or run it as the system by turning that option off, only if the script needs nothing of the user (such as HKCU or the user profile).";
+
+    private const string DetectionScript = "detection";
+    private const string RequirementScript = "requirement";
+    private const string EitherScript = "";
+
     private static void RuleEvidence(AppFinding f, AppEvidence app, TimeZoneInfo zone)
     {
         var lines = app.RuleLines;
@@ -776,7 +944,7 @@ public static class AppDecisions
         var name = app.Label;
         // An installer's exit code inside the IME's code is said as such ("exit code 60008, 0x8007EA68").
         var code = string.IsNullOrEmpty(app.Code) ? ""
-            : InstallerExitCode(app.Code) is int exitCode ? " (exit code " + exitCode.ToString(CultureInfo.InvariantCulture) + ", " + app.Code + ")"
+            : InstallerExitCode(app.Code) is int exitCode ? " (" + ExitWords(app.Code) + ", " + app.Code + ")"
             : " (error " + app.Code + ")";
         // The IME log's newest attempt ("started, no step recorded yet") is a fact for Show technical details, not the story.
         var attempt = "";
@@ -797,10 +965,11 @@ public static class AppDecisions
                 Set(f, AppCase.InstalledNotDetected, AppObservation.Failed, FindingSeverity.Error, AppNextStep.CopyForIt,
                     name + ": installed, but not detected",
                     app.QuickStop is int seconds && seconds >= 0 ? InstallerStoppedText(seconds) :
-                    "The installer finished, but the detection rule Intune uses for this app does not find it, so the install counts as failed. Trying again repeats exactly that; the packaging team must check the package and its detection rule.",
+                    "The installer finished, but Intune does not recognize the app afterwards, so the install counts as failed (error " + (app.Code.Length > 0 ? app.Code : NotDetectedCode) + "). Trying again gives the same result; your IT support must correct how this app is recognized (its detection rule).",
                     "Copy details for IT and send it to your IT support. Do not retry: it gives the same result.",
                     "Check the app's package and its detection rule against what the installer installs (" + (app.Code.Length > 0 ? app.Code : NotDetectedCode) + ").");
                 RuleEvidence(f, app, zone);
+                if (app.DetectionRefused) { RefusedDetection(f, app, name); }
                 break;
             case "RETRY-HELPS" when app.Intent == "available":
                 Set(f, AppCase.AvailableFailed, AppObservation.Failed, FindingSeverity.Warning, AppNextStep.OpenCompanyPortal,
@@ -865,12 +1034,24 @@ public static class AppDecisions
                     "Copy details for IT and send it to your IT support.",
                     "Check the dependencies of this app in Intune and why the first of them does not install.");
                 break;
+            case "NOT-APPLICABLE" when app.ScriptRefusedNotApplicable:
+                RefusedRequirement(f, app, name, zone);
+                break;
             case "NOT-APPLICABLE":
                 Set(f, AppCase.RequirementsNotMet, AppObservation.Failed, FindingSeverity.Info, AppNextStep.CopyForIt,
                     name + ": does not apply to this device",
                     "Its requirement rules or dependencies keep it off this device (" + app.State + "). That is not a fault on this device, and nothing here changes it. Whether it should apply is for your IT support to decide.",
                     "If you need this app, copy details for IT and send it to your IT support.",
                     "Check the requirement rules and the assignment of this app in Intune.");
+                break;
+            case "UNKNOWN" when IsUndocumentedIntuneCode(app.Code):
+                // A failure with a code Microsoft does not describe: said plainly, with the code as the evidence,
+                // and handed to IT; no retry is offered, because nothing says one helps.
+                Set(f, AppCase.UnknownState, AppObservation.Failed, FindingSeverity.Warning, AppNextStep.CopyForIt,
+                    name + (app.Intent == "uninstall" ? ": the removal failed" : ": the install failed"),
+                    "Intune reported an error that Microsoft does not describe (" + app.Code.Trim() + "), so its meaning is not known." + attempt,
+                    "Copy details for IT and send it to your IT support.",
+                    "Microsoft documents no meaning for this code. The IME logs in a support package show what happened before it.");
                 break;
             case "UNKNOWN":
                 Set(f, AppCase.UnknownState, AppObservation.Unknown, FindingSeverity.Warning, AppNextStep.CopyForIt,
@@ -902,6 +1083,11 @@ public static class AppDecisions
                     "", "");
                 break;
             default:
+                if (NotApplicableReason(app.State) is not null && app.ScriptRefusedNotApplicable)
+                {
+                    RefusedRequirement(f, app, name, zone);
+                    break;
+                }
                 if (NotApplicableReason(app.State) is string requirement)
                 {
                     // The IME says the app does not apply here: said plainly, the raw code only
@@ -967,7 +1153,12 @@ public static class AppDecisions
             }
         }
 
-        if (ProvenNotDetected(app))
+        if (ProvenNotDetected(app) && app.DetectionRefused)
+        {
+            Set(f, AppCase.NotDetectedByIntune, AppObservation.Failed, FindingSeverity.Warning, AppNextStep.CopyForIt, "", "", "", "");
+            RefusedDetection(f, app, name);
+        }
+        else if (ProvenNotDetected(app))
         {
             // Only on proof: an install of this revision finished with success and a detection
             // run after it still says the app is not there.
@@ -1494,16 +1685,69 @@ public static class AppDecisions
     public static string AttemptLine(AppEvidence app)
         => string.IsNullOrEmpty(app?.Attempt) ? "" : "Newest attempt in the IME log: " + app.Attempt + ".";
 
-    /// <summary>"Last detection run: 11 Nov 10:12, 64-bit, exit code 1, no output."; '' without a run.</summary>
+    /// <summary>"Last detection run: 11 Nov 10:12, 64-bit, exit code 1, no output." ("Last script run (detection or requirement)" when the IME logs no longer say which); '' without a run.</summary>
     public static string DetectionFacts(AppEvidence app, TimeZoneInfo zone = null)
     {
         if (app?.DetectUtc is not DateTime at) { return ""; }
         var parts = new List<string> { When(at, zone) };
         if (app.DetectBits is "64" or "32") { parts.Add(app.DetectBits + "-bit"); }
+        if (app.DetectionRefused) { parts.Add("refused by Windows PowerShell (" + RefusalWords(app.DetectRefused) + (app.DetectionKnown ? ")" : "; detection or requirement script)")); }
         if (!string.IsNullOrEmpty(app.DetectExit)) { parts.Add("exit code " + app.DetectExit); }
         if (app.DetectOutput == "yes") { parts.Add("with output"); }
         else if (app.DetectOutput == "no") { parts.Add("no output"); }
-        return "Last detection run: " + string.Join(", ", parts) + ".";
+        // The IME runs the requirement script from the same file name; only its app log says which ran, for its newest runs.
+        return (app.DetectionKnown ? "Last detection run: " : "Last script run (detection or requirement): ") + string.Join(", ", parts) + ".";
+    }
+
+    /// <summary>The refusal's reason in a few words: "script not signed", "scripts disabled", "ConstrainedLanguage mode" or "security policy".</summary>
+    public static string RefusalWords(string refusal) => refusal switch
+    {
+        "unsigned" => "script not signed",
+        "disabled" => "scripts disabled",
+        "language" => "ConstrainedLanguage mode",
+        _ => "security policy",
+    };
+
+    /// <summary>"the app's detection script", "the app's requirement script" or "the app's detection or requirement script".</summary>
+    private static string ScriptName(string script) => script switch
+    {
+        DetectionScript => "the app's detection script",
+        RequirementScript => "the app's requirement script",
+        _ => "the app's detection or requirement script",
+    };
+
+    /// <summary>What IT checks so the script runs, per refusal reason: only what the error itself shows.</summary>
+    public static string RefusalSupport(string refusal, string script = EitherScript)
+    {
+        var which = ScriptName(script);
+        var unknown = script.Length == 0 ? " (the IME logs no longer say which)" : "";
+        return refusal switch
+        {
+            "unsigned" => "PowerShell's error says " + which + unknown + " is not digitally signed and this device runs only signed scripts. Sign it with a code-signing certificate this device trusts, or check which PowerShell execution policy applies here (Get-ExecutionPolicy -List).",
+            "disabled" => "PowerShell's error says running scripts is disabled on this device, for " + which + unknown + ". Check which PowerShell execution policy applies here (Get-ExecutionPolicy -List).",
+            "language" => "PowerShell's error says " + which + unknown + " ran in ConstrainedLanguage mode. Check what puts PowerShell in that mode on this device (application control, or the system's lockdown policy), and sign or allow the script there.",
+            _ => "PowerShell's error says a security policy stopped " + which + unknown + " before it ran. Check the PowerShell execution policy and the application control on this device.",
+        };
+    }
+
+    /// <summary>"Windows PowerShell refused to run the app's detection script: the script is not signed, ..." for the explanation.</summary>
+    public static string RefusalExplanation(string refusal, string script = EitherScript)
+    {
+        var why = refusal switch
+        {
+            "unsigned" => "the script is not signed, and a policy on this device runs only signed scripts.",
+            "disabled" => "running scripts is disabled on this device.",
+            "language" => "it ran in ConstrainedLanguage mode and could not finish.",
+            _ => "a security policy on this device blocked it.",
+        };
+        var effect = script switch
+        {
+            DetectionScript => " So Intune cannot see whether the app is installed and counts it as not detected.",
+            RequirementScript => " Intune counts that as a requirement that is not met, so it treats the app as not meant for this device, whether it is or not.",
+            _ => " Until it runs, Intune cannot tell whether the app is installed or meant for this device.",
+        };
+        var which = script.Length == 0 ? "a script of this app (its detection script or its requirement script)" : ScriptName(script);
+        return "Windows PowerShell refused to run " + which + ": " + why + effect + " Trying again gives the same result until IT changes the script or the policy.";
     }
 
     /// <summary>
@@ -1516,6 +1760,7 @@ public static class AppDecisions
         if (app == null || app.Verdict is "PACKAGING" or "OK" || app.Intent == "uninstall") { return false; }
         if (app.InstallOkUtc is not DateTime installed || app.DetectUtc is not DateTime detected || detected <= installed) { return false; }
         if (app.DetectRevision is not int revision || app.Revision is not int current || revision != current) { return false; }
+        if (app.MayBeRequirement) { return false; }
         return (!string.IsNullOrEmpty(app.DetectExit) && app.DetectExit != "0") || app.DetectOutput == "no";
     }
 
@@ -1638,7 +1883,7 @@ public static class AppDecisions
     public static string Word(AppObservation observation) => observation switch
     {
         AppObservation.AwaitingEvidence => "Awaiting evidence",
-        AppObservation.Detected => "Detected",
+        AppObservation.Detected => "Installed",
         AppObservation.Failed => "Failed",
         AppObservation.NotApplicable => "Not applicable",
         AppObservation.NotInstalledAsAssigned => "Not installed (as assigned)",
@@ -1656,6 +1901,8 @@ public static class AppDecisions
     public static string Word(AppFinding finding)
         => finding?.Observation == AppObservation.NoLongerAssigned ? NoLongerAssignedWord(finding.App)
             : finding?.Case == AppCase.Offered && finding.Observation == AppObservation.AwaitingEvidence ? AvailableNotInstalledWord
+            // An app assigned for removal and found gone is removed, not installed.
+            : finding?.Observation == AppObservation.Detected && finding.App?.Intent == "uninstall" ? "Removed"
             : Word(finding?.Observation ?? AppObservation.Unknown);
 
     /// <summary>The run's state in words, with the time of the reading in the user's zone.</summary>
@@ -1693,7 +1940,7 @@ public static class AppDecisions
         if (diagnosis == null || diagnosis.Run == DiagnosisRunState.NotRun) { return RunLine(diagnosis, zone); }
         var when = diagnosis.CapturedUtc is DateTime utc ? ToolRuns.ClockTime(utc, zone, nowUtc) : "";
         // ClockTime is "14:03" today; another day has its day first ("yesterday 14:03").
-        var at = when.Length == 0 ? "" : when.IndexOf(' ') < 0 ? " at " + when : " " + when;
+        var at = when.Length == 0 ? "" : when.IndexOf(' ') < 0 ? " today at " + when : " " + when;
         return diagnosis.Run switch
         {
             DiagnosisRunState.Running => "Checking your apps...",
@@ -1721,15 +1968,15 @@ public static class AppDecisions
     /// <param name="switchedOff">The tools the organization switched off (a step that would press one asks nothing of the user).</param>
     public static (string Text, Tone Tone) Status(AppDiagnosis diagnosis, IEnumerable<string> switchedOff = null)
     {
-        if (diagnosis.Problem != null) { return ("App diagnosis: " + diagnosis.Problem.Title + ".", Tone.Warning); }
+        if (diagnosis.Problem != null) { return ("Check my apps: " + diagnosis.Problem.Title + ".", Tone.Warning); }
         if (diagnosis.Run == DiagnosisRunState.Running) { return ("Checking the apps on this device (read-only)...", Tone.Neutral); }
         var attention = diagnosis.Attention.ToList();
         if (attention.Count == 0)
         {
-            return (diagnosis.Present ? "App diagnosis finished: no app needs attention. Nothing was changed." : "App diagnosis finished: this device has no Win32 app state yet. Nothing was changed.", Tone.Success);
+            return (diagnosis.Present ? "Check my apps finished: no app needs attention. Nothing was changed." : "Check my apps finished: this device has no Win32 app state yet. Nothing was changed.", Tone.Success);
         }
         if (!HomeSummary.AnyUserMustAct(diagnosis, switchedOff)) { return (CalmText(attention) + " Nothing was changed.", Tone.Neutral); }
-        return ("App diagnosis finished: " + Words.Count(attention.Count, "app") + (attention.Count == 1 ? " needs" : " need") + " attention. Nothing was changed.", Tone.Warning);
+        return ("Check my apps finished: " + Words.Count(attention.Count, "app") + (attention.Count == 1 ? " needs" : " need") + " attention. Nothing was changed.", Tone.Warning);
     }
 
     /// <summary>

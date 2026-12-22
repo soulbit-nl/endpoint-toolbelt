@@ -375,7 +375,7 @@ public static class ToolRuns
 
     private static string RowLine(ToolInfo tool, ToolRun run, Func<ToolRun, string> when)
     {
-        if (tool.OpensOnly) { return "Opens a folder"; }
+        if (tool.OpensOnly) { return "Opens a window"; }
         if (run == null) { return ""; }
         // "Nothing to repair" is a good result: the row says OK, as for every good result.
         var word = !string.IsNullOrEmpty(run.Outcome) && !run.Outcome.Equals("Nothing to repair", StringComparison.OrdinalIgnoreCase) ? run.Outcome : Word(run.Result);

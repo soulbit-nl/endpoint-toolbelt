@@ -83,6 +83,13 @@
           <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="Endpoint Toolbelt"
                     Description="Self-service repair for Intune-managed Windows devices"
                     WorkingDirectory="InstallFolder" Icon="ProductIcon" Advertise="no" />
+          <!-- The log viewer alone, next to the app in Start and in the install folder. -->
+          <Shortcut Id="LogViewerStartMenuShortcut" Directory="ProgramMenuFolder" Name="Endpoint Toolbelt Log Viewer"
+                    Description="Reads Intune Management Extension, Configuration Manager and other log files"
+                    Arguments="/logviewer" WorkingDirectory="InstallFolder" Icon="ProductIcon" Advertise="no" />
+          <Shortcut Id="LogViewerFolderShortcut" Directory="InstallFolder" Name="Log Viewer"
+                    Description="Reads Intune Management Extension, Configuration Manager and other log files"
+                    Arguments="/logviewer" WorkingDirectory="InstallFolder" Icon="ProductIcon" Advertise="no" />
         </File>
       </Component>
       <Component Id="AppConfigFile" Bitness="always64">
@@ -158,6 +165,30 @@
       </Component>
     </ComponentGroup>
 
+    <!-- The log viewer in "Open with" for .log files (and .lo_, a log Configuration Manager rolled over).
+         It never takes the default program: the user, or the organization's default app associations,
+         choose it. The app opens the file in the log viewer alone, as the signed-in user. The path is
+         written from the folder, not the file, so the registry stays in its own component. -->
+    <ComponentGroup Id="LogFileOpenWith" Directory="InstallFolder">
+      <Component Id="LogFileProgId" Bitness="always64">
+        <RegistryKey Root="HKLM" Key="SOFTWARE\Classes\EndpointToolbelt.LogFile" ForceDeleteOnUninstall="yes">
+          <RegistryValue Type="string" Value="Log file" KeyPath="yes" />
+          <RegistryValue Name="FriendlyTypeName" Type="string" Value="Log file" />
+          <RegistryKey Key="DefaultIcon">
+            <RegistryValue Type="string" Value="&quot;[InstallFolder]EndpointToolbelt.exe&quot;,0" />
+          </RegistryKey>
+          <RegistryKey Key="shell\open">
+            <RegistryValue Name="FriendlyAppName" Type="string" Value="Endpoint Toolbelt log viewer" />
+            <RegistryKey Key="command">
+              <RegistryValue Type="string" Value="&quot;[InstallFolder]EndpointToolbelt.exe&quot; &quot;%1&quot;" />
+            </RegistryKey>
+          </RegistryKey>
+        </RegistryKey>
+        <RegistryValue Root="HKLM" Key="SOFTWARE\Classes\.log\OpenWithProgids" Name="EndpointToolbelt.LogFile" Type="string" Value="" />
+        <RegistryValue Root="HKLM" Key="SOFTWARE\Classes\.lo_\OpenWithProgids" Name="EndpointToolbelt.LogFile" Type="string" Value="" />
+      </Component>
+    </ComponentGroup>
+
     <!-- Uninstall only (not an upgrade, not a repair): the service removes its SYSTEM-only working
          folder, the State key and the then empty root. Deferred and not impersonated (SYSTEM),
          after the service is gone and the Config values are removed, before the files go. Its
@@ -187,6 +218,7 @@
       <ComponentGroupRef Id="RegistryKeys" />
       <ComponentGroupRef Id="Configuration" />
       <ComponentGroupRef Id="EventLog" />
+      <ComponentGroupRef Id="LogFileOpenWith" />
     </Feature>
   </Package>
 </Wix>

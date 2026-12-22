@@ -416,7 +416,7 @@ public class RunningListWindowTests
             // Its rows say what runs and how it stands, to a screen reader too; an ended run offers its result.
             var ended = list.Entries[2];
             Assert.Equal("Show result", ended.ButtonText);
-            Assert.Equal("Show the result of App diagnosis", ended.ButtonName);
+            Assert.Equal("Show the result of Check my apps", ended.ButtonName);
             Assert.StartsWith("Repair Windows Update: running, 12 min", list.Entries[0].AutomationName, StringComparison.Ordinal);
             // The runs that go on count for the buttons; the one that ended does not.
             Assert.Equal(new[] { ToolbeltAction.RepairWU, ToolbeltAction.CheckDefenderBlocks }, Buttons(window).OwnRuns);
@@ -457,6 +457,7 @@ public class RunningListWindowTests
         public int StatusCalls;
         public readonly List<string> Asked = new();
         public readonly Dictionary<string, ToolbeltAction> Actions = new();
+        public readonly Dictionary<string, int> Exits = new();
 
         public ServiceGateway Gateway()
         {
@@ -488,10 +489,11 @@ public class RunningListWindowTests
                     var runId = _request.RunId;
                     _service.Asked.Add(runId);
                     var action = _service.Actions.TryGetValue(runId ?? "", out var known) ? known : ToolbeltAction.SyncClock;
+                    var exit = _service.Exits.TryGetValue(runId ?? "", out var code) ? code : EngineExitCode.Success;
                     return new Response
                     {
                         Type = ResponseType.LastResult, Result = ResultCode.Completed,
-                        LastResult = new LastResultInfo { Action = action, RunId = runId, Result = ResultCode.Completed, ExitCode = EngineExitCode.Success },
+                        LastResult = new LastResultInfo { Action = action, RunId = runId, Result = ResultCode.Completed, ExitCode = exit },
                     };
                 }
             }
@@ -540,7 +542,7 @@ public class RunningListWindowTests
     }
 
     [Fact]
-    public void A_reopened_window_offers_the_runs_that_ended_unseen_including_a_repair_that_was_not_the_last()
+    public void A_reopened_window_offers_the_newest_unseen_result_of_each_tool_that_asks_for_a_look()
     {
         MainWindowPagesTests.OnSta(() =>
         {
@@ -550,31 +552,73 @@ public class RunningListWindowTests
             var settings = (AppSettings)MainWindowPagesTests.Field(window, "_settings");
             settings.See("seen-sync");
             gateway.Actions["unseen-check"] = ToolbeltAction.CheckDefenderBlocks;
+            gateway.Exits["unseen-check"] = EngineExitCode.Warnings;
+            gateway.Actions["older-check"] = ToolbeltAction.CheckDefenderBlocks;
             gateway.Actions["unseen-repair"] = ToolbeltAction.RepairWU;
-            var started = DateTime.UtcNow.AddHours(-1).ToString("o", System.Globalization.CultureInfo.InvariantCulture);
+            gateway.Exits["unseen-repair"] = EngineExitCode.Failed;
+            gateway.Actions["ok-defender"] = ToolbeltAction.UpdateDefender;
+            var started = DateTime.UtcNow.AddHours(-1);
+            string At(int minutes) => started.AddMinutes(-minutes).ToString("o", System.Globalization.CultureInfo.InvariantCulture);
             MainWindowPagesTests.SetField(window, "_status", new StatusInfo
             {
                 OwnRuns = new List<OwnRunInfo>(),
                 LastResultAction = ToolbeltAction.CheckDefenderBlocks,
                 LastResultRunId = "unseen-check",
+                // Newest first, as the service lists them.
                 EndedRuns = new List<OwnRunInfo>
                 {
-                    new() { Action = ToolbeltAction.CheckDefenderBlocks, RunId = "unseen-check", StartedUtc = started },
-                    new() { Action = ToolbeltAction.SyncClock, RunId = "seen-sync", StartedUtc = started },
-                    new() { Action = ToolbeltAction.RepairWU, RunId = "unseen-repair", StartedUtc = started },
+                    new() { Action = ToolbeltAction.CheckDefenderBlocks, RunId = "unseen-check", StartedUtc = At(0) },
+                    new() { Action = ToolbeltAction.SyncClock, RunId = "seen-sync", StartedUtc = At(1) },
+                    new() { Action = ToolbeltAction.UpdateDefender, RunId = "ok-defender", StartedUtc = At(2) },
+                    new() { Action = ToolbeltAction.RepairWU, RunId = "unseen-repair", StartedUtc = At(3) },
+                    // Older runs of a tool whose newest run is listed (or was seen) are not offered.
+                    new() { Action = ToolbeltAction.CheckDefenderBlocks, RunId = "older-check", StartedUtc = At(4) },
+                    new() { Action = ToolbeltAction.SyncClock, RunId = "older-sync", StartedUtc = At(5) },
+                    new() { Action = ToolbeltAction.UpdateDefender, RunId = "older-defender", StartedUtc = At(6) },
                 },
             });
             var task = (System.Threading.Tasks.Task)MainWindowPagesTests.Invoke(window, "ShowEarlierRunAsync");
             MainWindowPagesTests.WaitFor(() => task.IsCompleted);
             var list = List(window);
-            Assert.Equal(new[] { ToolbeltAction.CheckDefenderBlocks, ToolbeltAction.RepairWU }, list.Entries.Select(e => e.Action));
+            Assert.Equal(new[] { ToolbeltAction.CheckDefenderBlocks, ToolbeltAction.UpdateDefender, ToolbeltAction.RepairWU }, list.Entries.Select(e => e.Action));
             Assert.All(list.Entries, e => Assert.True(e.Earlier));
-            // Their results are fetched and offered; an earlier window's run is not written into the history again.
-            MainWindowPagesTests.WaitFor(() => list.Entries.All(e => e.Ended));
+            Assert.DoesNotContain("older-check", gateway.Asked);
+
+            // The one that ended OK asks nothing: it leaves the list, counts as seen and keeps its run log.
+            MainWindowPagesTests.WaitFor(() => list.Entries.Count == 2 && list.Entries.All(e => e.Ended));
+            Assert.Equal(new[] { ToolbeltAction.CheckDefenderBlocks, ToolbeltAction.RepairWU }, list.Entries.Select(e => e.Action));
+            Assert.Equal("● 2 results", list.ButtonText);
+            var saved = AppSettings.Load(window.SettingsPath);
+            Assert.True(saved.Saw("ok-defender"));
+            Assert.False(saved.Saw("unseen-check"));
+            Assert.Contains(RunLogStore.List(window.RunsFolderOverride), l => l.Action == nameof(ToolbeltAction.UpdateDefender));
+
+            // The others say when they started, so two results are never alike.
+            var when = RunningEntry.StartedText(started.AddMinutes(-3), DateTime.Now);
+            Assert.Equal("from " + when + ", ended: it did not work", list.Entries[1].State);
             Assert.Equal("Show result", list.Entries[1].ButtonText);
+            // An earlier window's run is not written into the run history again.
             MainWindowPagesTests.Drain();
             Assert.False(File.Exists(window.HistoryOverride) && File.ReadAllText(window.HistoryOverride).Contains(nameof(ToolbeltAction.RepairWU)));
+
+            // Shown once, a result is seen: the next start offers only what was not shown.
+            MainWindowPagesTests.Call(window, "OnRunningShow", new Button { DataContext = list.Entries[0] }, new RoutedEventArgs());
+            MainWindowPagesTests.WaitFor(() => AppSettings.Load(window.SettingsPath).Saw("unseen-check"));
+            Assert.False(AppSettings.Load(window.SettingsPath).Saw("unseen-repair"));
+            // The log of a run with warnings goes to the test's own folder, never to the user's Downloads.
+            MainWindowPagesTests.WaitFor(() => Directory.Exists(window.DownloadsOverride)
+                && Directory.GetFiles(window.DownloadsOverride, "EndpointToolbelt_CheckDefenderBlocks_unseen-check*.log").Length == 1);
         });
+    }
+
+    [Fact]
+    public void A_start_text_says_the_day_only_when_it_is_not_today()
+    {
+        var now = new DateTime(2030, 3, 5, 9, 30, 0);
+        string Text(DateTime local) => RunningEntry.StartedText(local.ToUniversalTime(), now);
+        Assert.Equal("08:05", Text(new DateTime(2030, 3, 5, 8, 5, 0)));
+        Assert.Equal("yesterday 22:16", Text(new DateTime(2030, 3, 4, 22, 16, 0)));
+        Assert.Equal("3 Mar 22:16", Text(new DateTime(2030, 3, 3, 22, 16, 0)));
     }
 
     [Fact]

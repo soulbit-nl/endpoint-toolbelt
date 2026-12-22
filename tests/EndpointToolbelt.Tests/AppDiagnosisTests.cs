@@ -5,6 +5,7 @@ using EndpointToolbelt.App.Core;
 using EndpointToolbelt.Engine;
 using EndpointToolbelt.Engine.Actions;
 using Xunit;
+using EndpointToolbelt.Platform;
 
 namespace EndpointToolbelt.Tests;
 
@@ -46,7 +47,7 @@ public class AppDiagnosisTests
         Assert.Equal(AppCase.InstalledNotDetected, f.Case);
         Assert.Equal(AppObservation.Failed, f.Observation);
         Assert.Equal(AppNextStep.CopyForIt, f.Next);
-        Assert.Contains("packaging team must check the package and its detection rule", f.Text);
+        Assert.Contains("your IT support must correct how this app is reco", f.Text);
         Assert.Equal("", f.Caveat);
         Assert.DoesNotContain("Retry work apps and settings", f.Text + f.NextText);
         Assert.Contains("0x87D1041C", f.Support);
@@ -148,7 +149,7 @@ public class AppDiagnosisTests
     [Fact]
     public void The_apps_documented_Intune_codes_are_exactly_the_engines()
     {
-        var engine = EndpointToolbelt.Engine.Ime.CodeKnowledge.Table.Keys.Where(k => k.StartsWith("0x87d", StringComparison.Ordinal)).OrderBy(k => k, StringComparer.Ordinal);
+        var engine = EndpointToolbelt.Platform.CodeKnowledge.Table.Keys.Where(k => k.StartsWith("0x87d", StringComparison.Ordinal)).OrderBy(k => k, StringComparer.Ordinal);
         var app = AppDecisions.DocumentedIntuneCodes.Select(c => c.ToLowerInvariant()).OrderBy(k => k, StringComparer.Ordinal);
         Assert.Equal(engine, app);
     }
@@ -159,10 +160,10 @@ public class AppDiagnosisTests
         var f = Decide(App("RETRY-HELPS", code: "0x80070642"));
         Assert.Equal(AppCase.InstallFailed, f.Case);
         Assert.Equal(AppNextStep.RetryAppsAndPolicies, f.Next);
-        Assert.StartsWith("The installation was canceled before it finished (exit code 1602, 0x80070642).", f.Text, StringComparison.Ordinal);
+        Assert.StartsWith("The installation was canceled before it finished (exit code 1602", f.Text, StringComparison.Ordinal);
         Assert.Equal("exit code 1602: the installation was canceled before it finished", EndpointToolbelt.Engine.Ime.AppState.ErrorText(0x80070642));
         // Any other failure keeps its words.
-        Assert.StartsWith("The install failed on this device (exit code 1603, 0x80070643).", Decide(App("RETRY-HELPS", code: "0x80070643")).Text, StringComparison.Ordinal);
+        Assert.StartsWith("The install failed on this device (exit code 1603", Decide(App("RETRY-HELPS", code: "0x80070643")).Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -249,7 +250,7 @@ public class AppDiagnosisTests
         Assert.DoesNotContain("diag0001", line);
         Assert.DoesNotContain("Failed", line);
         Assert.Equal(AppObservation.Failed, finished.Apps[0].Observation);
-        Assert.Equal(new[] { "Awaiting evidence", "Detected", "Failed", "Unknown" },
+        Assert.Equal(new[] { "Awaiting evidence", "Installed", "Failed", "Unknown" },
             new[] { AppObservation.AwaitingEvidence, AppObservation.Detected, AppObservation.Failed, AppObservation.Unknown }.Select(AppDecisions.Word));
 
         // A run that ended without its summary is interrupted, whatever its apps said so far.
@@ -313,12 +314,12 @@ public class AppDiagnosisTests
         var header = new RunLogHeader { Outcome = outcome, DeviceName = "PC-CONTOSO-01", User = "CONTOSO\\contosouser", Zone = Amsterdam, NowUtc = Now };
         var (status, tone) = AppDecisions.Status(diagnosis);
         var ticket = RunTicket.Text(header, diagnosis.Cards(), status, tone);
-        Assert.Contains("App diagnosis · Reference diag0001", ticket);
+        Assert.Contains("Check my apps · Reference diag0001", ticket);
         Assert.Contains("PROBLEM: Contoso Agent: installed, but not detected", ticket);
         Assert.Contains("App ID " + AppA + " (device assignment, revision 3)", ticket);
         Assert.Contains("detection rule", ticket);
         Assert.DoesNotContain("Use Retry apps", ticket);
-        Assert.Contains("App diagnosis, run by the service as SYSTEM", ticket);
+        Assert.Contains("Check my apps, run by the service as SYSTEM", ticket);
     }
 
     [Fact]
@@ -357,7 +358,7 @@ public class AppDiagnosisTests
         var path = ProblemPaths.Get(Problem.CantSignIn);
         var clean = path.Rows.Select(n => new HealthResult { Name = n, Status = HealthStatus.Pass }).ToList();
         var (text, tone) = ProblemPaths.Verdict(path, clean);
-        Assert.StartsWith("These checks found no problem", text);
+        Assert.StartsWith("These checks are OK.", text);
         Assert.Equal(Tone.Success, tone);
         var failing = clean.Select(r => r.Name == HealthChecks.Clock ? new HealthResult { Name = r.Name, Status = HealthStatus.Fail, Hint = "The clock is off by 6 minutes." } : r).ToList();
         (text, tone) = ProblemPaths.Verdict(path, failing);

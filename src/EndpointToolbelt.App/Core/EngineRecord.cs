@@ -209,6 +209,9 @@ public sealed class DiagnosisClose
     [DataMember(Name = "otherscopes")] public int OtherScopes { get; set; }
     [DataMember(Name = "userscope")] public bool UserScope { get; set; }
     [DataMember(Name = "logevidence")] public bool LogEvidence { get; set; }
+
+    /// <summary>The remediations whose last run failed or still finds the issue; -1 when they could not be read, 0 also from an older service.</summary>
+    [DataMember(Name = "remediationsfailing")] public int RemediationsFailing { get; set; }
 }
 
 /// <summary>Severity of a finding, in the order the result panel lists them.</summary>

@@ -250,7 +250,10 @@ public static class Uptime
     {
         var line = Line(bootUtc, nowUtc);
         var signal = Signal(bootUtc, nowUtc, restartPending);
-        return line.Length == 0 || signal.Length == 0 ? line : line + " · " + signal;
+        if (line.Length == 0) { return ""; }
+        // Said of the PC: the line stands below the checks and is not about the last of them.
+        line = "This PC: " + char.ToLowerInvariant(line[0]) + line.Substring(1);
+        return signal.Length == 0 ? line : line + " · " + signal;
     }
 
     /// <summary>The signal as IT reads it in the facts: "a restart is waiting", "the device has not restarted for 12 days", or empty.</summary>

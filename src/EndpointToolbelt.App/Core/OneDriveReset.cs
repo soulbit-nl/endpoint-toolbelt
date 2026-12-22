@@ -186,7 +186,7 @@ public sealed class OneDriveResetOutcome
 public static class OneDriveReset
 {
     public const string ProblemTitle = "OneDrive doesn't sync";
-    public const string ProblemSubtitle = "Files stay on \"pending\" or show red crosses";
+    public const string ProblemSubtitle = "Files stay on 'pending' or show red crosses";
     public const string ToolName = "Reset OneDrive";
     public const string ShortName = "OneDrive";
     public const string HistoryName = "ResetOneDrive";
@@ -200,10 +200,10 @@ public static class OneDriveReset
     public static readonly TimeSpan RestartWait = TimeSpan.FromMinutes(3);
 
     /// <summary>The confirmation's text, word for word.</summary>
-    public const string ConfirmText = "All accounts in OneDrive, work and personal, sync again from the start. Files stay where they are. This can take a while. " + ConnectionNeeds.OneDrive;
+    public const string ConfirmText = "Every OneDrive account on this PC, work and personal, connects again and syncs from the start. Your files stay where they are. This can take a while. " + ConnectionNeeds.OneDrive;
 
     /// <summary>The path's line about a paused OneDrive: no documented command resumes it, so the icon's own steps.</summary>
-    public const string ResumeHint = "Paused? Select the OneDrive icon in the notification area, then the pause icon or the yellow box in its activity center to resume syncing. Try that first.";
+    public const string ResumeHint = "Try this first: select the cloud icon next to the clock. If it says that syncing is paused, resume it there. If it says that you are not signed in or that OneDrive is full, solve that first.";
 
     /// <summary>Runs the reset after the user confirmed; <paramref name="waiting"/> is told when the app waits for OneDrive to start again.</summary>
     public static OneDriveResetOutcome Run(IOneDrive oneDrive, Func<DateTime> utcNow = null, Action waiting = null)
@@ -291,7 +291,7 @@ public static class OneDriveReset
         // OneDrive starts again also after a reset it could not do, and says so only in its own window: the
         // card never claims the reset worked.
         const string Syncing = "Whether the reset worked, OneDrive itself shows: after a reset it syncs every account again from the start, and files stay where they are. Whether a file that was stuck uploads now is not known yet.";
-        const string Check = "Select the OneDrive icon in the notification area. If it says it couldn't reset, quit OneDrive from its settings and use Reset OneDrive again. If files still do not sync, contact your IT support and give them Copy details for IT.";
+        const string Check = "Select the cloud icon next to the clock. If it says it couldn't reset, quit OneDrive from its settings and use Reset OneDrive again. If files still do not sync, contact your IT support and give them Copy details for IT.";
         ResultCard Requested(string detail, string next, string support = "") => new()
         {
             Kind = CardKind.Info,
@@ -309,7 +309,7 @@ public static class OneDriveReset
             case OneDriveResetResult.ResetStillRunning:
                 return ("OneDrive reset requested. The reset was still running when this app stopped waiting; whether OneDrive started again was not seen.", Tone.Neutral,
                     Requested("The reset was still running after " + Words.Count((int)ResetWait.TotalMinutes, "minute") + ", so this app did not start a second OneDrive. Whether OneDrive started again was not seen. " + Syncing,
-                        "Wait a few minutes, then look for the OneDrive icon in the notification area. If it is not there, type OneDrive in the Start menu search and open the OneDrive app. If files still do not sync, contact your IT support and give them Copy details for IT.",
+                        "Wait a few minutes, then look for the OneDrive icon next to the clock. If it is not there, type OneDrive in the Start menu search and open the OneDrive app. If files still do not sync, contact your IT support and give them Copy details for IT.",
                         "onedrive.exe /reset still ran in the user's context when the app's wait ended; no second instance was started and no restart was observed."));
             case OneDriveResetResult.ResetRequestedStarted:
                 return ("OneDrive reset requested and OneDrive started again. It syncs all accounts again from the start.", Tone.Neutral,
@@ -324,7 +324,7 @@ public static class OneDriveReset
                 return ("OneDrive was not reset: it kept running, so the reset did not take place. Nothing was changed.", Tone.Warning,
                     ResultCard.From(FindingSeverity.Warning, "OneDrive was not reset",
                         "The reset ran, but OneDrive was not closed and started again, so it did not reset. OneDrive may say it couldn't reset. Files stay where they are.",
-                        "Quit OneDrive from its icon in the notification area (Settings, then Pause syncing, then Quit OneDrive), then use Reset OneDrive again. If it does not reset again, contact your IT support and give them Copy details for IT.",
+                        "Quit OneDrive from its icon next to the clock (Settings, then Pause syncing, then Quit OneDrive), then use Reset OneDrive again. If it does not reset again, contact your IT support and give them Copy details for IT.",
                         "onedrive.exe /reset ended in the user's context, but the OneDrive process that ran before it still ran after the wait and no new one started."));
             case OneDriveResetResult.NotInstalled:
                 return (NotInstalledText + ".", Tone.Neutral,

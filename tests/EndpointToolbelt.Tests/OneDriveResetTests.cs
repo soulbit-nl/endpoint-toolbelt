@@ -201,7 +201,7 @@ public class OneDriveResetTests
         Assert.EndsWith(" context=user-app switch=/reset restart=self result=reset-requested", line);
         Assert.DoesNotContain("Users", line);
         Assert.Equal("0|local-ab12cd34|reset-requested", OneDriveReset.HistoryResult(outcome, "local-ab12cd34"));
-        Assert.Equal("2026-11-13 10:42 +01:00  Reset OneDrive: reset requested (0, reference local-ab12cd34)",
+        Assert.Equal("2026-11-13 10:42 +01:00  Reset OneDrive: reset requested (exit code 0, run ID local-ab12cd34)",
             RunWords.HistoryLine("2026-11-13 10:42:00 +01:00;CONTOSO\\user;ResetOneDrive;0|local-ab12cd34|reset-requested"));
         var (status, _, card) = OneDriveReset.Present(outcome);
         Assert.DoesNotContain("AppData", status + card.Detail + card.NextStep + card.Support);
@@ -211,19 +211,19 @@ public class OneDriveResetTests
     public void The_confirmation_says_what_the_owner_wrote_and_the_path_says_how_to_resume_from_the_icon()
     {
         // Followed by the connection OneDrive needs afterwards.
-        Assert.Equal("All accounts in OneDrive, work and personal, sync again from the start. Files stay where they are. This can take a while. " + ConnectionNeeds.OneDrive, OneDriveReset.ConfirmText);
+        Assert.Equal("Every OneDrive account on this PC, work and personal, connects again and syncs from the start. Your files stay where they are. This can take a while. " + ConnectionNeeds.OneDrive, OneDriveReset.ConfirmText);
         // No documented command resumes a paused OneDrive: the path says how, from its icon.
         var path = ProblemPaths.Get(Problem.OneDriveSync);
         Assert.Equal("OneDrive doesn't sync", path.Title);
-        Assert.Equal("Files stay on \"pending\" or show red crosses", path.Subtitle);
-        Assert.Contains("OneDrive icon", path.Intro);
+        Assert.Equal("Files stay on 'pending' or show red crosses", path.Subtitle);
+        Assert.Contains("cloud icon", path.Intro);
         Assert.Contains("resume", path.Intro);
         Assert.Equal(new[] { "ResetOneDriveButton" }, path.Tools);
-        Assert.Empty(path.Rows);
+        Assert.Equal(new[] { HealthChecks.FreeSpace, HealthView.Network }, path.Rows);
         var tool = ToolCatalog.ByButton("ResetOneDriveButton");
         Assert.Equal("Reset OneDrive", tool.Name);
         Assert.Equal("OneDrive", tool.ShortName);
-        Assert.Equal(ToolGroup.NetworkStorage, tool.Group);
+        Assert.Equal(ToolGroup.Microsoft365, tool.Group);
         Assert.True(tool.NeedsOneDrive);
         Assert.False(tool.InService);
     }
@@ -250,10 +250,10 @@ public class OneDriveResetTests
             MainWindowPagesTests.Call(window, "ShowPage", MainWindowPagesTests.PageValue("Problems"), false);
             var row = MainWindowPagesTests.Get<Button>(window, "ProblemOneDriveButton");
             Assert.Equal(Visibility.Visible, row.Visibility);
-            Assert.Equal("OneDrive doesn't sync. Files stay on \"pending\" or show red crosses", AutomationProperties.GetName(row));
+            Assert.Equal("OneDrive doesn't sync. Files stay on 'pending' or show red crosses", AutomationProperties.GetName(row));
             MainWindowPagesTests.Call(window, "OnProblemOneDrive", row, new RoutedEventArgs());
             Assert.Equal("OneDrive doesn't sync", MainWindowPagesTests.Get<TextBlock>(window, "ProblemTitle").Text);
-            Assert.Contains("OneDrive icon", MainWindowPagesTests.Get<TextBlock>(window, "ProblemIntro").Text);
+            Assert.Contains("cloud icon", MainWindowPagesTests.Get<TextBlock>(window, "ProblemIntro").Text);
             var tools = ((IEnumerable<ToolRowView>)MainWindowPagesTests.Get<ItemsControl>(window, "ProblemTools").ItemsSource).ToList();
             var reset = Assert.Single(tools);
             // The Sandbox case: OneDrive not installed is said honestly; the row stays, its Run is off.

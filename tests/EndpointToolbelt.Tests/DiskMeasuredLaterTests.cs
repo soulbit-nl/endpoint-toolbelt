@@ -293,7 +293,8 @@ public class DiskMeasuredLaterTests
 
     private static DiskAnalyzerView ViewOf(DiskScan scan)
     {
-        var view = new DiskAnalyzerView();
+        // A saved page is never shown in File Explorer during a test: the test folder is gone a moment later.
+        var view = new DiskAnalyzerView { ShowSaved = _ => { } };
         typeof(DiskAnalyzerView).GetField("_scan", Private).SetValue(view, scan);
         typeof(DiskAnalyzerView).GetMethod("Show", Private, null, new[] { typeof(DiskScan) }, null).Invoke(view, new object[] { scan });
         view.Measure(new Size(1200, 700));

@@ -336,7 +336,7 @@ public static class DiagnosisPage
         => html.Append("<div class=\"tile").Append(css.Length > 0 ? " " + css : "").Append("\"><b>").Append(count.ToString(CultureInfo.InvariantCulture))
             .Append("</b><span>").Append(HtmlReport.E(count == 1 ? one : many)).Append("</span></div>");
 
-    private static bool Open(DiagnosisIssue issue) => issue.State is not (DiagnosisIssueStates.Resolved or DiagnosisIssueStates.ResolvedAfterStep);
+    internal static bool Open(DiagnosisIssue issue) => issue.State is not (DiagnosisIssueStates.Resolved or DiagnosisIssueStates.ResolvedAfterStep);
 
     private static int Rank(string verdict) => verdict switch
     {
@@ -412,10 +412,10 @@ public static class DiagnosisPage
     };
 
     /// <summary>What the issue is about: its name, else its title, else its subject key.</summary>
-    private static string Subject(DiagnosisIssue issue) =>
+    internal static string Subject(DiagnosisIssue issue) =>
         Clean(issue.Name) is { Length: > 0 } name ? name : Clean(issue.Title) is { Length: > 0 } title ? title : Dash(issue.SubjectKey);
 
-    private static string IssueDetails(DiagnosisIssue issue)
+    internal static string IssueDetails(DiagnosisIssue issue)
     {
         var parts = new List<string>(4);
         if (Clean(issue.SettingPath) is { Length: > 0 } path) { parts.Add("Setting path: " + path); }

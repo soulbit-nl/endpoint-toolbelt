@@ -551,6 +551,553 @@ public class DeviceObservationTests
     }
 
     [Fact]
+    public void A_detection_script_PowerShell_refused_keeps_its_exit_code_and_names_the_reason()
+    {
+        // The IME names the script's file again in the same run: in the lines that prepare it and in
+        // the error text. Those lines continue the run; the error text gives the reason, not the text.
+        var table = ImeLog.Rules(PatternFile());
+        var t = Now.AddHours(-1);
+        var script = @"C:\Program Files (x86)\Microsoft Intune Management Extension\Content\DetectionScripts\" + AppA + "_1.ps1";
+        var records = new[]
+        {
+            Rec("ExecutorLog AgentExecutor gets invoked", t),
+            Rec("Adding argument powershellDetection with value " + script + " to the named argument list.", t),
+            Rec(script, t),
+            Rec(script + "quotedResultFilePath.txt", t),
+            Rec(@"cmd line for running powershell is -NoProfile -executionPolicy bypass -file  """ + script + @""" ", t.AddSeconds(1)),
+            Rec("runAs32BitOn64 = False, so Disable Wow64FsRedirection", t.AddSeconds(1)),
+            Rec("Powershell exit code is 1", t.AddSeconds(2)),
+            Rec("length of out=2", t.AddSeconds(2)),
+            Rec("length of error=667", t.AddSeconds(2)),
+            Rec("error from script =File " + script + " cannot be loaded. The file " + script + " is not digitally signed. You cannot run this script on the current system.\n    + FullyQualifiedErrorId : UnauthorizedAccess", t.AddSeconds(2)),
+            Rec("Powershell script is failed to execute", t.AddSeconds(2)),
+            Rec("write output done. output = , error = File " + script + " cannot be loaded. The file " + script + " is not digitally signed.", t.AddSeconds(2)),
+        };
+        var runs = ImeLog.DetectionRuns(records, table.DetectionRules, new HashSet<string>(new[] { AppA }, StringComparer.Ordinal));
+
+        var a = runs[AppA];
+        Assert.Equal(1, a.Revision);
+        Assert.False(a.Ran32Bit);
+        Assert.Equal(1, a.ExitCode);
+        Assert.Equal(667, a.ErrorLength);
+        Assert.Equal("unsigned", a.Refusal);
+        Assert.True(a.Refused);
+        // A refused run says nothing about the app.
+        Assert.False(a.NotPresent);
+    }
+
+    [Fact]
+    public void Script_output_with_a_refusals_words_is_no_refusal()
+    {
+        // A detection script that prints a refusal's words to its output still ran.
+        var table = ImeLog.Rules(PatternFile());
+        var t = Now.AddHours(-1);
+        var script = @"C:\Program Files (x86)\Microsoft Intune Management Extension\Content\DetectionScripts\" + AppA + "_1.ps1";
+        var records = new[]
+        {
+            Rec("ExecutorLog AgentExecutor gets invoked", t.AddSeconds(1)),
+            Rec(@"cmd line for running powershell is -NoProfile -executionPolicy bypass -file  """ + script + @""" ", t.AddSeconds(1)),
+            Rec("Powershell exit code is 0", t.AddSeconds(2)),
+            Rec("length of out=40", t.AddSeconds(2)),
+            Rec("length of error=2", t.AddSeconds(2)),
+            Rec("write output done. output = Contoso found; ConstrainedLanguage is not digitally signed, error = ", t.AddSeconds(2)),
+            Rec("Agent executor completed.", t.AddSeconds(2)),
+        };
+        var a = ImeLog.DetectionRuns(records, table.DetectionRules, new HashSet<string>(new[] { AppA }, StringComparer.Ordinal))[AppA];
+        Assert.Equal(0, a.ExitCode);
+        Assert.True(a.Output);
+        Assert.Equal("", a.Refusal);
+        Assert.False(a.NotPresent);
+    }
+
+    /// <summary>
+    /// As on a real device: the agent writes its SYSTEM runs in the device's clock and a user-session run
+    /// in the user's own time zone without a bias, here an hour ahead. A detection run in SYSTEM, the
+    /// requirement script refused in the user's session, and a later detection run in SYSTEM, in the
+    /// order the agent wrote them.
+    /// </summary>
+    private static (CmTraceRecord[] Records, DateTime Start, string Script) UserSessionSequence()
+    {
+        var t = Now.AddHours(-3);
+        var script = @"C:\Program Files (x86)\Microsoft Intune Management Extension\Content\DetectionScripts\" + AppA + "_1.ps1";
+        var user = t.AddMinutes(1).AddHours(1);
+        var records = new[]
+        {
+            Rec("ExecutorLog AgentExecutor gets invoked", t, 1),
+            Rec("Adding argument powershellDetection with value " + script + " to the named argument list.", t, 1),
+            Rec(@"cmd line for running powershell is -NoProfile -executionPolicy bypass -file  """ + script + @""" ", t, 1),
+            Rec("Powershell exit code is 0", t.AddSeconds(1), 1),
+            Rec("length of out=40", t.AddSeconds(1), 1),
+            Rec("length of error=2", t.AddSeconds(1), 1),
+            Rec("Agent executor completed.", t.AddSeconds(1), 1),
+            Rec("ExecutorLog AgentExecutor gets invoked", user, 1),
+            Rec("Adding argument powershellDetection with value " + script + " to the named argument list.", user, 1),
+            Rec(@"cmd line for running powershell is -NoProfile -executionPolicy bypass -file  """ + script + @""" ", user, 1),
+            Rec("Powershell exit code is 1", user, 1),
+            Rec("length of out=2", user, 1),
+            Rec("length of error=667", user, 1),
+            Rec("error from script =File " + script + " cannot be loaded. The file " + script + " is not digitally signed.\n    + FullyQualifiedErrorId : UnauthorizedAccess", user, 1),
+            Rec("write output done. output = , error = File " + script + " cannot be loaded.", user, 1),
+            Rec("Agent executor completed.", user, 1),
+            Rec("ExecutorLog AgentExecutor gets invoked", t.AddMinutes(2), 1),
+            Rec(@"cmd line for running powershell is -NoProfile -executionPolicy bypass -file  """ + script + @""" ", t.AddMinutes(2), 1),
+            Rec("Powershell exit code is 0", t.AddMinutes(2), 1),
+            Rec("length of out=40", t.AddMinutes(2), 1),
+            Rec("Agent executor completed.", t.AddMinutes(2), 1),
+        };
+        return (records, t, script);
+    }
+
+    private static CmTraceRecord AppLog(string message, DateTime utc) => new() { Message = message, Utc = utc, Thread = 12, Source = "AppWorkload.log", Component = "AppWorkload" };
+
+    [Fact]
+    public void Without_the_app_log_the_agents_own_order_decides_and_a_run_in_another_clock_is_placed_before_the_next()
+    {
+        // The app log that says which script ran has rotated away. The agent's order is the order the runs
+        // happened in: the SYSTEM run after the user-session one is the newest, never the run that only
+        // reads as later. The user-session run cannot be after the next run: it gets the line before it.
+        var table = ImeLog.Rules(PatternFile());
+        var (records, t, _) = UserSessionSequence();
+        var runs = ImeLog.DetectionRuns(records, table.DetectionRules, new HashSet<string>(new[] { AppA }, StringComparer.Ordinal), nowUtc: Now);
+        var a = runs[AppA];
+        Assert.Equal(t.AddMinutes(2), a.Utc);
+        Assert.Equal(0, a.ExitCode);
+        Assert.Equal("", a.Kind);
+        Assert.Empty(runs.Requirement);
+
+        // Only the refused run: it stays a refusal, placed at the line before it, and nothing claims which script it was.
+        var refusedOnly = records.Take(16).ToArray();
+        var r = ImeLog.DetectionRuns(refusedOnly, table.DetectionRules, new HashSet<string>(new[] { AppA }, StringComparer.Ordinal), nowUtc: t.AddMinutes(5))[AppA];
+        Assert.Equal("unsigned", r.Refusal);
+        Assert.False(r.NotPresent);
+        Assert.True(r.ClockShifted);
+        Assert.Equal(t.AddSeconds(1), r.Utc);
+        Assert.Equal("", r.Kind);
+    }
+
+    [Fact]
+    public void The_app_log_names_the_requirement_run_and_its_user_session_clock()
+    {
+        // The app log saves each script before its run, in the device's clock: the refused user-session run
+        // is the requirement script's, an hour off. It is kept apart and never stands for the detection script.
+        var table = ImeLog.Rules(PatternFile());
+        var (records, t, script) = UserSessionSequence();
+        var saves = ImeLog.ScriptSaves(new[]
+        {
+            AppLog("[Win32App] Detection script file " + script + " is saved.", t.AddSeconds(-1)),
+            AppLog("[Win32App] Detection script file " + script + " is deleted.", t.AddSeconds(2)),
+            AppLog("[Win32App] Requirement script file " + script + " is saved.", t.AddMinutes(1).AddSeconds(-1)),
+            AppLog("[Win32App] Detection script file " + script + " is saved.", t.AddMinutes(2).AddSeconds(-1)),
+        }, table.ScriptKindRules);
+        Assert.Equal(3, saves.Count);
+        var runs = ImeLog.DetectionRuns(records, table.DetectionRules, new HashSet<string>(new[] { AppA }, StringComparer.Ordinal), saves: saves, nowUtc: Now);
+
+        var detection = runs[AppA];
+        Assert.Equal(ImeDetectionRun.DetectionKind, detection.Kind);
+        Assert.Equal(t.AddMinutes(2), detection.Utc);
+        Assert.Equal(0, detection.ExitCode);
+
+        var requirement = runs.Requirement[AppA];
+        Assert.Equal(ImeDetectionRun.RequirementKind, requirement.Kind);
+        Assert.Equal("unsigned", requirement.Refusal);
+        Assert.True(requirement.ClockShifted);
+        Assert.Equal(t.AddMinutes(1), requirement.Utc);
+    }
+
+    [Fact]
+    public void The_app_log_says_in_which_session_each_script_ran()
+    {
+        // After each save the app log names the session it launches the script in: the requirement script
+        // here in the user's session (the requirement rule runs it with the user's credentials).
+        var table = ImeLog.Rules(PatternFile());
+        var (records, t, script) = UserSessionSequence();
+        var saves = ImeLog.ScriptSaves(new[]
+        {
+            AppLog("[Win32App] Detection script file " + script + " is saved.", t.AddSeconds(-1)),
+            AppLog("[Win32App] SideCarScriptDetectionManager Launch powershell executor in machine session", t.AddSeconds(-1)),
+            AppLog("[Win32App] Requirement script file " + script + " is saved.", t.AddMinutes(1).AddSeconds(-1)),
+            AppLog("[Win32App] SideCarScriptRequirementManager Launch powershell executor in user session", t.AddMinutes(1).AddSeconds(-1)),
+            AppLog("[Win32App] Detection script file " + script + " is saved.", t.AddMinutes(2).AddSeconds(-1)),
+            // A session line far from any save belongs to none.
+            AppLog("[Win32App] SideCarScriptDetectionManager Launch powershell executor in user session", t.AddMinutes(30)),
+        }, table.ScriptKindRules);
+        Assert.Equal(new[] { "machine", "user", "" }, saves.Select(s => s.Session).ToArray());
+        var runs = ImeLog.DetectionRuns(records, table.DetectionRules, new HashSet<string>(new[] { AppA }, StringComparer.Ordinal), saves: saves, nowUtc: Now);
+        Assert.Equal("user", runs.Requirement[AppA].Session);
+        Assert.Equal("", runs[AppA].Session);
+    }
+
+    [Fact]
+    public void Pairing_with_the_app_log_stops_where_the_times_disagree()
+    {
+        // The newest save has no run in the agent log yet (and the one before it is minutes off): the
+        // pairing stops there, and the runs keep an unknown script rather than a wrong one.
+        var table = ImeLog.Rules(PatternFile());
+        var (records, t, script) = UserSessionSequence();
+        var saves = ImeLog.ScriptSaves(new[]
+        {
+            AppLog("[Win32App] Requirement script file " + script + " is saved.", t.AddMinutes(9)),
+        }, table.ScriptKindRules);
+        var runs = ImeLog.DetectionRuns(records, table.DetectionRules, new HashSet<string>(new[] { AppA }, StringComparer.Ordinal), saves: saves, nowUtc: Now);
+        Assert.Equal("", runs[AppA].Kind);
+        Assert.Empty(runs.Requirement);
+    }
+
+    [Fact]
+    public void A_save_without_its_run_yet_is_never_paired_with_the_run_before_it()
+    {
+        // The app log has already saved the requirement script for the next run, half a minute after a
+        // refused detection run, and the agent has not written that next run yet: the refused run stays
+        // the detection script's.
+        var table = ImeLog.Rules(PatternFile());
+        var t = Now.AddHours(-1);
+        var script = @"C:\Windows\IMECache\DetectionScripts\" + AppA + "_1.ps1";
+        var records = new[]
+        {
+            Rec("ExecutorLog AgentExecutor gets invoked", t, 1),
+            Rec(@"cmd line for running powershell is -file """ + script + @"""", t, 1),
+            Rec("Powershell exit code is 1", t.AddSeconds(1), 1),
+            Rec("error from script =File " + script + " cannot be loaded. The file is not digitally signed.", t.AddSeconds(1), 1),
+            Rec("Agent executor completed.", t.AddSeconds(1), 1),
+        };
+        var saves = ImeLog.ScriptSaves(new[]
+        {
+            AppLog("[Win32App] Detection script file " + script + " is saved.", t.AddMilliseconds(-200)),
+            AppLog("[Win32App] Requirement script file " + script + " is saved.", t.AddSeconds(30)),
+        }, table.ScriptKindRules);
+        var runs = ImeLog.DetectionRuns(records, table.DetectionRules, new HashSet<string>(new[] { AppA }, StringComparer.Ordinal), saves: saves, nowUtc: t.AddMinutes(1));
+        Assert.Equal(ImeDetectionRun.DetectionKind, runs[AppA].Kind);
+        Assert.Equal("unsigned", runs[AppA].Refusal);
+        Assert.Empty(runs.Requirement);
+    }
+
+    [Fact]
+    public void Two_user_session_runs_in_a_row_move_as_one_block()
+    {
+        // Runs at 11:00, then two user-session runs written as 12:01 and 12:02, then 11:03 and a paired
+        // user-session run that shows the one-hour offset: both unpaired user-session runs move back an hour.
+        var table = ImeLog.Rules(PatternFile());
+        var t = Now.AddHours(-5);
+        string File(string app) => @"C:\Windows\IMECache\DetectionScripts\" + app + "_1.ps1";
+        CmTraceRecord[] Run(string app, DateTime at, int exit) => new[]
+        {
+            Rec("ExecutorLog AgentExecutor gets invoked", at, 1),
+            Rec(@"cmd line for running powershell is -file """ + File(app) + @"""", at, 1),
+            Rec("Powershell exit code is " + exit.ToString(CultureInfo.InvariantCulture), at, 1),
+            Rec("Agent executor completed.", at, 1),
+        };
+        var records = Run(AppB, t, 0)
+            .Concat(Run(AppA, t.AddMinutes(61), 1))
+            .Concat(Run(AppA, t.AddMinutes(62), 0))
+            .Concat(Run(AppB, t.AddMinutes(3), 0))
+            .Concat(Run(AppB, t.AddMinutes(64), 0))
+            .ToArray();
+        var saves = ImeLog.ScriptSaves(new[] { AppLog("[Win32App] Requirement script file " + File(AppB) + " is saved.", t.AddMinutes(4)) }, table.ScriptKindRules);
+        var runs = ImeLog.DetectionRuns(records, table.DetectionRules, new HashSet<string>(new[] { AppA, AppB }, StringComparer.Ordinal), saves: saves, nowUtc: t.AddMinutes(10));
+        Assert.Equal(t.AddMinutes(2), runs[AppA].Utc);
+        Assert.True(runs[AppA].ClockShifted);
+        Assert.Equal(t.AddMinutes(4), runs.Requirement[AppB].Utc);
+        Assert.Equal(t.AddMinutes(3), runs[AppB].Utc);
+    }
+
+    [Fact]
+    public void A_run_in_its_own_clock_is_paired_with_its_own_save_rather_than_a_newer_one_an_hour_away()
+    {
+        // A user-session run of A written as 12:01 before a SYSTEM run of B at 11:02. B's detection save at
+        // 11:02 is its own; the requirement save at 12:02 has no run yet, even though B reads as behind A.
+        var table = ImeLog.Rules(PatternFile());
+        var t = Now.AddHours(-3);
+        string File(string app) => @"C:\Windows\IMECache\DetectionScripts\" + app + "_1.ps1";
+        CmTraceRecord[] Run(string app, DateTime at, int exit) => new[]
+        {
+            Rec("ExecutorLog AgentExecutor gets invoked", at, 1),
+            Rec(@"cmd line for running powershell is -file """ + File(app) + @"""", at, 1),
+            Rec("Powershell exit code is " + exit.ToString(CultureInfo.InvariantCulture), at, 1),
+            Rec("Agent executor completed.", at, 1),
+        };
+        var records = Run(AppA, t.AddMinutes(61), 0).Concat(Run(AppB, t.AddMinutes(2), 0)).ToArray();
+        var saves = ImeLog.ScriptSaves(new[]
+        {
+            AppLog("[Win32App] Detection script file " + File(AppA) + " is saved.", t.AddMinutes(1)),
+            AppLog("[Win32App] Detection script file " + File(AppB) + " is saved.", t.AddMinutes(2)),
+            AppLog("[Win32App] Requirement script file " + File(AppB) + " is saved.", t.AddMinutes(62)),
+        }, table.ScriptKindRules);
+        var runs = ImeLog.DetectionRuns(records, table.DetectionRules, new HashSet<string>(new[] { AppA, AppB }, StringComparer.Ordinal), saves: saves, nowUtc: t.AddMinutes(63));
+        Assert.Equal(t.AddMinutes(1), runs[AppA].Utc);
+        Assert.Equal(ImeDetectionRun.DetectionKind, runs[AppB].Kind);
+        Assert.Equal(t.AddMinutes(2), runs[AppB].Utc);
+        Assert.Empty(runs.Requirement);
+    }
+
+    [Fact]
+    public void Two_user_session_runs_behind_the_device_clock_move_as_one_block()
+    {
+        // Runs at 11:00, then two user-session runs written as 10:01 and 10:02, then 11:03 and a paired
+        // user-session run that shows an offset of minus one hour: both unpaired runs move forward an hour.
+        var table = ImeLog.Rules(PatternFile());
+        var t = Now.AddHours(-5);
+        string File(string app) => @"C:\Windows\IMECache\DetectionScripts\" + app + "_1.ps1";
+        CmTraceRecord[] Run(string app, DateTime at, int exit) => new[]
+        {
+            Rec("ExecutorLog AgentExecutor gets invoked", at, 1),
+            Rec(@"cmd line for running powershell is -file """ + File(app) + @"""", at, 1),
+            Rec("Powershell exit code is " + exit.ToString(CultureInfo.InvariantCulture), at, 1),
+            Rec("Agent executor completed.", at, 1),
+        };
+        var records = Run(AppB, t, 0)
+            .Concat(Run(AppA, t.AddMinutes(-59), 1))
+            .Concat(Run(AppA, t.AddMinutes(-58), 0))
+            .Concat(Run(AppB, t.AddMinutes(3), 0))
+            .Concat(Run(AppB, t.AddMinutes(-56), 0))
+            .ToArray();
+        var saves = ImeLog.ScriptSaves(new[] { AppLog("[Win32App] Requirement script file " + File(AppB) + " is saved.", t.AddMinutes(4)) }, table.ScriptKindRules);
+        var runs = ImeLog.DetectionRuns(records, table.DetectionRules, new HashSet<string>(new[] { AppA, AppB }, StringComparer.Ordinal), saves: saves, nowUtc: t.AddMinutes(10));
+        Assert.Equal(t.AddMinutes(2), runs[AppA].Utc);
+        Assert.True(runs[AppA].ClockShifted);
+        Assert.Equal(t.AddMinutes(4), runs.Requirement[AppB].Utc);
+        Assert.Equal(t.AddMinutes(3), runs[AppB].Utc);
+    }
+
+    [Fact]
+    public void A_user_session_run_behind_the_device_clock_is_paired_with_its_save()
+    {
+        // A time zone west of the device's clock: the user-session run of the requirement script reads an
+        // hour before its save and before the SYSTEM run the agent wrote ahead of it, and no SYSTEM line
+        // comes after it. It is still the requirement run, at the save's time.
+        var table = ImeLog.Rules(PatternFile());
+        var t = Now.AddHours(-1);
+        var script = @"C:\Windows\IMECache\DetectionScripts\" + AppA + "_1.ps1";
+        var other = @"C:\Windows\IMECache\DetectionScripts\" + AppB + "_1.ps1";
+        var user = t.AddHours(-1).AddSeconds(1);
+        var records = new[]
+        {
+            Rec("ExecutorLog AgentExecutor gets invoked", t.AddSeconds(-30), 1),
+            Rec(@"cmd line for running powershell is -file """ + other + @"""", t.AddSeconds(-30), 1),
+            Rec("Powershell exit code is 0", t.AddSeconds(-30), 1),
+            Rec("Agent executor completed.", t.AddSeconds(-30), 1),
+            Rec("ExecutorLog AgentExecutor gets invoked", user, 1),
+            Rec(@"cmd line for running powershell is -file """ + script + @"""", user, 1),
+            Rec("Powershell exit code is 1", user, 1),
+            Rec("error from script =File " + script + " cannot be loaded. The file is not digitally signed.", user, 1),
+            Rec("Agent executor completed.", user, 1),
+        };
+        var saves = ImeLog.ScriptSaves(new[] { AppLog("[Win32App] Requirement script file " + script + " is saved.", t) }, table.ScriptKindRules);
+        var runs = ImeLog.DetectionRuns(records, table.DetectionRules, new HashSet<string>(new[] { AppA }, StringComparer.Ordinal), saves: saves, nowUtc: t.AddMinutes(1));
+        Assert.False(runs.ContainsKey(AppA));
+        Assert.Equal(t.AddSeconds(1), runs.Requirement[AppA].Utc);
+        Assert.Equal("unsigned", runs.Requirement[AppA].Refusal);
+    }
+
+    [Fact]
+    public void A_run_in_order_is_never_moved_to_a_save_an_hour_away()
+    {
+        // The run's own time fits the agent's order, and the only save of its file is a requirement save an
+        // hour earlier: no pair. The file has a requirement script, so the unnamed run proves nothing about the app.
+        var table = ImeLog.Rules(PatternFile());
+        var t = Now.AddHours(-1);
+        var script = @"C:\Windows\IMECache\DetectionScripts\" + AppA + "_1.ps1";
+        var records = new[]
+        {
+            Rec("ExecutorLog AgentExecutor gets invoked", t, 1),
+            Rec(@"cmd line for running powershell is -file """ + script + @"""", t, 1),
+            Rec("Powershell exit code is 1", t, 1),
+            Rec("length of out=2", t, 1),
+            Rec("Agent executor completed.", t, 1),
+        };
+        var saves = ImeLog.ScriptSaves(new[] { AppLog("[Win32App] Requirement script file " + script + " is saved.", t.AddHours(-1)) }, table.ScriptKindRules);
+        var runs = ImeLog.DetectionRuns(records, table.DetectionRules, new HashSet<string>(new[] { AppA }, StringComparer.Ordinal), saves: saves, nowUtc: t.AddMinutes(1));
+        var a = runs[AppA];
+        Assert.Equal("", a.Kind);
+        Assert.Equal(t, a.Utc);
+        Assert.False(a.ClockShifted);
+        Assert.True(a.MayBeRequirement);
+        Assert.False(a.NotPresent);
+        Assert.Empty(runs.Requirement);
+
+        // Without that save nothing says the app has a requirement script: the run says "not there".
+        var alone = ImeLog.DetectionRuns(records, table.DetectionRules, new HashSet<string>(new[] { AppA }, StringComparer.Ordinal), nowUtc: t.AddMinutes(1))[AppA];
+        Assert.False(alone.MayBeRequirement);
+        Assert.True(alone.NotPresent);
+    }
+
+    [Fact]
+    public void A_completed_line_without_its_thread_still_ends_the_open_run()
+    {
+        // Two writers at once can cut a record's thread attribute: the record reads as thread 0.
+        var table = ImeLog.Rules(PatternFile());
+        var t = Now.AddHours(-1);
+        var script = @"C:\Windows\IMECache\DetectionScripts\" + AppA + "_1.ps1";
+        var records = new[]
+        {
+            Rec(@"cmd line for running powershell is -file """ + script + @"""", t, 1),
+            Rec("Powershell exit code is 0", t.AddSeconds(1), 1),
+            Rec("length of out=14", t.AddSeconds(1), 1),
+            Rec("Agent executor completed.", t.AddSeconds(1), 0),
+            Rec("Powershell exit code is 1", t.AddSeconds(2), 1),
+        };
+        var a = ImeLog.DetectionRuns(records, table.DetectionRules, new HashSet<string>(new[] { AppA }, StringComparer.Ordinal))[AppA];
+        Assert.Equal(0, a.ExitCode);
+    }
+
+    [Fact]
+    public void A_later_run_after_the_agent_completed_is_a_new_run()
+    {
+        // Without a new "gets invoked" line, the agent's "completed" line still ends the refused run.
+        var table = ImeLog.Rules(PatternFile());
+        var t = Now.AddHours(-1);
+        var script = @"C:\Windows\IMECache\DetectionScripts\" + AppA + "_1.ps1";
+        var records = new[]
+        {
+            Rec(@"cmd line for running powershell is -file """ + script + @"""", t),
+            Rec("Powershell exit code is 1", t.AddSeconds(1)),
+            Rec("length of error=667", t.AddSeconds(1)),
+            Rec("error from script =File " + script + " cannot be loaded. The file is not digitally signed.", t.AddSeconds(1)),
+            Rec("Agent executor completed.", t.AddSeconds(1)),
+            Rec(@"cmd line for running powershell is -file """ + script + @"""", t.AddMinutes(5)),
+            Rec("Powershell exit code is 0", t.AddMinutes(5)),
+            Rec("length of out=14", t.AddMinutes(5)),
+        };
+        var a = ImeLog.DetectionRuns(records, table.DetectionRules, new HashSet<string>(new[] { AppA }, StringComparer.Ordinal))[AppA];
+        Assert.Equal(t.AddMinutes(5), a.Utc);
+        Assert.Equal(0, a.ExitCode);
+        Assert.False(a.Refused);
+    }
+
+    [Theory]
+    [InlineData("File x.ps1 cannot be loaded because running scripts is disabled on this system.", "disabled")]
+    [InlineData("Cannot invoke method. Method invocation is supported only on core types in this language mode.", "language")]
+    [InlineData("+ FullyQualifiedErrorId : UnauthorizedAccess", "policy")]
+    [InlineData("The term 'Get-Contoso' is not recognized as the name of a cmdlet.", "")]
+    public void The_refusal_reason_comes_from_the_error_text(string error, string reason)
+    {
+        var table = ImeLog.Rules(PatternFile());
+        var t = Now.AddHours(-1);
+        var records = new[]
+        {
+            Rec("ExecutorLog AgentExecutor gets invoked", t),
+            Rec(@"cmd line for running powershell is -file ""C:\Windows\IMECache\DetectionScripts\" + AppA + @"_2.ps1""", t.AddSeconds(1)),
+            Rec("Powershell exit code is 1", t.AddSeconds(2)),
+            Rec("length of out=2", t.AddSeconds(2)),
+            Rec("length of error=90", t.AddSeconds(2)),
+            Rec("error from script =" + error, t.AddSeconds(2)),
+        };
+        var a = ImeLog.DetectionRuns(records, table.DetectionRules, new HashSet<string>(new[] { AppA }, StringComparer.Ordinal))[AppA];
+        Assert.Equal(reason, a.Refusal);
+        Assert.True(a.Error);
+        Assert.Equal(reason.Length == 0, a.NotPresent);
+    }
+
+    [Fact]
+    public void A_refused_script_of_the_app_is_the_cause_on_the_card_and_for_IT()
+    {
+        var app = Evidence("PACKAGING", code: "0x87D1041C");
+        app.DetectRevision = 3;
+        app.DetectText = "2026-11-12T11:00:00Z";
+        app.DetectExit = "1";
+        app.DetectOutput = "no";
+        app.DetectRefused = "unsigned";
+        var f = AppDecisions.Decide(app, new[] { app }, Now, Amsterdam);
+        Assert.Equal(AppCase.InstalledNotDetected, f.Case);
+        Assert.Equal(AppNextStep.CopyForIt, f.Next);
+        Assert.EndsWith("a script of this app was blocked", f.Title);
+        Assert.Contains("refused to run a script of this app (its detection script or its requirement script): the script is not signed", f.Text);
+        Assert.Contains("not digitally signed", f.Support);
+        Assert.Contains("refused by Windows PowerShell (script not signed; detection or requirement script)", f.Evidence);
+        Assert.Equal("", f.Caveat);
+        // A refusal of an older or an unknown revision is no cause for this one.
+        app.DetectRevision = 2;
+        Assert.DoesNotContain("blocked", AppDecisions.Decide(app, new[] { app }, Now, Amsterdam).Title);
+        app.DetectRevision = null;
+        Assert.DoesNotContain("blocked", AppDecisions.Decide(app, new[] { app }, Now, Amsterdam).Title);
+    }
+
+    [Fact]
+    public void A_refused_run_the_app_log_names_as_the_detection_script_says_so()
+    {
+        var app = Evidence("PACKAGING", code: "0x87D1041C");
+        app.DetectRevision = 3;
+        app.DetectText = "2026-11-12T11:00:00Z";
+        app.DetectExit = "1";
+        app.DetectRefused = "unsigned";
+        app.DetectKind = "detection";
+        var f = AppDecisions.Decide(app, new[] { app }, Now, Amsterdam);
+        Assert.EndsWith("the detection script was blocked", f.Title);
+        Assert.StartsWith("Windows PowerShell refused to run the app's detection script: the script is not signed", f.Text);
+        Assert.Contains("So Intune cannot see whether the app is installed", f.Text);
+        Assert.StartsWith("PowerShell's error says the app's detection script is not digitally signed", f.Support);
+        Assert.Contains("Last detection run: ", f.Evidence);
+        Assert.Contains("refused by Windows PowerShell (script not signed)", f.Evidence);
+    }
+
+    [Fact]
+    public void A_requirement_script_refused_in_the_users_session_names_the_session_and_both_ways_out()
+    {
+        var app = Evidence("NOT-APPLICABLE");
+        app.State = "not applicable: ScriptRequirementRuleNotMet";
+        app.ReqRefused = "unsigned";
+        app.ReqText = "2026-11-12T11:00:00Z";
+        app.ReqSession = "user";
+        var f = AppDecisions.Decide(app, new[] { app }, Now, Amsterdam);
+        Assert.EndsWith("the requirement script was blocked", f.Title);
+        Assert.Equal(AppObservation.Failed, f.Observation);
+        Assert.EndsWith(AppDecisions.UserSessionText, f.Text);
+        Assert.Contains("Run this script using the logged on credentials", f.Support);
+        Assert.Contains("Sign the script, or run it as the system", f.Support);
+        Assert.Contains("only if the script needs nothing of the user", f.Support);
+    }
+
+    [Theory]
+    [InlineData("NO-ACTION", "not applicable: ScriptRequirementRuleNotMet")]
+    [InlineData("NOT-APPLICABLE", "not applicable: ScriptRequirementRuleNotMet")]
+    public void A_refused_requirement_script_is_no_app_that_is_not_meant_for_the_device(string verdict, string state)
+    {
+        // PowerShell refused the requirement script and Intune counts that as a requirement not met: the
+        // card names the refusal instead of "not meant for this device", and IT gets what to change.
+        var app = Evidence(verdict);
+        app.State = state;
+        app.ReqRefused = "unsigned";
+        app.ReqText = "2026-11-12T11:00:00Z";
+        var f = AppDecisions.Decide(app, new[] { app }, Now, Amsterdam);
+        Assert.EndsWith("the requirement script was blocked", f.Title);
+        Assert.Equal(FindingSeverity.Warning, f.Severity);
+        Assert.Equal(AppNextStep.CopyForIt, f.Next);
+        Assert.StartsWith("Windows PowerShell refused to run the app's requirement script: the script is not signed", f.Text);
+        Assert.Contains("treats the app as not meant for this device", f.Text);
+        Assert.StartsWith("PowerShell's error says the app's requirement script is not digitally signed", f.Support);
+        Assert.Contains("Last requirement script run: ", f.Record);
+        // A blocked script is a failure: the pill never says "Not applicable".
+        Assert.Equal(AppObservation.Failed, f.Observation);
+        Assert.DoesNotContain("user's session", f.Text);
+        // It needs attention: the app is listed with the problems, not with the apps that are fine.
+        Assert.True(f.NeedsAttention);
+        // Without the refusal the card stays as it was.
+        app.ReqRefused = "";
+        Assert.DoesNotContain("blocked", AppDecisions.Decide(app, new[] { app }, Now, Amsterdam).Title);
+    }
+
+    [Theory]
+    [InlineData("NO-ACTION")]
+    [InlineData("NOT-APPLICABLE")]
+    public void A_refused_script_the_logs_no_longer_name_on_an_app_whose_requirement_script_decided_needs_attention(string verdict)
+    {
+        // The IME says the requirement script decided, and PowerShell refused a run of this revision from the
+        // app's script file that the logs no longer name: a refused script always needs attention.
+        var app = Evidence(verdict);
+        app.State = "not applicable: ScriptRequirementRuleNotMet";
+        app.DetectRevision = 3;
+        app.DetectText = "2026-11-12T11:00:00Z";
+        app.DetectExit = "1";
+        app.DetectRefused = "unsigned";
+        var f = AppDecisions.Decide(app, new[] { app }, Now, Amsterdam);
+        Assert.EndsWith("a script of this app was blocked", f.Title);
+        Assert.Equal(FindingSeverity.Warning, f.Severity);
+        Assert.Equal(AppNextStep.CopyForIt, f.Next);
+        Assert.StartsWith("Windows PowerShell refused to run a script of this app (its detection script or its requirement script)", f.Text);
+        Assert.Contains("Last script run (detection or requirement): ", f.Record);
+        Assert.True(f.NeedsAttention);
+    }
+
+    [Fact]
     public void The_diagnosis_record_carries_the_detection_facts_only()
     {
         var h = new EngineHarness();
@@ -566,7 +1113,59 @@ public class DeviceObservationTests
         Assert.Equal("64", a.Str("detectbits"));
         Assert.Equal("1", a.Str("detectexit"));
         Assert.Equal("no", a.Str("detectoutput"));
+        Assert.Equal("", a.Str("detectrefused"));
+        Assert.Equal("", a.Str("detectkind"));
+        Assert.Equal("", a.Str("detectmayreq"));
+        Assert.Equal("", a.Str("reqrefused"));
+        Assert.Equal("", a.Str("requtc"));
         Assert.Equal("2026-11-12T13:00:00Z", a.Str("detectutc"));
+    }
+
+    [Fact]
+    public void An_unnamed_run_of_an_app_whose_requirement_script_decided_proves_nothing()
+    {
+        // The IME says the app's requirement script decided, and the logs do not say which script the newest run was.
+        var h = new EngineHarness();
+        var user = EngineAppDiagnosisTests.UserOne;
+        EngineAppDiagnosisTests.AddApp(h.Registry, user, AppA, 2, intent: 1, state: null);
+        var report = @"TEST\SideCarPolicies\StatusServiceReports\" + user + "\\" + AppA;
+        h.Registry.Put(report, "Status", "NotApplicable");
+        h.Registry.Put(report, "ApplicabilityCode", "ScriptRequirementRuleNotMet");
+        var run = h.NewRun("diag0059", "DiagnoseApps");
+        run.CallerSid = EngineAppDiagnosisTests.EntraSid(user);
+        var handler = new DiagnoseAppsHandler();
+        handler.Parts.Detections = (_, ids) => ids.ToDictionary(i => i, i => new ImeDetectionRun { AppId = i, Revision = 2, Utc = Now.AddHours(-1), ExitCode = 1, OutputLength = 2 });
+        Assert.Equal(EngineExitCode.Success, handler.Run(run));
+        var a = h.Records("app-diagnosis").Single();
+        Assert.Equal("", a.Str("detectkind"));
+        Assert.Equal("yes", a.Str("detectmayreq"));
+    }
+
+    [Fact]
+    public void A_refused_requirement_run_is_named_only_while_the_requirement_script_decided()
+    {
+        // App A does not apply because of its requirement script; app B is held back by a dependency. Both
+        // have a refused requirement run of their revision: only A's is the cause.
+        var h = new EngineHarness();
+        var user = EngineAppDiagnosisTests.UserOne;
+        EngineAppDiagnosisTests.AddApp(h.Registry, user, AppA, 2, intent: 1, state: null);
+        var report = @"TEST\SideCarPolicies\StatusServiceReports\" + user + "\\" + AppA;
+        h.Registry.Put(report, "Status", "NotApplicable");
+        h.Registry.Put(report, "ApplicabilityCode", "ScriptRequirementRuleNotMet");
+        EngineAppDiagnosisTests.AddApp(h.Registry, user, AppB, 2, intent: 3, state: 6003);
+        var run = h.NewRun("diag0060", "DiagnoseApps");
+        run.CallerSid = EngineAppDiagnosisTests.EntraSid(user);
+        var handler = new DiagnoseAppsHandler();
+        handler.Parts.Detections = (_, ids) =>
+        {
+            var runs = new ImeScriptRuns();
+            foreach (var i in ids) { runs.Requirement[i] = new ImeDetectionRun { AppId = i, Revision = 2, Utc = Now.AddHours(-1), ExitCode = 1, Refusal = "unsigned", Kind = ImeDetectionRun.RequirementKind }; }
+            return runs;
+        };
+        Assert.Equal(EngineExitCode.Success, handler.Run(run));
+        var records = h.Records("app-diagnosis").ToList();
+        Assert.Equal("unsigned", records.Single(r => r.Str("app") == AppA).Str("reqrefused"));
+        Assert.Equal("", records.Single(r => r.Str("app") == AppB).Str("reqrefused"));
     }
 
     [Fact]
@@ -577,7 +1176,7 @@ public class DeviceObservationTests
         Detected(noInstall, exit: "1", output: "no", revision: 3);
         var awaiting = AppDecisions.Decide(noInstall, new[] { noInstall }, Now, Amsterdam);
         Assert.Equal(AppCase.Offered, awaiting.Case);
-        Assert.Contains("Last detection run: 2026-11-12 14:00 (UTC+01:00), 64-bit, exit code 1, no output.", awaiting.Evidence);
+        Assert.Contains("Last script run (detection or requirement): 2026-11-12 14:00 (UTC+01:00), 64-bit, exit code 1, no output.", awaiting.Evidence);
         Assert.Contains("exit code 1, no output", awaiting.Card().Detail);
 
         // An install of this revision finished with success, and a detection after it says "not there".
@@ -606,6 +1205,12 @@ public class DeviceObservationTests
         found.InstallOkText = "2026-11-12T12:50:00Z";
         Detected(found, exit: "0", output: "yes", revision: 3);
         Assert.False(AppDecisions.ProvenNotDetected(found));
+        // A run that may have been the app's requirement script's: no proof.
+        var mayBeRequirement = Evidence(verdict: "IN-PROGRESS");
+        mayBeRequirement.InstallOkText = "2026-11-12T12:50:00Z";
+        Detected(mayBeRequirement, exit: "1", output: "no", revision: 3);
+        mayBeRequirement.DetectMayReq = "yes";
+        Assert.False(AppDecisions.ProvenNotDetected(mayBeRequirement));
     }
 
     private static void Detected(AppEvidence app, string exit, string output, int revision)

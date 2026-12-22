@@ -524,9 +524,15 @@ public class DiskTreemapTests
             var scan = Scan();
             var view = ViewOf(scan, 1200);
             typeof(DiskAnalyzerView).GetField("_mapFolder", Private).SetValue(view, Node(scan, "Big"));
-            typeof(DiskAnalyzerView).GetField("_mapFile", Private).SetValue(view, new DiskFile { Path = @"c:\BIG\Movie.MP4" });
-            typeof(DiskAnalyzerView).GetMethod("DrawMap", Private, null, Type.EmptyTypes, null).Invoke(view, null);
+            var draw = typeof(DiskAnalyzerView).GetMethod("DrawMap", Private, null, Type.EmptyTypes, null);
+            var path = scan.Largest.Single(f => f.Name == "movie.mp4").Path;
+            typeof(DiskAnalyzerView).GetField("_mapFile", Private).SetValue(view, new DiskFile { Path = path });
+            draw.Invoke(view, null);
             Assert.Equal(DiskTileMark.Chosen, Tile(FileTile(view, "movie.mp4")).Mark);
+            // The path exactly: a case-sensitive folder may hold Movie.MP4 beside movie.mp4, another file.
+            typeof(DiskAnalyzerView).GetField("_mapFile", Private).SetValue(view, new DiskFile { Path = path.ToUpperInvariant() });
+            draw.Invoke(view, null);
+            Assert.Equal(DiskTileMark.None, Tile(FileTile(view, "movie.mp4")).Mark);
         });
     }
 

@@ -250,9 +250,9 @@ public class DisabledToolsTests : IDisposable
         var off = new[] { "FullReset", "ClearAppCache" };
         Assert.DoesNotContain(ToolCatalog.InGroup(ToolGroup.Apps, off), t => t.Button == "FullResetButton");
         Assert.Equal(ToolCatalog.InGroup(ToolGroup.Apps).Count - 2, ToolCatalog.InGroup(ToolGroup.Apps, off).Count);
-        Assert.Equal("Apps (3)", ToolCatalog.Heading(ToolGroup.Apps, off));
-        Assert.StartsWith("3 tools", ToolRuns.GroupSummary(ToolGroup.Apps, null, off), StringComparison.Ordinal);
-        Assert.StartsWith("5 tools", ToolRuns.GroupSummary(ToolGroup.Apps, null), StringComparison.Ordinal);
+        Assert.Equal("Apps (2)", ToolCatalog.Heading(ToolGroup.Apps, off));
+        Assert.StartsWith("2 tools", ToolRuns.GroupSummary(ToolGroup.Apps, null, off), StringComparison.Ordinal);
+        Assert.StartsWith("4 tools", ToolRuns.GroupSummary(ToolGroup.Apps, null), StringComparison.Ordinal);
         Assert.Contains(ToolCatalog.Search("reset"), t => t.Button == "FullResetButton");
         Assert.DoesNotContain(ToolCatalog.Search("reset", off), t => t.Button == "FullResetButton");
         Assert.Equal(23, ToolCatalog.Search("", off).Count);
@@ -265,6 +265,8 @@ public class DisabledToolsTests : IDisposable
         Assert.False(ToolCatalog.GroupOffered(ToolGroup.SignIn, off));
         Assert.True(ToolCatalog.GroupOffered(ToolGroup.Apps, off));
         Assert.True(ToolCatalog.GroupOffered(ToolGroup.SignIn, null));
+        // The log viewer has a group of its own; its policy name did not change with it.
+        Assert.False(ToolCatalog.GroupOffered(ToolGroup.Logs, new[] { "OpenImeLogs" }));
         // Apps always keeps its tile: Retry work apps and settings cannot be switched off.
         var all = ToolPolicy.AllTools.ToArray();
         Assert.True(ToolCatalog.GroupOffered(ToolGroup.Apps, all));

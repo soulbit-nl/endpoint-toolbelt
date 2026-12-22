@@ -72,9 +72,8 @@ internal static class ReportPage
         + ".main{display:flex;flex-direction:column;min-width:0}"
         + "header.top{padding:28px 40px 18px}"
         + ".eyebrow{margin:0;color:var(--muted);font-weight:600}h1{font-size:34px;font-weight:700;margin:2px 0 6px;line-height:1.15}.sub{color:var(--muted);margin:0}"
-        // The stripe in the logo's colours: orange, dark grey, light grey.
-        + ".stripe{display:flex;height:6px;width:100%;-webkit-print-color-adjust:exact;print-color-adjust:exact}"
-        + ".stripe i{display:block;height:100%}.stripe .s1{flex:7;background:var(--accent)}.stripe .s2{flex:2;background:var(--grey-dark)}.stripe .s3{flex:1;background:var(--grey-light)}"
+        // A quiet line below the title block, in one colour: no bar that reads as progress or a warning.
+        + ".stripe{height:2px;width:100%;background:var(--line);-webkit-print-color-adjust:exact;print-color-adjust:exact}"
         + "main{padding:8px 40px 36px;max-width:1200px;flex:1}"
         + ".card{background:var(--card);border-top:3px solid var(--accent);padding:16px 20px;margin:20px 0}"
         + "h2{font-size:18px;font-weight:700;margin:0 0 12px}h3{font-size:14px;font-weight:700;margin:0 0 8px}h4{font-size:13px;font-weight:700;margin:14px 0 6px}"
@@ -174,7 +173,7 @@ internal static class ReportPage
             .Append(Stripe).Append("\r\n<main>\r\n");
     }
 
-    private const string Stripe = "<div class=\"stripe\" aria-hidden=\"true\"><i class=\"s1\"></i><i class=\"s2\"></i><i class=\"s3\"></i></div>";
+    private const string Stripe = "<div class=\"stripe\" aria-hidden=\"true\"></div>";
 
     /// <summary>The tabs of the views; the panels follow in a "panels" block in the same order. Both sit in a "views" block, the reach of the tabs that stay in view.</summary>
     internal static void Tabs(StringBuilder html, IEnumerable<(string Id, string Title)> views)

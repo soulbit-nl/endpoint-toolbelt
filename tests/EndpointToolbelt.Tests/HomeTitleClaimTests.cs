@@ -22,7 +22,7 @@ public class HomeTitleClaimTests
         var home = HomeSummary.Build(Clean(), null, false);
         Assert.Equal("No problems found in these checks", home.Title);
         Assert.DoesNotContain("fine", home.Title);
-        Assert.Equal(Tone.Success, home.Tone);
+        Assert.Equal(Tone.Neutral, home.Tone);
         // What was not checked, and the way in for a complaint that is still there.
         Assert.Contains("not checked yet", home.Text);
         Assert.Contains("Check my apps", home.Text);

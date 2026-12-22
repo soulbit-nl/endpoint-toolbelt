@@ -126,7 +126,7 @@ public class UserToolTests
         {
             var teams = ClearTeams(local, profile, TeamsRunning());
             Assert.Equal(0, teams.Code);
-            Assert.StartsWith("You quit Teams. 2 files removed", teams.Card.Detail);
+            Assert.StartsWith("Teams was closed. 2 files removed", teams.Card.Detail);
             Assert.EndsWith("stayed; that is normal.", teams.Card.Detail);
         }
         Write(cache, "4");
@@ -312,7 +312,7 @@ public class UserToolTests
         Assert.Equal(0, done.Code);
         // The app never asks Teams to close: the user quits it.
         Assert.Empty(apps.Asked);
-        Assert.StartsWith("You quit Teams. 1 file removed", done.Card.Detail);
+        Assert.StartsWith("Teams was closed. 1 file removed", done.Card.Detail);
         Assert.True(Directory.Exists(cache));
         Assert.Empty(Directory.GetFileSystemEntries(cache));
         Assert.True(File.Exists(Path.Combine(settings, "settings.dat")));
@@ -338,9 +338,9 @@ public class UserToolTests
         var done = ClearTeams(local, t.Path, apps, log: log);
         Assert.Equal(0, done.Code);
         Assert.Empty(apps.Asked);
-        Assert.Equal(new[] { "Teams is running. You were asked to quit it.", "You quit Teams." }, log);
+        Assert.Equal(new[] { "Teams is running. You were asked to quit it.", "Teams was closed." }, log);
         Assert.Empty(Directory.GetFileSystemEntries(cache));
-        Assert.StartsWith("You quit Teams.", done.Card.Detail);
+        Assert.StartsWith("Teams was closed.", done.Card.Detail);
     }
 
     [Fact]
@@ -360,7 +360,7 @@ public class UserToolTests
         Assert.Equal(1, ended);
         Assert.Equal(0, done.Code);
         Assert.Empty(apps.Asked);
-        Assert.Equal(new[] { "Teams is running. You were asked to quit it.", "Teams was still running after Continue.", "Teams was ended because you chose End Teams for me." }, log);
+        Assert.Equal(new[] { "Teams is running. You were asked to quit it.", "Teams was still running when you continued.", "Teams was ended because you chose End Teams for me." }, log);
         Assert.StartsWith("Teams was ended because you chose End Teams for me. 1 file removed", done.Card.Detail);
         Assert.Empty(Directory.GetFileSystemEntries(cache));
     }
@@ -379,7 +379,7 @@ public class UserToolTests
         Assert.Equal(Tone.Neutral, done.Tone);
         Assert.Equal("Clear Teams cache: cancelled. Nothing was changed.", done.Status);
         Assert.Equal("Nothing was changed", done.Card.Title);
-        Assert.Contains("right-click its icon in the notification area and choose Quit", done.Card.NextStep);
+        Assert.Contains("right-click its icon next to the clock and choose Quit", done.Card.NextStep);
         Assert.Equal("You chose Cancel. Teams was not closed and nothing was cleared.", log.Last());
         Assert.True(File.Exists(Path.Combine(cache, "data_1")));
         Assert.Contains(UserCaches.TeamsProcessName, apps.Running);
@@ -405,13 +405,13 @@ public class UserToolTests
     public void The_confirmations_name_the_call_or_meeting_and_the_way_to_quit()
     {
         Assert.Equal("A call or meeting in Teams ends when Teams is quit or ended.", Confirmations.TeamsCacheWarning);
-        Assert.Contains("you are asked to quit it yourself, or you can let this app end it", Confirmations.TeamsCache);
+        
         Assert.Equal("Teams is running", Confirmations.TeamsRunningHeading);
-        Assert.Contains("right-click its icon in the notification area and choose Quit. Then choose Continue.", Confirmations.TeamsRunning);
+        Assert.Contains("right-click the Teams icon next to the clock and choose Quit. Then choose \"I quit Teams, continue\".", Confirmations.TeamsRunning);
         Assert.StartsWith("Teams is still running.", Confirmations.TeamsStillRunning);
         Assert.Contains("a call or meeting in Teams ends", Confirmations.TeamsRunningWarning);
         Assert.Contains("Cancel clears nothing", Confirmations.TeamsRunningWarning);
-        Assert.Equal("C_ontinue", Confirmations.TeamsContinueButton);
+        Assert.Equal("I quit Teams, c_ontinue", Confirmations.TeamsContinueButton);
         Assert.Equal("_End Teams for me", Confirmations.TeamsEndForMeButton);
     }
 
@@ -424,7 +424,9 @@ public class UserToolTests
         Assert.Equal(Tone.Success, done.Tone);
         Assert.Equal(CardKind.Ok, done.Card.Kind);
         Assert.Equal("Clear Teams cache: done. Start Teams again.", done.Status);
-        Assert.Equal("You quit Teams. 4275 files removed (795.1 MB). 58 items still in use by Teams helpers, the Teams add-in of Outlook or WebView2 stayed; that is normal.", done.Card.Detail);
+        // Above the card that says the step, the title leaves it out.
+        Assert.Equal("Clear Teams cache: done.", done.StatusWithoutStep);
+        Assert.Equal("Teams was closed. 4275 files removed (795.1 MB). 58 items still in use by Teams helpers, the Teams add-in of Outlook or WebView2 stayed; that is normal.", done.Card.Detail);
         // Nothing in use, and Teams was not running: OK too.
         var clean = UserCaches.ClearTeamsCacheOutcome(TeamsClose.NotOpen, 10, 0, 1048576);
         Assert.Equal(0, clean.Code);

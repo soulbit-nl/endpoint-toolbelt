@@ -36,6 +36,7 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="90" />
+                    <ColumnDefinition Width="72" />
                 </Grid.ColumnDefinitions>
                 <Path Data="{Binding Icon}" Style="{StaticResource DiskRowIcon}" StrokeThickness="1.2" Width="16" Height="16" Stretch="None"
                       Margin="0,0,6,0" VerticalAlignment="Center" IsHitTestVisible="False" />
@@ -83,6 +84,7 @@
                         </Style>
                     </TextBlock.Style>
                 </TextBlock>
+                <TextBlock Grid.Column="4" Text="{Binding ShareText}" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource TextMuted}" />
             </Grid>
         </HierarchicalDataTemplate>
 
@@ -198,25 +200,71 @@
             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
         </Style>
 
+        <!-- A column header that sorts the list by its column; the sorted one carries an arrow. -->
+        <Style x:Key="SortHeader" TargetType="Button">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource TextMuted}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusOutline}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="Transparent">
+                            <ContentPresenter RecognizesAccessKey="False" TextBlock.Foreground="{TemplateBinding Foreground}">
+                                <ContentPresenter.Resources>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                                    </Style>
+                                </ContentPresenter.Resources>
+                            </ContentPresenter>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- The note beside a file of Windows itself: not one to delete. Collapsed for any other file. -->
+        <Style x:Key="WindowsNote" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Foreground" Value="{DynamicResource ToneWarning}" />
+            <Setter Property="Margin" Value="8,0,0,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding WindowsNote}" Value="{x:Null}">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
         <!-- A largest file on a wide view: icon, name, folder (shortened in the middle) and size, in columns. -->
         <DataTemplate x:Key="FileRowWide">
-            <Grid ToolTip="{Binding Path}">
+            <Grid ToolTip="{Binding ToolTip}">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="84" />
                     <ColumnDefinition Width="90" />
                 </Grid.ColumnDefinitions>
                 <Path Data="{StaticResource FileShape}" Stroke="{DynamicResource TextMuted}" StrokeThickness="1.2" Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" Margin="0,0,10,0" />
+                <DockPanel Grid.Column="1" Margin="0,0,10,0">
+                    <TextBlock DockPanel.Dock="Right" Text="{Binding WindowsNote}" Style="{StaticResource WindowsNote}" />
+                    <TextBlock TextTrimming="CharacterEllipsis"><Run Text="{Binding Name, Mode=OneWay}" /><Run Text="  " /><Run Text="{Binding Kind, Mode=OneWay}" Foreground="{DynamicResource TextMuted}" /></TextBlock>
+                </DockPanel>
                 <TextBlock Grid.Column="2" Text="{Binding FolderShort}" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextMuted}" Margin="0,0,10,0" />
-                <TextBlock Grid.Column="3" Text="{Binding SizeText}" HorizontalAlignment="Right" />
+                <TextBlock Grid.Column="3" Text="{Binding ChangedText}" Foreground="{DynamicResource TextMuted}" />
+                <TextBlock Grid.Column="4" Text="{Binding SizeText}" HorizontalAlignment="Right" />
             </Grid>
         </DataTemplate>
 
         <!-- A largest file on a narrow view: the folder as a muted second line below the name. -->
         <DataTemplate x:Key="FileRowNarrow">
-            <Grid ToolTip="{Binding Path}">
+            <Grid ToolTip="{Binding ToolTip}">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
@@ -224,10 +272,16 @@
                 </Grid.ColumnDefinitions>
                 <Path Data="{StaticResource FileShape}" Stroke="{DynamicResource TextMuted}" StrokeThickness="1.2" Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center" />
                 <StackPanel Grid.Column="1" Margin="0,0,10,0">
-                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding WindowsNote}" Style="{StaticResource WindowsNote}" />
+                        <TextBlock TextTrimming="CharacterEllipsis"><Run Text="{Binding Name, Mode=OneWay}" /><Run Text="  " /><Run Text="{Binding Kind, Mode=OneWay}" Foreground="{DynamicResource TextMuted}" /></TextBlock>
+                    </DockPanel>
                     <TextBlock Text="{Binding FolderShort}" TextTrimming="CharacterEllipsis" FontSize="11" Foreground="{DynamicResource TextMuted}" />
                 </StackPanel>
-                <TextBlock Grid.Column="2" Text="{Binding SizeText}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding SizeText}" HorizontalAlignment="Right" />
+                    <TextBlock Text="{Binding ChangedText}" HorizontalAlignment="Right" FontSize="11" Foreground="{DynamicResource TextMuted}" />
+                </StackPanel>
             </Grid>
         </DataTemplate>
 
@@ -240,7 +294,9 @@
                     <ColumnDefinition Width="90" />
                     <ColumnDefinition Width="120" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                <TextBlock TextTrimming="CharacterEllipsis" ToolTip="{Binding Kind}">
+                    <Run Text="{Binding Name, Mode=OneWay}" /><Run Text="  " /><Run Text="{Binding Kind, Mode=OneWay}" Foreground="{DynamicResource TextMuted}" />
+                </TextBlock>
                 <TextBlock Grid.Column="1" Text="{Binding CountText}" HorizontalAlignment="Right" />
                 <TextBlock Grid.Column="2" Text="{Binding SizeText}" HorizontalAlignment="Right" />
                 <Grid Grid.Column="3" Margin="10,0,0,0">
@@ -260,6 +316,7 @@
     <DockPanel LastChildFill="True">
         <!-- The drive, its space, and the scan. The box takes the room there is (up to a limit); the free space
              and the light scan switch go on the line below, which wraps on a narrow window. -->
+        <TextBlock DockPanel.Dock="Top" Text="Drive or folder to scan. Choose one, or type the path of a folder." FontSize="12" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,4" />
         <Grid DockPanel.Dock="Top" Margin="0,0,0,6">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" MinWidth="200" MaxWidth="560" />
@@ -276,7 +333,7 @@
                 </ComboBox.ItemTemplate>
             </ComboBox>
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                <Button x:Name="ScanButton" Style="{StaticResource SecondaryButton}" Content="_Scan" Click="OnScan" Margin="0"
+                <Button x:Name="ScanButton" Style="{StaticResource PrimaryButton}" Content="_Scan" Click="OnScan" Margin="0"
                         AutomationProperties.HelpText="Reads this drive's folders and files with your own rights. Nothing is changed." />
                 <Button x:Name="StopButton" Style="{StaticResource SecondaryButton}" Content="St_op" Click="OnStop" Margin="0" Visibility="Collapsed"
                         AutomationProperties.HelpText="Stops the scan. Nothing is changed." />
@@ -285,7 +342,7 @@
         <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
             <TextBlock x:Name="Capacity" Margin="0,0,20,4" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextMuted}"
                        AutomationProperties.LiveSetting="Polite" />
-            <CheckBox x:Name="LightScanBox" Style="{StaticResource ThemedCheckBox}" Foreground="{DynamicResource TextPrimary}" Content="Li_ght scan: slower, keeps the PC responsive" Margin="0,0,0,4"
+            <CheckBox x:Name="LightScanBox" Style="{StaticResource ThemedCheckBox}" Foreground="{DynamicResource TextPrimary}" Content="Li_ght scan: takes longer, keeps your PC quick to use" Margin="0,0,0,4"
                       Checked="OnLightScan" Unchecked="OnLightScan"
                       AutomationProperties.HelpText="Reads with fewer readers at low priority, so the PC stays usable. You can switch it on or off while a scan runs." />
         </WrapPanel>
@@ -304,7 +361,7 @@
                 <Button x:Name="FoldersTab" Style="{StaticResource NavButton}" Content="_Folders" Click="OnView" Tag="Selected" />
                 <Button x:Name="FilesTab" Style="{StaticResource NavButton}" Content="_Largest files" Click="OnView" />
                 <Button x:Name="TypesTab" Style="{StaticResource NavButton}" Content="File _types" Click="OnView" />
-                <Button x:Name="MapTab" Style="{StaticResource NavButton}" Content="Tree_map" Click="OnView" />
+                <Button x:Name="MapTab" Style="{StaticResource NavButton}" Content="_Map" Click="OnView" />
             </WrapPanel>
         </Border>
 
@@ -312,14 +369,18 @@
         <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
             <TextBlock x:Name="Status" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,8"
                        AutomationProperties.LiveSetting="Polite" />
+            <!-- What the steps below act on, or what to choose first: the steps are grey until something is chosen. -->
+            <TextBlock x:Name="Chosen" FontSize="12" Foreground="{DynamicResource TextPrimary}" TextTrimming="CharacterEllipsis" Margin="0,0,0,6" Visibility="Collapsed" />
             <WrapPanel>
                 <Button x:Name="OpenButton" Style="{StaticResource SecondaryButton}" Content="Open in File _Explorer" Click="OnOpen" IsEnabled="False"
-                        AutomationProperties.HelpText="Opens the selected folder, or the folder of the selected file, in File Explorer." />
+                        AutomationProperties.HelpText="Opens the chosen folder in File Explorer, or shows the chosen file there." />
                 <Button x:Name="ScanFolderButton" Style="{StaticResource SecondaryButton}" Content="Scan this fo_lder only" Click="OnScanFolder" IsEnabled="False"
-                        AutomationProperties.HelpText="Scans the selected folder again on its own, fresh: quicker than the whole drive, for instance after cleaning up." />
+                        AutomationProperties.HelpText="Scans the chosen folder again on its own, fresh: quicker than the whole drive, for instance after cleaning up." />
+                <Button x:Name="TypeFilesButton" Style="{StaticResource SecondaryButton}" Content="Show the _files of this type" Click="OnTypeFiles" IsEnabled="False" Visibility="Collapsed"
+                        AutomationProperties.HelpText="Shows Largest files with the files of the chosen type only." />
                 <Button x:Name="ExportButton" Style="{StaticResource SecondaryButton}" Content="Export _HTML" Click="OnExport" IsEnabled="False"
                         AutomationProperties.HelpText="Saves this scan as a web page in your Downloads folder." />
-                <Button x:Name="PopOutButton" Style="{StaticResource LinkButton}" Content="Open in its own _window" Click="OnPopOut" VerticalAlignment="Center" Margin="4,0,0,8"
+                <Button x:Name="PopOutButton" Style="{StaticResource LinkButton}" Content="Open in its own _window" Click="OnPopOut" VerticalAlignment="Center" Margin="4,0,0,8" Visibility="Collapsed"
                         AutomationProperties.HelpText="Moves this analysis into a window of its own that you can make larger. Closing that window brings it back here." />
             </WrapPanel>
         </StackPanel>
@@ -333,7 +394,7 @@
                     <ColumnDefinition x:Name="MapColumn" Width="0" />
                 </Grid.ColumnDefinitions>
                 <TextBlock x:Name="Empty" Margin="10" TextWrapping="Wrap" Foreground="{DynamicResource TextMuted}"
-                           Text="Choose a drive or a folder, or type the path of a folder, and select Scan. The scan reads with your own rights and changes nothing. Folders you cannot open, such as other people's profiles, show their size only." />
+                           Text="Choose a drive or a folder above, or type the path of a folder, and select Scan.&#10;&#10;You then see four views: Folders (which folders take the most space), Largest files, File types (the space per kind of file) and Map (blocks as large as what they hold).&#10;&#10;The scan reads with your own rights and changes nothing. A whole drive takes a few minutes. Folders you cannot open, such as other people's profiles, show their size only." />
                 <Grid x:Name="FoldersView" Visibility="Collapsed">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -343,31 +404,46 @@
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="90" />
+                            <ColumnDefinition Width="72" />
                         </Grid.ColumnDefinitions>
                         <TextBlock Text="Name" FontWeight="SemiBold" Foreground="{DynamicResource TextMuted}" />
                         <TextBlock Grid.Column="1" Text="Size on disk" FontWeight="SemiBold" Foreground="{DynamicResource TextMuted}" HorizontalAlignment="Right" />
+                        <TextBlock x:Name="FolderShareHeader" Grid.Column="2" Text="% of used" FontWeight="SemiBold" Foreground="{DynamicResource TextMuted}" HorizontalAlignment="Right"
+                                   ToolTip="Each folder's share of the space in use (or of the folder you scanned)" />
                     </Grid>
                     <TreeView x:Name="Tree" Grid.Row="1" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource TextPrimary}" ItemTemplate="{StaticResource DiskRowTemplate}"
                               ItemContainerStyle="{StaticResource DiskTreeItem}" SelectedItemChanged="OnTreeSelection"
                               VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
-                              ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Folders by size" />
+                              ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Visible" AutomationProperties.Name="Folders by size" />
                 </Grid>
                 <Grid x:Name="FilesView" Visibility="Collapsed" SizeChanged="OnListsSize">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
-                    <Grid Margin="28,2,24,4">
+                    <!-- Shown when Largest files holds one file type only (from File types). -->
+                    <DockPanel x:Name="FilesFilter" Margin="5,2,15,6" Visibility="Collapsed">
+                        <Button DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="Show _all files" Click="OnShowAllFiles" VerticalAlignment="Center" />
+                        <TextBlock x:Name="FilesFilterText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
+                    </DockPanel>
+                    <Grid Grid.Row="1" Margin="29,2,15,4">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition x:Name="FolderHeaderColumn" Width="*" />
+                            <ColumnDefinition x:Name="ChangedHeaderColumn" Width="84" />
                             <ColumnDefinition Width="90" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock x:Name="FileHeader" Text="File" Style="{StaticResource ColumnHeader}" />
-                        <TextBlock x:Name="FolderHeader" Grid.Column="1" Text="Folder" Style="{StaticResource ColumnHeader}" />
-                        <TextBlock Grid.Column="2" Text="Size on disk" Style="{StaticResource ColumnHeader}" HorizontalAlignment="Right" />
+                        <Button x:Name="FileHeader" Tag="name" Content="File" Style="{StaticResource SortHeader}" Click="OnSortFiles" HorizontalAlignment="Left"
+                                AutomationProperties.HelpText="Sorts the list by name." />
+                        <Button x:Name="FolderHeader" Grid.Column="1" Tag="folder" Content="Folder" Style="{StaticResource SortHeader}" Click="OnSortFiles" HorizontalAlignment="Left"
+                                AutomationProperties.HelpText="Sorts the list by folder." />
+                        <Button x:Name="ChangedHeader" Grid.Column="2" Tag="changed" Content="Changed" Style="{StaticResource SortHeader}" Click="OnSortFiles" HorizontalAlignment="Left"
+                                AutomationProperties.HelpText="Sorts the list by when the file was last changed." />
+                        <Button x:Name="SizeHeader" Grid.Column="3" Tag="size" Content="Size on disk &#x25BC;" Style="{StaticResource SortHeader}" Click="OnSortFiles" HorizontalAlignment="Right"
+                                AutomationProperties.HelpText="Sorts the list by size, the largest first." />
                     </Grid>
-                    <ListBox x:Name="FilesList" Grid.Row="1" Style="{StaticResource DiskList}" ItemTemplate="{StaticResource FileRowWide}"
+                    <ListBox x:Name="FilesList" Grid.Row="2" Style="{StaticResource DiskList}" ItemTemplate="{StaticResource FileRowWide}" ScrollViewer.VerticalScrollBarVisibility="Visible"
                              SelectionChanged="OnListSelection" AutomationProperties.Name="Largest files" />
                 </Grid>
                 <Grid x:Name="TypesView" Visibility="Collapsed">
@@ -375,7 +451,7 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
-                    <Grid Margin="4,2,24,4">
+                    <Grid Margin="5,2,15,4">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="70" />
@@ -385,15 +461,16 @@
                         <TextBlock Text="Type" Style="{StaticResource ColumnHeader}" />
                         <TextBlock Grid.Column="1" Text="Files" Style="{StaticResource ColumnHeader}" HorizontalAlignment="Right" />
                         <TextBlock Grid.Column="2" Text="Size on disk" Style="{StaticResource ColumnHeader}" HorizontalAlignment="Right" />
-                        <TextBlock Grid.Column="3" Text="Share" ToolTip="Share of the used space" Style="{StaticResource ColumnHeader}" Margin="10,0,0,0" />
+                        <TextBlock x:Name="TypeShareHeader" Grid.Column="3" Text="% of used" ToolTip="Each type's share of the space in use (or of the folder you scanned)" Style="{StaticResource ColumnHeader}" Margin="10,0,0,0" />
                     </Grid>
-                    <ListBox x:Name="TypesList" Grid.Row="1" Style="{StaticResource DiskList}" ItemTemplate="{StaticResource TypeRow}"
-                             SelectionChanged="OnTypeSelection" AutomationProperties.Name="File types" />
+                    <ListBox x:Name="TypesList" Grid.Row="1" Style="{StaticResource DiskList}" ItemTemplate="{StaticResource TypeRow}" ScrollViewer.VerticalScrollBarVisibility="Visible"
+                             SelectionChanged="OnTypeSelection" MouseDoubleClick="OnTypeDoubleClick" AutomationProperties.Name="File types" />
                 </Grid>
                 <Grid x:Name="MapView" Visibility="Collapsed">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
                     <DockPanel Margin="4,2,4,6">
                         <Button x:Name="MapUp" DockPanel.Dock="Left" Style="{StaticResource CompactButton}" Content="_Up" Click="OnMapUp" MinWidth="56" Margin="0,0,10,0"
@@ -402,8 +479,24 @@
                         <TextBlock x:Name="MapPath" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextMuted}" SizeChanged="OnMapPathSize" />
                     </DockPanel>
                     <!-- The tiles take the keyboard focus in size order, the largest first. -->
-                    <Canvas x:Name="Map" Grid.Row="1" ClipToBounds="True" SizeChanged="OnMapSize" Background="Transparent" AutomationProperties.Name="Treemap"
+                    <Canvas x:Name="Map" Grid.Row="1" ClipToBounds="True" SizeChanged="OnMapSize" Background="Transparent" AutomationProperties.Name="Map"
                             KeyboardNavigation.TabNavigation="Local" />
+                    <!-- What the colours mean, in the map's own colours; the names of small blocks are in their tooltips. -->
+                    <WrapPanel Grid.Row="2" Margin="4,6,4,0" TextBlock.FontSize="11" TextBlock.Foreground="{DynamicResource TextMuted}">
+                        <StackPanel Orientation="Horizontal" Margin="0,0,14,2">
+                            <Rectangle x:Name="LegendFolder" Width="12" Height="12" RadiusX="2" RadiusY="2" Stroke="{DynamicResource TextMuted}" StrokeThickness="0.5" Margin="0,0,5,0" />
+                            <TextBlock Text="A folder (each its own colour)" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,14,2">
+                            <Rectangle x:Name="LegendFiles" Width="12" Height="12" RadiusX="2" RadiusY="2" Stroke="{DynamicResource TextMuted}" StrokeThickness="0.5" Margin="0,0,5,0" />
+                            <TextBlock Text="Files" />
+                        </StackPanel>
+                        <StackPanel x:Name="LegendRestPart" Orientation="Horizontal" Margin="0,0,14,2">
+                            <Rectangle x:Name="LegendRest" Width="12" Height="12" RadiusX="2" RadiusY="2" Stroke="{DynamicResource TextMuted}" StrokeThickness="0.5" Margin="0,0,5,0" />
+                            <TextBlock x:Name="LegendRestText" />
+                        </StackPanel>
+                        <TextBlock Text="Point at a block for its name and size." Margin="0,0,0,2" />
+                    </WrapPanel>
                 </Grid>
             </Grid>
         </Border>

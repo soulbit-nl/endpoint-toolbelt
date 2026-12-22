@@ -153,9 +153,34 @@ public static class DeviceReport
         var warns = list.Where(r => r.Status == HealthStatus.Warn).Select(r => HealthChecks.ReportName(r.Name)).ToList();
         if (list.Count == 0) { yield break; }
         if (fails.Count == 0 && warns.Count == 0) { yield return string.Format(CultureInfo.InvariantCulture, "Summary   : all {0} checks OK", list.Count); }
+        else { yield return string.Format(CultureInfo.InvariantCulture, "Summary   : {0} of {1} checks OK", list.Count(r => r.Status == HealthStatus.Pass), list.Count); }
         if (fails.Count > 0) { yield return "Problems  : " + string.Join(", ", fails); }
         if (warns.Count > 0) { yield return "To check  : " + string.Join(", ", warns); }
         yield return "";
+    }
+
+    /// <summary>
+    /// Every check on a line of its own: its status, its technical name with the name of its row in
+    /// the app after it, and what was found, each in a column as wide as its longest entry, so a long
+    /// name never runs into the finding.
+    /// </summary>
+    internal static IEnumerable<string> HealthLines(IEnumerable<HealthResult> health)
+    {
+        var list = (health ?? Enumerable.Empty<HealthResult>()).ToList();
+        var names = list.Select(r => NameWithApp(r.Name)).ToList();
+        var width = names.Select(n => n.Length).DefaultIfEmpty(0).Max() + 2;
+        for (var i = 0; i < list.Count; i++)
+        {
+            yield return "[" + list[i].StatusWord.PadRight(7) + "] " + names[i].PadRight(width) + list[i].ReportDetail;
+        }
+    }
+
+    /// <summary>"Last IME check-in (app: Work app installer)": the report's name, and the app's where it differs.</summary>
+    internal static string NameWithApp(string check)
+    {
+        var name = HealthChecks.ReportName(check);
+        var inApp = HealthView.InApp(check);
+        return inApp == null || string.Equals(inApp, name, StringComparison.OrdinalIgnoreCase) ? name : name + " (app: " + inApp + ")";
     }
 
     /// <summary>
@@ -214,7 +239,7 @@ public static class DeviceReport
             string.Format(CultureInfo.InvariantCulture, "Tenant    : {0}  ({1})", dsreg?.TenantName ?? "", dsreg?.TenantId ?? ""),
             "Device ID : " + (dsreg?.DeviceId ?? ""),
             "IME ver.  : " + facts.ImeVersion,
-            "Service   : " + (status == null ? "not available"
+            "Service   : " + ProductInfo.DisplayName + " service " + (status == null ? "not available"
                 : string.IsNullOrWhiteSpace(status.ServiceVersion) ? "available" : "available (version " + status.ServiceVersion + ")"),
         });
         if (status?.LastResultAction is ToolbeltAction last)
@@ -253,10 +278,7 @@ public static class DeviceReport
         // A summary first; then every detailed check on one line. The advice for the user
         // stays in the window: the report is for IT support.
         lines.AddRange(HealthSummaryLines(health));
-        foreach (var r in health)
-        {
-            lines.Add(string.Format(CultureInfo.InvariantCulture, "[{0,-7}] {1,-22} {2}", r.StatusWord, HealthChecks.ReportName(r.Name), r.ReportDetail));
-        }
+        lines.AddRange(HealthLines(health));
         lines.Add("");
         lines.Add("----- MICROSOFT 365 APPS -----");
         lines.AddRange(OfficeInstall.ReportLines(facts.Office));

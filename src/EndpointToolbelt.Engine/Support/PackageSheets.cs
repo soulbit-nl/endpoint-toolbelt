@@ -592,6 +592,12 @@ public static class PackageSheets
     // --- Enrollment Status Page -------------------------------------------------------------------
 
     public const int EspMaxRows = 2000;
+
+    /// <summary>The most value names of the device preparation key the sheet lists.</summary>
+    public const int DevicePreparationMaxValues = 50;
+
+    /// <summary>The category the sheet gives the values of the device preparation key.</summary>
+    public const string DevicePreparationRows = "Device preparation";
     public const string EspRoot = @"SOFTWARE\Microsoft\Windows\Autopilot\EnrollmentStatusTracking";
     private static readonly Regex Sid = new("^S-1-[0-9]+(-[0-9]+){1,14}$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
@@ -626,13 +632,19 @@ public static class PackageSheets
     /// The Enrollment Status Page's tracking state: every key with an InstallationState value under
     /// EnrollmentStatusTracking for the device and for the requesting user only, the number of
     /// entries per expected-item list, and whether the device and user phases were skipped
-    /// (FirstSync of the Intune enrollment). States and names only, no secrets.
+    /// (FirstSync of the Intune enrollment). Then the value names of Windows Autopilot device
+    /// preparation's settings key, which has no Enrollment Status Page of its own. States and names
+    /// only, no secrets.
     /// </summary>
     public static List<EspRow> EspRows(RunContext run, string root = EspRoot)
     {
         var registry = run.Services.Registry;
         var rows = new List<EspRow>();
-        if (!registry.KeyExists(root)) { return rows; }
+        if (!registry.KeyExists(root))
+        {
+            DevicePreparation(run, registry, rows);
+            return rows;
+        }
         var scopes = new List<KeyValuePair<string, string>> { new("Device", root + @"\Device") };
         if (Sid.IsMatch(run.CallerSid ?? "")) { scopes.Add(new("User", root + "\\" + run.CallerSid)); }
         foreach (var scope in scopes)
@@ -694,7 +706,95 @@ public static class PackageSheets
                 }
             }
         }
+        DevicePreparation(run, registry, rows);
         return rows;
+    }
+
+    /// <summary>
+    /// The value names of the device preparation key, without their data: its layout is not
+    /// documented. Read are only CueAutoLaunchState, of which only "pending" (Company Portal has not
+    /// opened the setup status by itself yet) is named, and what the key keeps of a failed setup, which
+    /// gets a row of its own on top.
+    /// </summary>
+    private static void DevicePreparation(RunContext run, IRegistry registry, List<EspRow> rows)
+    {
+        var key = MdmSettingEvidence.DevicePreparationKey;
+        IReadOnlyList<string> names;
+        try
+        {
+            if (!registry.KeyExists(key)) { return; }
+        }
+        catch (Exception ex)
+        {
+            run.Log("Could not read the device preparation settings: " + ex.Message, LogSeverity.Warning);
+            rows.Add(new EspRow { Scope = "Device", Category = DevicePreparationRows, Item = "(settings key)", State = "Unknown", Raw = "could not be read" });
+            return;
+        }
+        // CueAutoLaunchState first, so the cap never hides the one value the sheet reads.
+        try { names = registry.ValueNames(key).OrderBy(n => !string.Equals(n, MdmSettingEvidence.CueAutoLaunchState, StringComparison.OrdinalIgnoreCase)).ThenBy(n => n, StringComparer.OrdinalIgnoreCase).ToList(); }
+        catch (Exception ex)
+        {
+            run.Log("Could not read the device preparation settings: " + ex.Message, LogSeverity.Warning);
+            rows.Add(new EspRow { Scope = "Device", Category = DevicePreparationRows, Item = "(settings key)", State = "Unknown", Raw = "could not be read" });
+            return;
+        }
+        if (names.Count == 0)
+        {
+            rows.Add(new EspRow { Scope = "Device", Category = DevicePreparationRows, Item = "(settings key, no values)", State = "Present" });
+            return;
+        }
+        if (FailedPreparation(run, registry) is { } failure)
+        {
+            // Where the Enrollment Status Page tracks items, those say how the setup goes.
+            var tracked = rows.Any(r => r.Category is not ("Settings" or "Expected items"));
+            rows.Add(new EspRow
+            {
+                Scope = "Device",
+                Category = DevicePreparationRows,
+                Item = failure.Text,
+                State = failure.Ongoing && !tracked ? "Failed" : "Setup failed",
+                Raw = failure.Code,
+            });
+        }
+        foreach (var name in names.Take(DevicePreparationMaxValues))
+        {
+            var cue = false;
+            if (string.Equals(name, MdmSettingEvidence.CueAutoLaunchState, StringComparison.OrdinalIgnoreCase))
+            {
+                try { cue = MdmSettingEvidence.CueState(MachineRegistry.AsText(registry.GetValue(key, name))) == "pending"; }
+                catch (Exception) { cue = false; }
+            }
+            var plain = new string(RunContext.PlainText(name).Where(c => !char.IsControl(c)).ToArray()).Trim();
+            var item = name.Length == 0 ? "(default)" : plain.Length == 0 ? "(name of control characters)" : plain;
+            rows.Add(new EspRow
+            {
+                Scope = "Device",
+                Category = DevicePreparationRows,
+                Item = item.Length > 100 ? item.Substring(0, 100) : item,
+                State = cue ? "Pending" : "Present",
+                Raw = cue ? "pending" : "",
+            });
+        }
+        if (names.Count > DevicePreparationMaxValues)
+        {
+            rows.Add(new EspRow { Scope = "Device", Category = DevicePreparationRows, Item = TextFormat.Count(names.Count - DevicePreparationMaxValues, "more value"), State = "Present" });
+        }
+    }
+
+    private static PreparationFailure FailedPreparation(RunContext run, IRegistry registry)
+    {
+        try
+        {
+            string Data(string key, string name) => MachineRegistry.AsText(registry.GetValue(key, name));
+            const string key = MdmSettingEvidence.DevicePreparationKey;
+            return MdmSettingEvidence.FailedPreparation(Data(key, "PageStatus"), Data(key, "PageEnabled"), Data(key, "PageErrorCode"),
+                Data(MdmSettingEvidence.DevicePreparationProviderKey, "EndTimeInUtc"), DateTime.UtcNow);
+        }
+        catch (Exception ex)
+        {
+            run.Log("Could not read the result of device preparation: " + ex.Message, LogSeverity.Warning);
+            return null;
+        }
     }
 
     public static Sheet EspSheet(IReadOnlyList<EspRow> rows) => new()
@@ -710,7 +810,7 @@ public static class PackageSheets
             new SheetColumn("Raw value", 12, CellKind.Text, F<EspRow>(r => r.Raw)),
         },
         Rows = (rows ?? Array.Empty<EspRow>()).Where(r => r != null).Cast<object>().ToList(),
-        Attention = o => ((EspRow)o).State == "Error" || ((EspRow)o).State == "In progress",
-        EmptyText = "No Enrollment Status Page tracking state on this device (it did not go through Autopilot or the ESP).",
+        Attention = o => ((EspRow)o).State is "Error" or "Failed" or "In progress",
+        EmptyText = "No Enrollment Status Page tracking state and no Windows Autopilot device preparation settings were found on this device.",
     };
 }

@@ -162,9 +162,53 @@ internal sealed class DiskRow : INotifyPropertyChanged
         IsFiles = files;
     }
 
+    /// <summary>A row below a folder's files row: one of the largest files, or (<paramref name="file"/> null) the folder's other files together.</summary>
+    private DiskRow(DiskRow filesRow, long capacity, DiskFile file, long restCount, long restBytes)
+        : this(filesRow.Node, capacity, filesRow, false)
+    {
+        IsFiles = true;
+        File = file;
+        _restCount = restCount;
+        _restBytes = restBytes;
+    }
+
+    private readonly long _restCount;
+    private readonly long _restBytes;
+
     public DiskNode Node { get; }
     public DiskRow Parent { get; }
     public bool IsFiles { get; }
+
+    /// <summary>The file of a row below a files row; null for any other row.</summary>
+    public DiskFile File { get; }
+
+    /// <summary>The row below a files row that stands for the folder's other, smaller files.</summary>
+    public bool IsRest => IsFiles && File == null && Parent != null && Parent.IsFiles;
+
+    /// <summary>A row below a files row (a file, or the other files).</summary>
+    private bool InFiles => File != null || IsRest;
+
+    /// <summary>
+    /// The scan's largest files by folder, set on the top row when the scan is done: a folder's
+    /// files row then opens to show them.
+    /// </summary>
+    internal DiskKeptFiles Kept { get; set; }
+
+    private DiskKeptFiles KeptFiles
+    {
+        get
+        {
+            var top = this;
+            while (top.Parent != null) { top = top.Parent; }
+            return top.Kept;
+        }
+    }
+
+    /// <summary>The bytes the row stands for.</summary>
+    internal long Bytes => File != null ? File.Allocated : IsRest ? _restBytes : IsFiles ? Node.OwnFilesAllocated : Node.Allocated;
+
+    /// <summary>The row's share in percent of what the shares are against (the used space, or the scanned folder); empty while the scan runs or when the size is unknown.</summary>
+    public string ShareText => _live || (!IsFiles && !Node.SizeKnown) ? "" : DiskSize.Share(Bytes, _capacity);
 
     /// <summary>The scan still runs: the row shows the sizes counted so far.</summary>
     public bool IsLive => _live;
@@ -172,9 +216,9 @@ internal sealed class DiskRow : INotifyPropertyChanged
     /// <summary>The folder's size still grows: the scan has not read all of it yet.</summary>
     public bool Counting => _live && !IsFiles && Node.Access is DiskAccess.Open or DiskAccess.Partial && !Node.Finished;
 
-    public string Name => IsFiles ? Words.Count(Node.OwnFileCount, "file") + " in this folder" : Node.Name;
-    public string SizeText => IsFiles ? DiskSize.Text(Node.OwnFilesAllocated) : Node.SizeKnown ? DiskSize.Text(Node.Allocated) : "unknown";
-    public string Note => IsFiles ? null : DiskReport.Note(Node);
+    public string Name => File != null ? File.Name : IsRest ? Words.Count(_restCount, "smaller file") : IsFiles ? Words.Count(Node.OwnFileCount, "file") + " in this folder" : Node.Name;
+    public string SizeText => InFiles || IsFiles ? DiskSize.Text(Bytes) : Node.SizeKnown ? DiskSize.Text(Node.Allocated) : "unknown";
+    public string Note => File != null ? (File.OfWindows ? "part of Windows" : null) : IsFiles ? null : DiskReport.Note(Node);
     /// <summary>The row's icon in a 16 x 16 box: a folder, a file, a lock or a link. Its colours come from the theme (see <see cref="IconKind"/>).</summary>
     public Geometry Icon => IconKind switch
     {
@@ -191,7 +235,8 @@ internal sealed class DiskRow : INotifyPropertyChanged
     public bool SizeMuted => (!IsFiles && !Node.SizeKnown) || Counting;
     public FontWeight Weight => Parent == null ? FontWeights.SemiBold : FontWeights.Normal;
 
-    public string ToolTip => IsFiles ? Node.Path : Node.Access switch
+    public string ToolTip => File != null ? File.Path + (File.OfWindows ? Environment.NewLine + WindowsFileText : "")
+        : IsFiles ? Node.Path : Node.Access switch
     {
         DiskAccess.Closed when Node.ZeroInPart => Node.Path + Environment.NewLine + "You cannot open this folder. The service could measure only part of it and counted nothing, so its size is unknown.",
         DiskAccess.Closed when Node.Measured => Node.Path + Environment.NewLine + "You cannot open this folder. Its size was measured" + (Node.MeasuredInPart ? " in part only, so it is at least this" : "") + "; what is in it is not shown.",
@@ -200,8 +245,11 @@ internal sealed class DiskRow : INotifyPropertyChanged
         DiskAccess.Partial => Node.Path + Environment.NewLine + "Part of this folder could not be read.",
         _ when Counting => Node.Path + Environment.NewLine + Words.Count(Node.FileCount, "file") + " so far. Still counting.",
         _ when _live => Node.Path + Environment.NewLine + Words.Count(Node.FileCount, "file") + ".",
-        _ => Node.Path + Environment.NewLine + FilesText(Node) + ", " + DiskSize.Share(Node.Allocated, _capacity) + (InFolderScan ? " of the scanned folder" : " of the drive"),
+        _ => Node.Path + Environment.NewLine + FilesText(Node) + ", " + DiskSize.Share(Node.Allocated, _capacity) + (InFolderScan ? " of the scanned folder" : " of the used space"),
     };
+
+    /// <summary>Said of a file that belongs to Windows itself.</summary>
+    internal const string WindowsFileText = "Part of Windows: do not delete it yourself. Windows sizes it and cleans it up.";
 
     /// <summary>"12 files" when every file was read; "12 files read, 80 counted by the service" when closed folders below were counted only.</summary>
     internal static string FilesText(DiskNode node)
@@ -232,7 +280,9 @@ internal sealed class DiskRow : INotifyPropertyChanged
     private List<DiskRow> Build()
     {
         var rows = new List<DiskRow>();
-        if (IsFiles || Node.Access is not (DiskAccess.Open or DiskAccess.Partial)) { return rows; }
+        if (InFiles) { return rows; }
+        if (IsFiles) { return BuildFiles(); }
+        if (Node.Access is not (DiskAccess.Open or DiskAccess.Partial)) { return rows; }
         var kept = _children?.Where(r => !r.IsFiles).ToDictionary(r => r.Node);
         // While the scan runs the folders are in the order they were found: the rows take the order of their sizes now.
         IEnumerable<DiskNode> folders = Node.Folders;
@@ -251,10 +301,45 @@ internal sealed class DiskRow : INotifyPropertyChanged
         {
             rows.Add(kept != null && kept.TryGetValue(folder, out var row) ? row : new DiskRow(folder, _capacity, this, _live));
         }
-        // The files row once the folder's own list is read (its own files are then all known).
+        // The files row once the folder's own list is read (its own files are then all known), in its
+        // place by size among the folders: before the first folder that is smaller.
         if (Node.OwnFileCount > 0 && (!_live || Node.Listed))
         {
-            rows.Add(_children?.FirstOrDefault(r => r.IsFiles) ?? new DiskRow(Node, _capacity, this, files: true, live: _live));
+            var files = _children?.FirstOrDefault(r => r.IsFiles) ?? new DiskRow(Node, _capacity, this, files: true, live: _live);
+            var size = Node.OwnFilesAllocated;
+            var at = rows.FindIndex(r => r.Node.Allocated < size);
+            rows.Insert(at < 0 ? rows.Count : at, files);
+        }
+        return rows;
+    }
+
+    // The rows below a files row once the scan is done: each of the folder's files among the scan's
+    // largest files, then its other files as one row. Rows made before are kept (by the file's path).
+    private List<DiskRow> BuildFiles()
+    {
+        var rows = new List<DiskRow>();
+        var kept = KeptFiles;
+        if (_live || kept == null) { return rows; }
+        var bytes = Node.OwnFilesAllocated;
+        long count = Node.OwnFileCount;
+        // Keyed by the exact path: a case-sensitive folder may hold Data.bin and data.bin side by side.
+        Dictionary<string, DiskRow> before = null;
+        if (_children != null)
+        {
+            before = new Dictionary<string, DiskRow>(StringComparer.Ordinal);
+            foreach (var r in _children.Where(r => r.File != null)) { before[r.File.Path] = r; }
+        }
+        foreach (var file in kept.In(Node))
+        {
+            if (file.Allocated <= 0 || file.Allocated > bytes || count <= 0) { continue; }
+            rows.Add(before != null && before.TryGetValue(file.Path, out var row) ? row : new DiskRow(this, _capacity, file, 0, 0));
+            bytes -= file.Allocated;
+            count--;
+        }
+        if (rows.Count > 0 && count > 0 && bytes > 0)
+        {
+            var rest = _children?.FirstOrDefault(r => r.IsRest);
+            rows.Add(rest != null && rest._restCount == count && rest._restBytes == bytes ? rest : new DiskRow(this, _capacity, null, count, bytes));
         }
         return rows;
     }
@@ -279,7 +364,11 @@ internal sealed class DiskRow : INotifyPropertyChanged
     /// </summary>
     public void Refresh()
     {
-        if (_children != null)
+        if (_children != null && IsFiles)
+        {
+            if (!_live) { _children.Sync(Build()); }
+        }
+        else if (_children != null)
         {
             if (!_live || IsExpanded || Parent == null)
             {
@@ -303,6 +392,7 @@ internal sealed class DiskRow : INotifyPropertyChanged
         Changed(nameof(Name));
         Changed(nameof(AccessibleName));
         Changed(nameof(SizeText));
+        Changed(nameof(ShareText));
         Changed(nameof(Note));
         Changed(nameof(ToolTip));
         Changed(nameof(SizeMuted));
@@ -318,13 +408,14 @@ internal sealed class DiskRow : INotifyPropertyChanged
         var open = Node.Access is DiskAccess.Open or DiskAccess.Partial;
         var folders = open ? Node.Folders.Count : 0;
         var files = open && Node.OwnFileCount > 0 && (!_live || Node.Listed);
-        var hasFiles = _children.Count > 0 && _children[_children.Count - 1].IsFiles;
+        var hasFiles = false;
+        foreach (var row in _children) { if (row.IsFiles) { hasFiles = true; break; } }
         if (_children.Count - (hasFiles ? 1 : 0) != folders || hasFiles != files) { return false; }
         if (!sorted) { return true; }
         var last = long.MaxValue;
-        for (var i = 0; i < folders; i++)
+        foreach (var row in _children)
         {
-            var size = _children[i].Node.Allocated;
+            var size = row.IsFiles ? Node.OwnFilesAllocated : row.Node.Allocated;
             if (size > last) { return false; }
             last = size;
         }
@@ -338,6 +429,12 @@ internal sealed class DiskRow : INotifyPropertyChanged
     public void Rebase(long capacity)
     {
         _capacity = capacity;
+        // A file row's size does not change, so its share is told to the screen here.
+        if (InFiles)
+        {
+            Changed(nameof(ShareText));
+            Changed(nameof(AccessibleName));
+        }
         if (_children == null) { return; }
         foreach (var row in _children) { row.Rebase(capacity); }
     }
@@ -371,6 +468,27 @@ internal sealed class DiskListRow : INotifyPropertyChanged
     public string Path { get; set; }
     public string Folder { get; set; }
 
+    /// <summary>A file type's kind in plain words ("video", "virtual disk"); null when not known.</summary>
+    public string Kind { get; set; }
+
+    /// <summary>The file's last change, "2026-12-01"; empty when unknown or for a file type.</summary>
+    public string ChangedText { get; set; } = "";
+
+    /// <summary>When the file was last changed, for sorting; null when unknown.</summary>
+    public DateTime? Changed { get; set; }
+
+    /// <summary>The file belongs to Windows itself: shown with a note that it is not for the user to delete.</summary>
+    public bool OfWindows { get; set; }
+
+    /// <summary>The note shown beside a file of Windows; null for any other row.</summary>
+    public string WindowsNote => OfWindows ? "part of Windows" : null;
+
+    /// <summary>The row's tooltip: the path, and for a file of Windows that it is not for the user to delete.</summary>
+    public string ToolTip => Path + (OfWindows ? Environment.NewLine + DiskRow.WindowsFileText : "");
+
+    /// <summary>The bytes of the row, for sorting.</summary>
+    public long Bytes { get; set; }
+
     /// <summary>The file (a <see cref="DiskFile"/>) or the extension the row stands for.</summary>
     public object Key { get; set; }
 
@@ -378,7 +496,11 @@ internal sealed class DiskListRow : INotifyPropertyChanged
     public string FolderShort => DiskText.ShortFolder(Folder);
 
     /// <summary>What screen readers say for the row: the name, the size, and the folder or the share.</summary>
-    public string AccessibleName => Name + ", " + SizeText + (Folder != null ? ", in " + Folder : "") + (ShareText != null ? ", " + CountText + " files, " + ShareText + " of used space" : "");
+    public string AccessibleName => Name + (Kind != null ? ", " + Kind : "") + ", " + SizeText + (Folder != null ? ", in " + Folder : "") + (OfWindows ? ", part of Windows" : "")
+        + (ChangedText.Length > 0 ? ", changed " + ChangedText : "") + (ShareText != null ? ", " + CountText + " files, " + ShareText + " of " + ShareBase : "");
+
+    /// <summary>What the share is of, for screen readers: "used space", or "the folder" after a folder scan.</summary>
+    public string ShareBase { get; set; } = "used space";
     public string SizeText { get => _sizeText; set => Set(ref _sizeText, value, nameof(SizeText)); }
     public string CountText { get => _countText; set => Set(ref _countText, value, nameof(CountText)); }
     public string ShareText { get => _shareText; set => Set(ref _shareText, value, nameof(ShareText)); }
@@ -396,17 +518,42 @@ internal sealed class DiskListRow : INotifyPropertyChanged
 
     /// <summary>The row of a largest file; <paramref name="kept"/> gives the row it had before, if any.</summary>
     public static DiskListRow OfFile(DiskFile file, Func<object, DiskListRow> kept) =>
-        kept?.Invoke(file) ?? new DiskListRow { Key = file, Name = file.Name, Path = file.Path, Folder = file.Folder, SizeText = DiskSize.Text(file.Allocated) };
+        kept?.Invoke(file) ?? new DiskListRow
+        {
+            Key = file, Name = file.Name, Path = file.Path, Folder = file.Folder, SizeText = DiskSize.Text(file.Allocated), Bytes = file.Allocated, OfWindows = file.OfWindows,
+            Kind = DiskFileType.ExtensionOf(file.Name) is { Length: > 0 } extension ? DiskText.Kind(extension) : null,
+            Changed = file.WrittenUtc,
+            ChangedText = file.WrittenUtc is DateTime at ? at.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "",
+        };
+
+    /// <summary>The key of the File types row for everything the types do not hold; no file type.</summary>
+    internal const string RestKey = "?rest";
+
+    /// <summary>The last row of File types: the used space that is in no file type read (folders not read, Windows' own space).</summary>
+    public static DiskListRow OfRest(long bytes, long used, Func<object, DiskListRow> kept)
+    {
+        var row = kept?.Invoke(RestKey) ?? new DiskListRow { Key = RestKey, Name = "Everything else", Kind = "other file types, folders you cannot open and Windows' own space" };
+        row.CountText = "";
+        row.Bytes = bytes;
+        row.SizeText = DiskSize.Text(bytes);
+        row.ShareText = DiskSize.Share(bytes, used);
+        row.ShareWidth = BarWidth(bytes, used);
+        return row;
+    }
+
+    // A share as a bar of at most 60 pixels; a share above 0 shows at least a sliver.
+    private static double BarWidth(long part, long whole) => part <= 0 ? 0 : Math.Max(3, 60 * DiskSize.Fraction(part, whole));
 
     /// <summary>The row of a file type, with its numbers now against <paramref name="used"/>; <paramref name="kept"/> gives the row it had before, if any.</summary>
     public static DiskListRow OfType(DiskFileType type, long used, Func<object, DiskListRow> kept)
     {
         var key = type.Extension.ToUpperInvariant();
-        var row = kept?.Invoke(key) ?? new DiskListRow { Key = key, Name = type.Extension.Length == 0 ? "(no extension)" : type.Extension };
+        var row = kept?.Invoke(key) ?? new DiskListRow { Key = key, Name = type.Extension.Length == 0 ? "(no extension)" : type.Extension, Kind = DiskText.Kind(type.Extension) };
         row.CountText = type.Count.ToString("N0", CultureInfo.InvariantCulture);
+        row.Bytes = type.Allocated;
         row.SizeText = DiskSize.Text(type.Allocated);
         row.ShareText = DiskSize.Share(type.Allocated, used);
-        row.ShareWidth = 60 * DiskSize.Fraction(type.Allocated, used);
+        row.ShareWidth = BarWidth(type.Allocated, used);
         return row;
     }
 }
@@ -450,6 +597,18 @@ public partial class DiskAnalyzerView : UserControl
     private DiskMovingList<DiskListRow> _fileRows;
     private DiskMovingList<DiskListRow> _typeRows;
     private string _emptyText;
+
+    // How Largest files is sorted ("size", "name", "folder" or "changed"), and whether the largest or newest is first.
+    private string _fileSort = "size";
+    private bool _sortDown = true;
+
+    // The file type Largest files shows only (from File types); null shows every file.
+    private string _filesType;
+
+    // The files Largest files was last given, before its filter and order.
+    private List<DiskFile> _filesSource = new();
+
+    private bool _ownWindow;
 
     /// <summary>
     /// How often the tree shows the scan's progress: twice or so a second is lively enough, and the
@@ -602,8 +761,19 @@ public partial class DiskAnalyzerView : UserControl
     /// <summary>In its own window the pop-out link is hidden; on the main window's page it shows.</summary>
     public bool InOwnWindow
     {
-        set => PopOutButton.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
+        set
+        {
+            _ownWindow = value;
+            UpdatePopOut();
+        }
     }
+
+    /// <summary>The link to a window of its own shows on the main window's page once there is something to look at (a scan that runs or ended).</summary>
+    private void UpdatePopOut() => PopOutButton.Visibility = !_ownWindow && (_scan != null || _live != null) ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>"C: has 66.9 GB free of 476 GB": the free space of the drive, named, also for a folder on it.</summary>
+    internal static string CapacityText(DiskDriveItem drive) =>
+        drive.Root.TrimEnd('\\') + " has " + DiskSize.Text(drive.Free) + " free of " + DiskSize.Text(drive.Total);
 
     /// <summary>
     /// Closes every tooltip open on this view (a tile's, a row's). Called before the view leaves a
@@ -805,7 +975,7 @@ public partial class DiskAnalyzerView : UserControl
     {
         if (_settingItems || Drive == null) { return; }
         var drive = DriveOf(Drive.Root);
-        if (drive != null) { Capacity.Text = DiskSize.Text(drive.Free) + " free of " + DiskSize.Text(drive.Total); }
+        if (drive != null) { Capacity.Text = CapacityText(drive); }
         if (_scan != null && !string.Equals(_scan.Drive, Drive.Root, StringComparison.OrdinalIgnoreCase)) { Clear(); }
         ScanButton.Content = _scan == null ? "_Scan" : "_Scan again";
     }
@@ -817,6 +987,8 @@ public partial class DiskAnalyzerView : UserControl
         _rootRow = null;
         _mapFolder = null;
         _rowToShow = null;
+        _rowFromMap = null;
+        _drawnFolder = null;
         _selected = null;
         _kept = null;
         _mapFile = null;
@@ -828,6 +1000,8 @@ public partial class DiskAnalyzerView : UserControl
         FilesList.ItemsSource = null;
         TypesList.ItemsSource = null;
         _fileRows = _typeRows = null;
+        _filesSource = new List<DiskFile>();
+        _filesType = null;
         Map.Children.Clear();
         Status.Text = "";
         ExportButton.IsEnabled = OpenButton.IsEnabled = ScanFolderButton.IsEnabled = false;
@@ -1004,6 +1178,8 @@ public partial class DiskAnalyzerView : UserControl
                 _rootRow = null;
                 _mapFolder = null;
                 _rowToShow = null;
+                _rowFromMap = null;
+                _drawnFolder = null;
                 _selected = null;
                 _kept = null;
                 _mapFile = null;
@@ -1048,36 +1224,40 @@ public partial class DiskAnalyzerView : UserControl
             var info = new DriveInfo(drive.Root);
             drive.Total = info.TotalSize;
             drive.Free = info.AvailableFreeSpace;
-            Capacity.Text = DiskSize.Text(drive.Free) + " free of " + DiskSize.Text(drive.Total);
+            Capacity.Text = CapacityText(drive);
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
     }
 
     /// <summary>What the tree's shares are against: the drive's size, or for a folder scan the folder's size now.</summary>
-    private static long CapacityOf(DiskScan scan) => Math.Max(1, scan.IsFolder ? scan.Whole : scan.DriveTotal);
+    private static long CapacityOf(DiskScan scan) => Math.Max(1, scan.Whole);
 
     private void Show(DiskScan scan)
     {
         var capacity = CapacityOf(scan);
         var used = Math.Max(1, scan.Whole);
+        // The largest files by folder, once: the map gives each of them a tile of its own, and a folder's files row lists them.
+        _kept = new DiskKeptFiles(scan.Largest);
         if (_rootRow != null && ReferenceEquals(_rootRow.Node, scan.Root))
         {
             // The rows of the running scan stay, with the folders that are open and the one that is
             // chosen; they now show the result, the largest folder first.
+            _rootRow.Kept = _kept;
             _rootRow.EndLive(capacity);
             _rootRow.Refresh();
         }
         else
         {
-            _rootRow = new DiskRow(scan.Root, capacity, null) { IsExpanded = true };
+            _rootRow = new DiskRow(scan.Root, capacity, null) { IsExpanded = true, Kept = _kept };
             Tree.ItemsSource = new[] { _rootRow };
         }
+        // What the shares are against, said in the column headers.
+        FolderShareHeader.Text = TypeShareHeader.Text = scan.IsFolder ? "% of folder" : "% of used";
         // The rows shown while it ran stay (with the one that is chosen) and take the result's order and numbers.
         SyncFiles(scan.Largest);
-        SyncTypes(scan.Types, used);
-        // The largest files by folder, once: the map gives each of them a tile of its own.
-        _kept = new DiskKeptFiles(scan.Largest);
+        // An empty folder has no rest: the minimum of 1 byte is for the shares only.
+        SyncTypes(scan.Types, used, rest: scan.Whole > 0);
         _mapFolder ??= scan.Root;
         ExportButton.IsEnabled = true;
         ShowView(_view);
@@ -1121,7 +1301,7 @@ public partial class DiskAnalyzerView : UserControl
         if (_scan == null) { return; }
         _rootRow?.Rebase(CapacityOf(_scan));
         _rootRow?.Refresh();
-        SyncTypes(_scan.Types, Math.Max(1, _scan.Whole));
+        SyncTypes(_scan.Types, Math.Max(1, _scan.Whole), rest: _scan.Whole > 0);
         DrawMap();
     }
 
@@ -1137,6 +1317,8 @@ public partial class DiskAnalyzerView : UserControl
         _liveFolder = used <= 0;
         _liveUsed = Math.Max(0, used);
         _liveTallies = -1;
+        // The share columns say what they are against from the start, not only when the scan is done.
+        FolderShareHeader.Text = TypeShareHeader.Text = _liveFolder ? "% of folder" : "% of used";
         _sinceLiveMap.Reset();
         if (_liveTimer == null)
         {
@@ -1211,11 +1393,19 @@ public partial class DiskAnalyzerView : UserControl
         LiveListRefreshes++;
     }
 
-    /// <summary>Largest files shows <paramref name="files"/> in this order; a file shown before keeps its row.</summary>
+    /// <summary>
+    /// Largest files shows <paramref name="files"/> (the largest first), of the type chosen only when
+    /// one is, in the order chosen by the column headers; a file shown before keeps its row.
+    /// </summary>
     private void SyncFiles(IEnumerable<DiskFile> files)
     {
+        _filesSource = files.ToList();
         var kept = _fileRows?.ToDictionary(r => r.Key);
-        var rows = files.Select(f => DiskListRow.OfFile(f, k => kept != null && kept.TryGetValue(k, out var row) ? row : null)).ToList();
+        IEnumerable<DiskFile> shown = _filesSource;
+        if (_filesType != null) { shown = shown.Where(f => string.Equals(DiskFileType.ExtensionOf(f.Name), _filesType, StringComparison.OrdinalIgnoreCase)); }
+        var rows = shown.Select(f => DiskListRow.OfFile(f, k => kept != null && kept.TryGetValue(k, out var row) ? row : null)).ToList();
+        rows = Sorted(rows);
+        UpdateFilter(rows.Count);
         if (_fileRows == null || !ReferenceEquals(FilesList.ItemsSource, _fileRows))
         {
             _fileRows = new DiskMovingList<DiskListRow>(rows);
@@ -1225,11 +1415,22 @@ public partial class DiskAnalyzerView : UserControl
         _fileRows.Sync(rows);
     }
 
-    /// <summary>File types shows the largest types of <paramref name="types"/> against <paramref name="used"/>; a type shown before keeps its row.</summary>
-    private void SyncTypes(IEnumerable<DiskFileType> types, long used)
+    /// <summary>
+    /// File types shows the largest types of <paramref name="types"/> against <paramref name="used"/>; a
+    /// type shown before keeps its row. With <paramref name="rest"/> (a finished scan) a last row holds
+    /// what the types shown leave of the used space, so the shares add up to all of it.
+    /// </summary>
+    private void SyncTypes(IEnumerable<DiskFileType> types, long used, bool rest = false)
     {
         var kept = _typeRows?.ToDictionary(r => r.Key);
-        var rows = types.Take(TypesShown).Select(t => DiskListRow.OfType(t, used, k => kept != null && kept.TryGetValue(k, out var row) ? row : null)).ToList();
+        var all = types.ToList();
+        DiskListRow Kept(object k) => kept != null && kept.TryGetValue(k, out var row) ? row : null;
+        var rows = all.Take(TypesShown).Select(t => DiskListRow.OfType(t, used, Kept)).ToList();
+        var left = used - rows.Sum(r => r.Bytes);
+        if (rest && left > 0) { rows.Add(DiskListRow.OfRest(left, used, Kept)); }
+        // The share is said against what the column heading names.
+        var shareBase = TypeShareHeader.Text == "% of folder" ? "the folder" : "used space";
+        foreach (var row in rows) { row.ShareBase = shareBase; }
         if (_typeRows == null || !ReferenceEquals(TypesList.ItemsSource, _typeRows))
         {
             _typeRows = new DiskMovingList<DiskListRow>(rows);
@@ -1275,8 +1476,97 @@ public partial class DiskAnalyzerView : UserControl
             lines.Add(line + ".");
         }
         if (_scan.Links > 0) { lines.Add(Words.Count(_scan.Links, "link") + " not followed."); }
-        if (_scan.NotReached > 0) { lines.Add(DiskSize.Text(_scan.NotReached) + " used by Windows or not reached."); }
+        if (_scan.NotReached > 0) { lines.Add(NotReachedText(_scan)); }
         Status.Text = string.Join(Environment.NewLine, lines);
+    }
+
+    /// <summary>
+    /// The used space outside every folder read, apart: Windows' own space is normal; folders that
+    /// could not be read are said as such, with how many.
+    /// </summary>
+    internal static string NotReachedText(DiskScan scan)
+    {
+        var size = DiskSize.Text(scan.NotReached);
+        var unread = scan.NotReadInFull;
+        return unread == 0
+            ? size + " is used by Windows itself, outside the folders (such as restore points and the file table). That is normal."
+            : size + " is used by Windows itself or sits in " + Words.Count(unread, "folder") + " that could not be read in full.";
+    }
+
+    // --- Largest files: order and filter ------------------------------------------------------------
+
+    /// <summary>The rows in the order the column headers chose: by size (the default), name, folder or last change.</summary>
+    private List<DiskListRow> Sorted(List<DiskListRow> rows)
+    {
+        IEnumerable<DiskListRow> sorted = _fileSort switch
+        {
+            "name" => _sortDown ? rows.OrderByDescending(r => r.Name, StringComparer.OrdinalIgnoreCase) : rows.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase),
+            "folder" => _sortDown ? rows.OrderByDescending(r => r.Folder, StringComparer.OrdinalIgnoreCase) : rows.OrderBy(r => r.Folder, StringComparer.OrdinalIgnoreCase),
+            "changed" => _sortDown ? rows.OrderByDescending(r => r.Changed ?? DateTime.MinValue) : rows.OrderBy(r => r.Changed ?? DateTime.MaxValue),
+            _ => _sortDown ? rows : Enumerable.Reverse(rows),
+        };
+        return sorted.ToList();
+    }
+
+    /// <summary>A column header of Largest files chosen: sorted by that column, or the other way round when it was already.</summary>
+    private void OnSortFiles(object sender, RoutedEventArgs e)
+    {
+        var column = (string)((FrameworkElement)sender).Tag;
+        if (column == _fileSort) { _sortDown = !_sortDown; }
+        else
+        {
+            _fileSort = column;
+            // Size and change: the largest or newest first; name and folder: A to Z.
+            _sortDown = column is "size" or "changed";
+        }
+        SortHeaders();
+        SyncFiles(_filesSource);
+    }
+
+    /// <summary>The headers say which column sorts, and which way, with an arrow.</summary>
+    private void SortHeaders()
+    {
+        foreach (var header in new[] { FileHeader, FolderHeader, ChangedHeader, SizeHeader })
+        {
+            var text = (string)header.Content;
+            text = text.TrimEnd(' ', '\u25B2', '\u25BC');
+            header.Content = (string)header.Tag == _fileSort ? text + (_sortDown ? " \u25BC" : " \u25B2") : text;
+            System.Windows.Automation.AutomationProperties.SetItemStatus(header, (string)header.Tag == _fileSort ? (_sortDown ? "Sorted descending" : "Sorted ascending") : "");
+        }
+    }
+
+    /// <summary>The line above Largest files when it shows one file type only: which, and how many files.</summary>
+    private void UpdateFilter(int shown)
+    {
+        FilesFilter.Visibility = _filesType == null ? Visibility.Collapsed : Visibility.Visible;
+        if (_filesType == null) { return; }
+        var name = _filesType.Length == 0 ? "files without an extension" : _filesType + " files";
+        FilesFilterText.Text = shown == 0
+            ? "No " + name + " among the " + _filesSource.Count.ToString("N0", CultureInfo.InvariantCulture) + " largest files."
+            : "Only " + name + ": " + Words.Count(shown, "file") + " among the largest files.";
+    }
+
+    /// <summary>The files of the file type chosen: Largest files, showing that type only.</summary>
+    private void OnTypeFiles(object sender, RoutedEventArgs e)
+    {
+        var type = ChosenType();
+        if (type == null) { return; }
+        _filesType = (TypesList.SelectedItem as DiskListRow)?.Name == "(no extension)" ? "" : type;
+        SyncFiles(_filesSource);
+        ShowView(FilesTab);
+        FilesTab.Focus();
+    }
+
+    private void OnTypeDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (ChosenType() != null) { OnTypeFiles(sender, e); }
+    }
+
+    /// <summary>Largest files shows every file again.</summary>
+    private void OnShowAllFiles(object sender, RoutedEventArgs e)
+    {
+        _filesType = null;
+        SyncFiles(_filesSource);
     }
 
     // --- Views --------------------------------------------------------------------------------------
@@ -1291,6 +1581,7 @@ public partial class DiskAnalyzerView : UserControl
             tab.Tag = ReferenceEquals(tab, view) ? "Selected" : null;
             System.Windows.Automation.AutomationProperties.SetItemStatus(tab, ReferenceEquals(tab, view) ? "Selected" : "");
         }
+        UpdatePopOut();
         // While a scan runs every view shows it as it grows (see ShowLiveViews); the empty text before a scan.
         var shown = _scan != null;
         Empty.Visibility = shown ? Visibility.Collapsed : Visibility.Visible;
@@ -1304,14 +1595,16 @@ public partial class DiskAnalyzerView : UserControl
         // in File types. The Treemap tab (a narrow view) keeps the mark of the list it was opened from.
         if (!ReferenceEquals(view, MapTab))
         {
-            _mapFile = ReferenceEquals(view, FilesTab) ? ChosenFile() : null;
+            // Folders keeps the file chosen in its tree (a files row lists the largest files).
+            _mapFile = ReferenceEquals(view, FilesTab) ? ChosenFile() : ReferenceEquals(view, FoldersTab) ? (_rowFromMap ?? Tree.SelectedItem as DiskRow)?.File : null;
             _mapType = ReferenceEquals(view, TypesTab) ? ChosenType() : null;
             // The list keeps its choice, so no new selection moves the map: back in Largest files (or at
             // the end of the scan) the map goes to the chosen file's folder itself.
             if (_mapFile != null && _scan != null && DiskKeptFiles.FolderOf(_scan.Root, _mapFile) is DiskNode fileFolder) { _mapFolder = fileFolder; }
         }
         // On the Treemap tab Open acts on the file the map outlines, otherwise on the folder it shows.
-        _selected = ReferenceEquals(view, FoldersTab) ? Tree.SelectedItem : ReferenceEquals(view, FilesTab) ? FilesList.SelectedItem : ReferenceEquals(view, MapTab) ? (object)_mapFile ?? _mapFolder : null;
+        // Folders acts on the row the map chose, also while the tree has not reported it yet.
+        _selected = ReferenceEquals(view, FoldersTab) ? (object)_rowFromMap ?? Tree.SelectedItem : ReferenceEquals(view, FilesTab) ? FilesList.SelectedItem : ReferenceEquals(view, MapTab) ? (object)_mapFile ?? _mapFolder : null;
         UpdateOpen();
         if (_scan == null && _live != null)
         {
@@ -1342,7 +1635,8 @@ public partial class DiskAnalyzerView : UserControl
         var files = ReferenceEquals(view, FilesTab);
         var types = ReferenceEquals(view, TypesTab);
         var map = ReferenceEquals(view, MapTab) || _wide;
-        var rows = folders ? _rootRow != null : files ? _fileRows?.Count > 0 : types ? _typeRows?.Count > 0 : true;
+        // A type filter on Largest files keeps the list shown, also with no file yet: Show all files stays at hand.
+        var rows = folders ? _rootRow != null : files ? _fileRows?.Count > 0 || _filesType != null : types ? _typeRows?.Count > 0 : true;
         Empty.Text = rows ? _emptyText : LiveEmptyText;
         Empty.Visibility = rows ? Visibility.Collapsed : Visibility.Visible;
         FoldersView.Visibility = rows && folders ? Visibility.Visible : Visibility.Collapsed;
@@ -1367,6 +1661,14 @@ public partial class DiskAnalyzerView : UserControl
 
     private void OnTreeSelection(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
+        // The row the treemap chose for a file, reported by WPF only at a later layout: the map already set the
+        // file Open acts on and outlines, so this late files row changes nothing. A folder the map chose is taken
+        // in as usual, so Folders acts on it once shown.
+        if (e.NewValue is DiskRow late && ReferenceEquals(late, _rowFromMap) && !_inSelectInTree && _mapFile != null)
+        {
+            _rowFromMap = null;
+            return;
+        }
         // What Open in File Explorer acts on follows the tree only while Folders is the view shown (beside the
         // treemap, a tile chosen while Largest files or File types is shown keeps that view's selection).
         if (ReferenceEquals(_view, FoldersTab))
@@ -1383,12 +1685,22 @@ public partial class DiskAnalyzerView : UserControl
             // folder (closed, a link, or with files only) shows the folder it is in.
             var opens = !row.IsFiles && (node.Access is DiskAccess.Open or DiskAccess.Partial) && node.Folders.Count > 0;
             var folder = opens || row.IsFiles ? node : node.Parent ?? node;
+            // A row the user chose in Folders is what Open acts on: the map outlines its file, or none for any other row.
+            var fromMap = ReferenceEquals(row, _rowFromMap);
+            _rowFromMap = null;
+            var userChose = !fromMap && ReferenceEquals(_view, FoldersTab);
             if (!ReferenceEquals(folder, _mapFolder))
             {
                 _mapFolder = folder;
-                _mapFile = null;
+                _mapFile = userChose ? row.File : null;
                 // A hidden map (its own tab, not shown) is drawn when it is shown, not now.
                 if (MapView.Visibility == Visibility.Visible) { DrawMap(); }
+            }
+            else if (userChose && (row.File != null || _mapFile != null) && !SameFile(row.File, _mapFile))
+            {
+                // Another row of the same folder chosen in the tree: the map's outline follows what Open acts on.
+                _mapFile = row.File;
+                if (MapView.Visibility == Visibility.Visible && !RestyleMarks()) { DrawMap(); }
             }
         }
     }
@@ -1435,11 +1747,29 @@ public partial class DiskAnalyzerView : UserControl
             row.IsExpanded = true;
             row = row.Children.FirstOrDefault(r => r.IsFiles) ?? row;
         }
-        row.IsSelected = true;
+        // The map chose this row: the tree's handler leaves the map's own file outline to the map. WPF may
+        // raise the selection only at the next layout, so the row is kept until that event comes.
+        // Only a row not chosen yet raises the event: a row chosen already is not waited for.
+        // A row still waiting from an earlier map choice is let go first, so the tree never ends on that one.
+        if (_rowFromMap != null && !ReferenceEquals(_rowFromMap, row))
+        {
+            _rowFromMap.IsSelected = false;
+            _rowFromMap = null;
+        }
+        if (!ReferenceEquals(_rowFromMap, row)) { _rowFromMap = row.IsSelected ? null : row; }
+        _inSelectInTree = true;
+        try { row.IsSelected = true; }
+        finally { _inSelectInTree = false; }
         // The row in view in the tree, once the folders above it are laid out open; on its own tab, when Folders is shown.
         _rowToShow = row;
         if (FoldersView.Visibility == Visibility.Visible) { ShowChosenRow(); }
     }
+
+    /// <summary>The tree row the treemap selected, until the tree reports it; any other row is the user's choice.</summary>
+    private DiskRow _rowFromMap;
+
+    /// <summary>SelectInTree is setting the tree's selection now: its event comes at once, before the map sets its own choice.</summary>
+    private bool _inSelectInTree;
 
     /// <summary>The tree row the treemap chose, still to be brought into view once Folders is shown.</summary>
     private DiskRow _rowToShow;
@@ -1501,7 +1831,11 @@ public partial class DiskAnalyzerView : UserControl
         FilesList.ItemTemplate = template;
         FolderHeader.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
         FolderHeaderColumn.Width = narrow ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
-        FileHeader.Text = narrow ? "File and folder" : "File";
+        // On a narrow view the last change sits below the size, as the folder below the name.
+        ChangedHeader.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+        ChangedHeaderColumn.Width = narrow ? new GridLength(0) : new GridLength(84);
+        FileHeader.Content = narrow ? "File and folder" : "File";
+        SortHeaders();
     }
 
     private void OnListSelection(object sender, SelectionChangedEventArgs e)
@@ -1530,23 +1864,26 @@ public partial class DiskAnalyzerView : UserControl
         {
             _mapFile = null;
             _selected = null;
-            UpdateOpen();
         }
+        // Show the files of this type follows the type chosen, also without a file chosen before.
+        UpdateOpen();
         if (MapView.Visibility == Visibility.Visible && !RestyleMarks()) { DrawMap(); }
     }
 
     private DiskFile ChosenFile() => (FilesList.SelectedItem as DiskListRow)?.Key as DiskFile;
 
     /// <summary>The same file: by its path, as the list and the map may hold different objects for it.</summary>
-    private static bool SameFile(DiskFile a, DiskFile b) => a != null && b != null && string.Equals(a.Path, b.Path, StringComparison.OrdinalIgnoreCase);
+    private static bool SameFile(DiskFile a, DiskFile b) => a != null && b != null && string.Equals(a.Path, b.Path, StringComparison.Ordinal);
 
-    private string ChosenType() => (TypesList.SelectedItem as DiskListRow)?.Key as string;
+    // The extension of the type chosen; null for none, and for the last row (everything else), which is no type.
+    private string ChosenType() => (TypesList.SelectedItem as DiskListRow)?.Key is string key && key != DiskListRow.RestKey ? key : null;
 
     /// <summary>The folder or file Open in File Explorer would show; null when the selection cannot be opened.</summary>
     private string SelectedPath()
     {
         return _selected switch
         {
+            DiskRow row when row.File != null => row.File.Path,
             DiskRow row when row.IsFiles => row.Node.Path,
             DiskRow row when row.Node.Access is DiskAccess.Open or DiskAccess.Partial => row.Node.Path,
             DiskListRow file => file.Path,
@@ -1561,17 +1898,49 @@ public partial class DiskAnalyzerView : UserControl
     {
         var node = _selected switch
         {
-            DiskRow row when !row.IsFiles => row.Node,
+            DiskRow { IsFiles: false } row => row.Node,
             DiskNode n => n,
             _ => null,
         };
         return node != null && node.Access is DiskAccess.Open or DiskAccess.Partial && _scan != null && !ReferenceEquals(node, _scan.Root) ? node.Path : null;
     }
 
+    /// <summary>
+    /// The steps below the views follow the view shown and its choice: which steps fit (File types has
+    /// its own), whether they can be used, and one line that says what is chosen or what to choose.
+    /// </summary>
     private void UpdateOpen()
     {
-        OpenButton.IsEnabled = SelectedPath() != null;
+        var path = SelectedPath();
+        OpenButton.IsEnabled = path != null;
         ScanFolderButton.IsEnabled = !Scanning && SelectedFolder() != null;
+        var types = ReferenceEquals(_view, TypesTab);
+        var files = ReferenceEquals(_view, FilesTab);
+        var file = _selected is DiskListRow or DiskFile || _selected is DiskRow { File: not null };
+        // In File types a file chosen on the map goes before the type: its Show in File Explorer shows.
+        var mapFile = types && _mapFile != null && path != null;
+        OpenButton.Visibility = types && !mapFile ? Visibility.Collapsed : Visibility.Visible;
+        OpenButton.Content = file || files ? "Show in File _Explorer" : "Open in File _Explorer";
+        ScanFolderButton.Visibility = types || files ? Visibility.Collapsed : Visibility.Visible;
+        TypeFilesButton.Visibility = types ? Visibility.Visible : Visibility.Collapsed;
+        TypeFilesButton.IsEnabled = ChosenType() != null;
+        var results = _scan != null || _live != null;
+        Chosen.Visibility = results ? Visibility.Visible : Visibility.Collapsed;
+        if (!results) { return; }
+        if (types && !mapFile)
+        {
+            var row = TypesList.SelectedItem as DiskListRow;
+            Chosen.Text = ChosenType() != null ? "Chosen: " + row.Name + (row.Kind != null ? " (" + row.Kind + ")" : "") : "Choose a file type above to see its files.";
+        }
+        else if (path != null)
+        {
+            Chosen.Text = "Chosen: " + path;
+        }
+        else
+        {
+            Chosen.Text = files ? "Choose a file above to show it in File Explorer." : "Choose a folder above to open it in File Explorer or to scan it on its own.";
+        }
+        Chosen.ToolTip = path;
     }
 
     private void OnOpen(object sender, RoutedEventArgs e)
@@ -1579,7 +1948,7 @@ public partial class DiskAnalyzerView : UserControl
         var path = SelectedPath();
         if (path == null) { return; }
         var explorer = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
-        var file = _selected is DiskListRow or DiskFile;
+        var file = _selected is DiskListRow or DiskFile || _selected is DiskRow { File: not null };
         try { Process.Start(new ProcessStartInfo(explorer, (file ? "/select,\"" : "\"") + path + "\"") { UseShellExecute = false })?.Dispose(); }
         catch (Win32Exception ex) { Status.Text = "File Explorer could not be opened: " + ex.Message; }
     }
@@ -1588,6 +1957,18 @@ public partial class DiskAnalyzerView : UserControl
 
     /// <summary>The folder the page is saved in; null is the user's Downloads folder (tests hand in a folder).</summary>
     internal string ExportFolder { get; set; }
+
+    /// <summary>
+    /// Shows a saved page to the user: File Explorer with the file selected. Tests hand in their own,
+    /// so a test run never opens a window on the desktop of the machine it runs on.
+    /// </summary>
+    internal Action<string> ShowSaved { get; set; } = SelectInExplorer;
+
+    private static void SelectInExplorer(string path)
+    {
+        var explorer = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        try { Process.Start(new ProcessStartInfo(explorer, "/select,\"" + path + "\"") { UseShellExecute = false })?.Dispose(); } catch (Win32Exception) { }
+    }
 
     /// <summary>Runs on the export's thread before the page is made (tests hold the export there).</summary>
     internal Action ExportPause { get; set; }
@@ -1651,8 +2032,7 @@ public partial class DiskAnalyzerView : UserControl
             Status.Text = problem ?? "The page could not be saved to your Downloads folder.";
             return;
         }
-        var explorer = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
-        try { Process.Start(new ProcessStartInfo(explorer, "/select,\"" + path + "\"") { UseShellExecute = false })?.Dispose(); } catch (Win32Exception) { }
+        ShowSaved(path);
         Status.Text = "Saved to your Downloads folder as " + System.IO.Path.GetFileName(path) + ". Open it in your browser, or give it to your IT support.";
     }
 
@@ -1749,7 +2129,9 @@ public partial class DiskAnalyzerView : UserControl
         // The folder's size is read once: while the scan runs it grows between two reads.
         var folderSize = folder.Allocated;
         _mapWaiting = false;
-        MapSize.Text = DiskSize.Text(folderSize) + (live && !folder.Finished ? " so far" : "");
+        var striped = tiles.Where(t => t.Kind == DiskTileKind.Rest).Sum(t => t.Bytes);
+        MapSize.Text = DiskSize.Text(folderSize) + (live && !folder.Finished ? " so far" : "") + (striped > 0 ? " + " + DiskSize.Text(striped) + " striped" : "");
+        MapSize.ToolTip = striped > 0 ? DiskSize.Text(folderSize) + " in the folders and files read; " + DiskSize.Text(striped) + " more in use outside them, drawn striped." : null;
         MapUp.IsEnabled = folder.Parent != null;
         if (tiles.Count == 0) { return; }
         var rects = Treemap.Layout(tiles.Select(t => (double)t.Bytes).ToList(), new Rect(0, 0, Map.ActualWidth, Map.ActualHeight), DiskMap.Whole(folderSize, tiles));
@@ -1788,7 +2170,10 @@ public partial class DiskAnalyzerView : UserControl
                 Tag = tile,
                 FocusVisualStyle = focus,
                 Template = template,
-                Content = rect.Width > 60 && rect.Height > 30 ? new TextBlock { Text = tile.Name + Environment.NewLine + size, FontSize = 11, Margin = new Thickness(6, 4, 6, 4), TextTrimming = TextTrimming.CharacterEllipsis } : null,
+                // A name and size on a tile with room for both, the name alone on a smaller one; the smallest say it in their tooltip.
+                Content = rect.Width > 60 && rect.Height > 30 ? new TextBlock { Text = tile.Name + Environment.NewLine + size, FontSize = 11, Margin = new Thickness(6, 4, 6, 4), TextTrimming = TextTrimming.CharacterEllipsis }
+                    : rect.Width > 34 && rect.Height > 17 ? new TextBlock { Text = tile.Name, FontSize = 10, Margin = new Thickness(3, 1, 3, 1), TextTrimming = TextTrimming.CharacterEllipsis }
+                    : null,
             };
             ApplyLook(button, tile, palette);
             System.Windows.Automation.AutomationProperties.SetHelpText(button, tile.Kind switch
@@ -1813,8 +2198,22 @@ public partial class DiskAnalyzerView : UserControl
         }
         _palette = palette;
         _drawnFolder = folder;
+        // Closed folders are hatched like the rest tile: the legend names both when both are drawn.
+        var restName = tiles.FirstOrDefault(t => t.Kind == DiskTileKind.Rest)?.Name;
+        var closed = tiles.Any(t => t.Kind == DiskTileKind.Closed);
+        ShowLegend(palette, hatched ?? palette.Hatched(), !closed ? restName : restName == null ? "Folders you cannot open" : restName + ", or a folder you cannot open");
         // Going into a folder with the keyboard keeps the focus on the map.
         if (hadFocus) { (again ?? first)?.Focus(); }
+    }
+
+    /// <summary>The legend below the map: a swatch for a folder, for files and (when drawn) for the striped space, in the map's own colours.</summary>
+    private void ShowLegend(DiskMapPalette palette, Brush hatched, string restName)
+    {
+        LegendFolder.Fill = Frozen(palette.Fill(0));
+        LegendFiles.Fill = Frozen(palette.Neutral);
+        LegendRest.Fill = hatched;
+        LegendRestText.Text = restName ?? "";
+        LegendRestPart.Visibility = restName == null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     /// <summary>The palette of the map drawn last, for marks changed without drawing the map again.</summary>
@@ -1881,6 +2280,12 @@ public partial class DiskAnalyzerView : UserControl
             // so the outline is on the file Open acts on. Beside File types the list lets its type go too,
             // so choosing that type again marks it (clearing it runs the list's handler before the file is set).
             if (ReferenceEquals(_view, TypesTab) && TypesList.SelectedItem != null) { TypesList.SelectedItem = null; }
+            // A file the list does not show (its filter is on another type): the list lets go of its own choice,
+            // so the list and File Explorer never point at two different files.
+            if (ReferenceEquals(_view, FilesTab) && FilesList.SelectedItem != null && !(_fileRows?.Any(r => SameFile(r.Key as DiskFile, file)) ?? false))
+            {
+                FilesList.SelectedItem = null;
+            }
             _mapType = null;
             _mapFile = file;
             if (ReferenceEquals(_view, FilesTab) && _fileRows?.FirstOrDefault(r => SameFile(r.Key as DiskFile, file)) is DiskListRow row)

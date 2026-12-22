@@ -330,6 +330,12 @@ public sealed class DetectionRulesTests : IDisposable
         var script = One(3, "", context);
         Assert.Equal(DetectionRules.Fail, script.Result);
         Assert.Equal("its last run exited with code 0 and wrote no output", script.Found);
+
+        // A run PowerShell refused never checked anything: the refusal is what the rule says.
+        context.ScriptRun = new ImeDetectionRun { AppId = AppId, ExitCode = 1, OutputLength = 2, ErrorLength = 667, Refusal = "unsigned" };
+        var refused = One(3, "", context);
+        Assert.Equal(DetectionRules.NotChecked, refused.Result);
+        Assert.StartsWith("Windows PowerShell refused to run the script from this file (the detection script, or the requirement script, which uses the same file name): the script is not signed", refused.Found);
     }
 
     [Fact]
@@ -616,7 +622,7 @@ public sealed class DetectionRulesTests : IDisposable
     {
         var f = AppDecisions.Decide(Packaging(FailLine + "\n" + PassLine), Array.Empty<AppEvidence>(), new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc), TimeZoneInfo.Utc);
         Assert.Equal(AppCase.InstalledNotDetected, f.Case);
-        Assert.StartsWith("The installer finished, but the detection rule", f.Text);
+        Assert.StartsWith("The installer finished, but Intune does not recognize the app", f.Text);
         Assert.Contains(FailLine, f.Evidence);
         Assert.DoesNotContain(PassLine, f.Evidence);
         Assert.Contains(FailLine, f.Record);
@@ -646,7 +652,7 @@ public sealed class DetectionRulesTests : IDisposable
         var plain = AppDecisions.Decide(Packaging(FailLine), Array.Empty<AppEvidence>(), new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc), TimeZoneInfo.Utc);
         var quick = AppDecisions.Decide(Packaging(FailLine, quick: 2), Array.Empty<AppEvidence>(), new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc), TimeZoneInfo.Utc);
         Assert.StartsWith("The installer ended with success within 2 seconds, and nothing the app's detection rules look for exists", quick.Text);
-        Assert.Contains("check that the package and its install command are complete", quick.Text);
+        Assert.Contains("check that the app's package and its install command are complete", quick.Text);
         Assert.Equal(plain.Title, quick.Title);
         Assert.Equal(plain.NextText, quick.NextText);
         Assert.Equal(plain.Support, quick.Support);

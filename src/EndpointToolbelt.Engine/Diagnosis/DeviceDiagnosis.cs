@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using EndpointToolbelt.Engine.Ime;
 using EndpointToolbelt.Protocol;
+using EndpointToolbelt.Platform;
 
 namespace EndpointToolbelt.Engine.Diagnosis;
 
@@ -18,6 +19,12 @@ internal sealed class DiagnosisReadNotes
 
     /// <summary>The Intune enrollment ID, when there is exactly one.</summary>
     public string EnrollmentId { get; set; }
+
+    /// <summary>
+    /// The end of the newest session that the service throttled (HTTP 429 inside it) while Windows queued its own retry,
+    /// within 24 hours of a successful sync: information, no issue.
+    /// </summary>
+    public DateTime? ThrottledSyncUtc { get; set; }
 }
 
 internal static class DeviceDiagnosis
@@ -68,9 +75,17 @@ internal static class DeviceDiagnosis
                 AddFailure(snapshot, item, removing ? "win32Removal" : "win32Install",
                     removing ? "The app failed to uninstall." : "The app failed to install.", row.Revision,
                     removing ? "remove" : "install", forPackage ? row.Name : null);
-                if (row.Intent == "Required" || removing)
+                // A retry is offered only where the IME itself says one helps; a failure whose code does
+                // not say so goes to IT support, so nobody retries a package that cannot be found.
+                if (row.Verdict == "RETRY-HELPS" && (row.Intent == "Required" || removing))
                     snapshot.Issues.Find(i => i.SubjectKey == item.SubjectKey).Next =
                         new DiagnosisNext { Kind = "action", Action = nameof(ToolbeltAction.RetryAppsAndPolicies) };
+                else if (row.Verdict != "RETRY-HELPS")
+                    snapshot.Issues.Find(i => i.SubjectKey == item.SubjectKey).Next = new DiagnosisNext
+                    {
+                        Kind = DiagnosisNextKinds.Support,
+                        Text = "For IT support: the app's code does not say that a retry helps; check the app's assignment and package in Intune.",
+                    };
             }
         }
         ReadMdmSettings(run, snapshot, depthSteps, cutoff, notes ?? new DiagnosisReadNotes(), forPackage);
@@ -163,6 +178,7 @@ internal static class DeviceDiagnosis
                 return;
             }
             notes.EnrollmentId = enrollment.ToString("D");
+            var noWindowsHello = Mdm.NoWindowsHello(run);
             ReadSyncSessions(run, snapshot, enrollment, maxRecords, cutoff, notes);
             var records = run.Services.MdmEvents.Read(Mdm.AdminLog, Mdm.Provider, SettingFailureIds, maxRecords + 1);
             if (records.Count > maxRecords)
@@ -184,7 +200,7 @@ internal static class DeviceDiagnosis
                     continue;
                 }
                 var item = MdmSettingEvents.Recognise(record, enrollment, session,
-                    record.TimeCreatedUtc.ToString("o", CultureInfo.InvariantCulture), out var path);
+                    record.TimeCreatedUtc.ToString("o", CultureInfo.InvariantCulture), noWindowsHello, out var path);
                 if (item == null)
                 {
                     coverage.UnassignedErrorLines++;
@@ -229,8 +245,9 @@ internal static class DeviceDiagnosis
                 var end = outcome.Evidence.Find(e => e.Id == 209);
                 if (end == null) continue;
                 var success = outcome.Status == "VerifiedSuccess";
-                var verified = outcome.Evidence.All(e => int.TryParse(e.ProcessId, out var pid) &&
-                    pid > 0 && run.Services.ProcessControl.SessionId(pid) == 0);
+                // The same writer rule as the device report: a writer that already exited cannot be
+                // checked and counts, a writer in a user session never does.
+                var verified = outcome.Evidence.All(e => Mdm.IsTrustedWriter(run, e.ProcessId));
                 var item = new DiagnosisEvent
                 {
                     EventId = "sync_" + end.RecordId.ToString(CultureInfo.InvariantCulture),
@@ -243,12 +260,26 @@ internal static class DeviceDiagnosis
                 };
                 if (success && verified && (notes.LastSuccessfulSyncUtc == null || end.TimeCreatedUtc > notes.LastSuccessfulSyncUtc))
                     notes.LastSuccessfulSyncUtc = end.TimeCreatedUtc;
-                if (success) Confirm(snapshot, item, "synced", verified);
-                else
+                if (success) { Confirm(snapshot, item, "synced", verified); continue; }
+                // The service asked the device to wait in this session itself (HTTP 429) and Windows queued its own
+                // retry before the next session: the device does what Intune asked. That is information while a
+                // sync succeeded in the 24 hours before it, and a warning when none did or the log shows none.
+                var next = records.Where(r => r.Id == 208 && r.RecordId > end.RecordId).Select(r => (long?)r.RecordId).Min();
+                var retried = outcome.Evidence.Any(e => e.Id == 287 && e.RecordId > end.RecordId && (next == null || e.RecordId < next));
+                var throttled = outcome.Status == "Throttled" && retried;
+                var last = notes.LastSuccessfulSyncUtc;
+                if (throttled && last.HasValue && last.Value <= end.TimeCreatedUtc && end.TimeCreatedUtc - last.Value < TimeSpan.FromHours(24))
                 {
-                    item.Parts.Add(new DiagnosisPart { Kind = "code", Value = outcome.HResult });
-                    AddFailure(snapshot, item, "mdmSync", "The device management sync failed.", null, null);
+                    if (notes.ThrottledSyncUtc == null || end.TimeCreatedUtc > notes.ThrottledSyncUtc) notes.ThrottledSyncUtc = end.TimeCreatedUtc;
+                    continue;
                 }
+                item.Parts.Add(new DiagnosisPart { Kind = "code", Value = outcome.HResult });
+                AddFailure(snapshot, item, "mdmSync", !throttled ? "The device management sync failed."
+                    : last.HasValue ? "Intune asked this device to wait (throttled), and no sync succeeded in the 24 hours before; Windows retries by itself."
+                    : "Intune asked this device to wait (throttled), and the sync log shows no successful sync before it; Windows retries by itself.", null, null);
+                // Windows retries by itself: the issue waits for that retry rather than failing.
+                var issue = throttled ? snapshot.Issues.Find(i => i.SubjectKey == item.SubjectKey && i.LastFailureUtc == item.Utc) : null;
+                if (issue != null) issue.State = DiagnosisIssueStates.Waiting;
             }
         }
         catch (Exception) { coverage.LowerBound = true; coverage.Skipped["readError"] = 1; }

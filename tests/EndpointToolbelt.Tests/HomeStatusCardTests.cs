@@ -49,7 +49,8 @@ public class HomeStatusCardTests
             {
                 case HomeLink.ReviewApps:
                     Assert.Equal(Visibility.Visible, button.Visibility);
-                    Assert.Equal("Review affected _apps", button.Content);
+                    // "Affected" only once the app check found an app that needs attention; before that it checks them.
+                    Assert.Equal("Check my _apps", button.Content);
                     break;
                 case HomeLink.CheckApps:
                     Assert.Equal(Visibility.Visible, button.Visibility);

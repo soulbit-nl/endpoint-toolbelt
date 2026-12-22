@@ -120,7 +120,7 @@ public class AppCompactHealthTests
     {
         var checks = Healthy();
         var lines = DeviceReport.HealthSummaryLines(checks).ToList();
-        Assert.Equal(new[] { "To check  : Compliance settings (local)", "" }, lines);
+        Assert.Equal(new[] { "Summary   : 14 of 15 checks OK", "To check  : Compliance settings (local)", "" }, lines);
         checks.RemoveAll(c => c.Name == HealthChecks.Compliance);
         Assert.Equal("Summary   : all 14 checks OK", DeviceReport.HealthSummaryLines(checks).First());
     }

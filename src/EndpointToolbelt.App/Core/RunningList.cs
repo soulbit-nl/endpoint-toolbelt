@@ -92,18 +92,37 @@ public sealed class RunningEntry : INotifyPropertyChanged
     /// <param name="switchedOff">The tools the organization switched off, so the word is the one the status will show.</param>
     public void End(RunOutcome outcome, ReceivedFile file, IEnumerable<string> switchedOff = null)
     {
+        var started = outcome?.StartedUtc ?? Outcome.StartedUtc;
         Outcome = outcome ?? Outcome;
         File = file;
         Ended = true;
         Polled = false;
         var view = ResultPresenter.Final(Outcome, switchedOff: switchedOff);
         Tone = view.Tone;
-        var word = Words.ResultWord(view.Tone);
-        State = word.Length > 0 ? "ended: " + word : "ended";
+        // The result in words that say whether to look: never a bare WARNING.
+        var word = view.Tone switch
+        {
+            Tone.Success => "ended: OK",
+            Tone.Warning => "ended: needs a look",
+            Tone.Error => "ended: it did not work",
+            _ => "ended",
+        };
+        // A run of an earlier window says when it started, so two results of one tool are never alike.
+        State = Earlier && started.HasValue ? "from " + StartedText(started.Value, DateTime.Now) + ", " + word : word;
         Changed(nameof(Ended));
         Changed(nameof(ButtonText));
         Changed(nameof(ButtonName));
         Changed(nameof(Outcome));
+    }
+
+    /// <summary>A start in local time: "09:12" today, "yesterday 22:16", else "3 Mar 22:16".</summary>
+    internal static string StartedText(DateTime startedUtc, DateTime nowLocal)
+    {
+        var local = startedUtc.ToLocalTime();
+        var time = local.ToString("HH:mm", CultureInfo.InvariantCulture);
+        if (local.Date == nowLocal.Date) { return time; }
+        if (local.Date == nowLocal.Date.AddDays(-1)) { return "yesterday " + time; }
+        return local.ToString("d MMM", CultureInfo.InvariantCulture) + " " + time;
     }
 
     private void Changed(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
@@ -111,7 +130,8 @@ public sealed class RunningEntry : INotifyPropertyChanged
 
 /// <summary>
 /// The Running list: the window's own runs in the service that go on beside what the status area
-/// shows, and those that ended there until their result is shown. Each tool once; at most
+/// shows, and those that ended there until their result is shown. Each tool once (of an earlier
+/// window only its newest run, and not one that ended OK); at most
 /// <see cref="ActionConflicts.RunsPerCaller"/> running, as the service allows per user.
 /// </summary>
 public sealed class RunningList

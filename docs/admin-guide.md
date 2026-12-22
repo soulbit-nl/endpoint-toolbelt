@@ -103,7 +103,9 @@ These are `cmd` command lines. In PowerShell, quote the product code (`'{Product
 and use `$env:TEMP` instead of `%TEMP%`.
 
 The installer creates the app and the service in `C:\Program Files\SoulBit\Endpoint Toolbelt`
-and a Start Menu shortcut "Endpoint Toolbelt".
+and the Start Menu shortcuts "Endpoint Toolbelt" and "Endpoint Toolbelt Log Viewer". The
+install folder holds a shortcut "Log Viewer" too. Both log viewer shortcuts start the app with
+`/logviewer`, which opens the log viewer alone.
 
 **The app does not start, or the install fails with error 1920?** Error 1920 only says that the
 service did not start. Confirm the cause before you allow anything. Service Control Manager event
@@ -118,7 +120,7 @@ rule off.
 
 Uninstall removes the program, the service, the service's working folder, the
 `Config` and `State` keys and the registry root `HKLM\SOFTWARE\EndpointToolbelt`, the
-event source and event log registration, and the shortcut. It leaves:
+event source and event log registration, and the shortcuts. It leaves:
 
 - each user's own data in `%LOCALAPPDATA%\EndpointToolbelt`;
 - the product's logs in the IME Logs folder
@@ -178,7 +180,7 @@ next action without a restart.
 | `UserRateLimitPerHour` | `USERRATELIMIT` | number, 1-60 | 20 | Maximum actions per user per hour that change the device; an action counts once the service accepts it. Creating a support package, Check Windows Update and the app diagnosis do not count. Cannot be switched off |
 | `AllowMachineWideOnMultiSession` | `ALLOWMULTISESSIONRESET` | number, 0 or 1 | 1 | 0 blocks Full IME reset, Repair Windows Update, Free up disk space and Get a new IP address while other users are signed in (they are refused anyway when the sessions cannot be counted) |
 | `TrustedServiceCaller` | none (policy key only) | a Windows service name: letters, digits and `_.-`, at most 80 characters | empty | Names one service of the organization that may call the service on IT support's behalf over its own pipe, with the same actions, confirmations and limits as a user. Off when empty. See [Trusted service caller](architecture.md#trusted-service-caller) |
-| `DisabledTools` | none (policy key only) | `REG_MULTI_SZ` of tool names (a `REG_SZ` with names separated by commas or semicolons is read too), case-insensitive | empty | Switches single tools of For IT support off for the signed-in user. The app hides them (group lists, tile counts, search, problem paths, Home's step, fix links) and the service refuses a service tool to a user with `ToolSwitchedOff` (24) and event 1018; the trusted service caller may still run it. Service tools by their action names: `ClearAppCache`, `FullReset`, `UpdateDefender`, `CheckDefenderBlocks`, `BackupRecoveryKey`, `SyncClock`, `CheckWindowsUpdate`, `RepairWU`, `FreeDiskSpace`, `RenewIpAddress`, `MeasureDiskSpace` (switches Analyze disk space off: Home's button and For IT support's tool are hidden). App tools: `OpenImeLogs`, `ResetCompanyPortal`, `RefreshSignIn`, `ResetSignInCache`, `ClearTeamsCache`, `WordSafeMode`, `ExcelSafeMode`, `OutlookSafeMode`, `PowerPointSafeMode`, `CheckConnections`, `BringWindowBack`, `CheckCompliance`, `ResetOneDrive`; these run as the user, so the policy hides them but cannot stop a user from doing the same by hand. An unknown name is ignored and logged once. Retry work apps and settings, the support package and the app diagnosis cannot be switched off; Retry stays in For IT's group Apps too. |
+| `DisabledTools` | none (policy key only) | `REG_MULTI_SZ` of tool names (a `REG_SZ` with names separated by commas or semicolons is read too), case-insensitive | empty | Switches single tools of For IT support off for the signed-in user. The app hides them (group lists, tile counts, search, problem paths, Home's step, fix links) and the service refuses a service tool to a user with `ToolSwitchedOff` (24) and event 1018; the trusted service caller may still run it. Service tools by their action names: `ClearAppCache`, `FullReset`, `UpdateDefender`, `CheckDefenderBlocks`, `BackupRecoveryKey`, `SyncClock`, `CheckWindowsUpdate`, `RepairWU`, `FreeDiskSpace`, `RenewIpAddress`, `MeasureDiskSpace` (switches Analyze disk space off: Home's button and For IT support's tool are hidden). App tools: `OpenImeLogs` (the log viewer, also when it is started from Open with), `ResetCompanyPortal`, `RefreshSignIn`, `ResetSignInCache`, `ClearTeamsCache`, `WordSafeMode`, `ExcelSafeMode`, `OutlookSafeMode`, `PowerPointSafeMode`, `CheckConnections`, `BringWindowBack`, `CheckCompliance`, `ResetOneDrive`; these run as the user, so the policy hides them but cannot stop a user from doing the same by hand. An unknown name is ignored and logged once. Retry work apps and settings, the support package and the app diagnosis cannot be switched off; Retry stays in For IT's group Apps too. |
 | `UpdateCheck` | `UPDATECHECK` | `REG_DWORD` (or `REG_SZ`), 0 or 1 | 1 (on) | `0` switches off the check for a newer version: the app then does not read `https://soulbit.app/endpoint-toolbelt/latest.json` by itself, shows no notice at start-up and names no newer version in About; only About's Check now, the user's own click, reads it once. As a policy value it locks the check off for every user and hides About's check box and Check now, so no request is made at all. As the installer's value (`UPDATECHECK=0`, kept on an upgrade; also written when the check box on the first screen of an install a person starts is cleared) it is the device's default: a user's own choice in About comes before it. With the check on, users see once per new version a notice with one link, "Release notes", to the product's page on soulbit.app. Any other value, or no value, leaves it on (at most once a day, as the signed-in user). The app never downloads or installs a version itself. |
 
 - Numbers may be `REG_DWORD` or `REG_SZ` (for example `"8"`); text values are `REG_SZ`.
@@ -272,7 +274,9 @@ kit has the same form, always with content-addressed names, `sha256` and `issued
 - A rollout that passes any branding property (`BRANDKIT`, `BRANDLOGO`, `BRANDMASCOT`,
   `BRANDMASCOTMODE`, `BRANDMASCOTNAME`, a `BRAND*` colour or name, or a `SUPPORT*` value) replaces the
   installation's branding as a whole: values it leaves out are removed, and without a kit, logo or
-  mascot the Install kit is removed.
+  mascot the Install kit is removed. This holds for a new version and for a reinstall of the same
+  version (`REINSTALL=ALL REINSTALLMODE=omus` with the new values); a repair without branding
+  properties keeps the branding.
 - An install kit that cannot be used (an image that is too large, not a PNG, a name with a path, a
   `sha256` that does not match) leaves the old one and writes a warning to the event log; it never
   fails the install.

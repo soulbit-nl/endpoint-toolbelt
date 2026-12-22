@@ -123,7 +123,7 @@ public class UpdateCheckTests
     public void The_notice_says_only_that_a_version_is_available_and_links_the_product_s_page()
     {
         var offer = UpdateCheck.Parse(Good);
-        Assert.Equal("Endpoint Toolbelt 1.1.2 is available.", UpdateCheck.NoticeLine(offer));
+        Assert.StartsWith("Endpoint Toolbelt 1.1.2 is available. Your IT department brings it to your PC", UpdateCheck.NoticeLine(offer));
         Assert.Equal("Check for new versions at start-up", UpdateCheck.CheckOption);
 
         // The notice's one link is fixed in the code and goes to the publisher's site.

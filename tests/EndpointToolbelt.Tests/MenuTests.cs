@@ -150,9 +150,9 @@ public class MenuTests
         // No orange links (orange reads as a warning); "My problem is not listed" is a link under the
         // list in the text colour, the way out when no row fits.
         var links = Named(xaml, "ProblemsPage").Descendants().Where(e => (string)e.Attribute("Style") == "{StaticResource LinkButton}").ToList();
-        var notListed = Assert.Single(links);
-        Assert.Equal("ProblemNotListedButton", (string)notListed.Attribute(X + "Name"));
-        Assert.Equal("{DynamicResource TextPrimary}", (string)notListed.Attribute("Foreground"));
+        Assert.Empty(links);
+        var notListed = Named(xaml, "ProblemNotListedButton");
+        Assert.Equal("{StaticResource ProblemRowButton}", (string)notListed.Attribute("Style"));
         Assert.Same(Named(xaml, "ProblemRows").Parent, notListed.Parent);
         Assert.True(Named(xaml, "ProblemRows").IsBefore(notListed));
         foreach (var (row, path) in rows.Zip(ProblemPaths.All, (r, p) => (r, p)))
@@ -164,7 +164,7 @@ public class MenuTests
         Assert.Equal(new[] { "An app from Company Portal won't install", "Teams or Office keeps asking me to sign in", "No internet, or work apps can't connect",
             "An Office app closes right after it opens", "OneDrive doesn't sync", "My device is blocked or 'not compliant'", "Windows Update keeps failing", "A window is off the screen" }, ProblemPaths.All.Select(p => p.Title));
         Assert.Equal(new[] { "Stuck, failed, or not in the list", "Or says your work account has a problem", "Wi-Fi, network cable, or Teams and Outlook stay offline",
-            "Word, Excel, Outlook (classic), PowerPoint", "Files stay on \"pending\" or show red crosses", "Company Portal or a sign-in says it doesn't meet requirements", "Or the same update comes back every time", "After undocking or using another monitor" },
+            "Word, Excel, PowerPoint and Outlook (classic), not the new Outlook", "Files stay on 'pending' or show red crosses", "Company Portal or a sign-in says it doesn't meet requirements", "Or the same update comes back every time", "After undocking or using another monitor" },
             ProblemPaths.All.Select(p => p.Subtitle));
         // The access keys of the four main paths stay (W, S, N, U); the Office row is hidden until an Office app is found.
         Assert.Equal(new[] { "An app from Company Portal _won't install", "Teams or Office keeps asking me to _sign in", "No internet, or work apps can't co_nnect", "Windows _Update keeps failing" },
@@ -204,11 +204,11 @@ public class MenuTests
         // No expanders for the tool groups any more (the drawer's technical log keeps its own).
         Assert.DoesNotContain(it.Descendants(), e => e.Name.LocalName == "Expander");
         Assert.DoesNotContain(xaml.Descendants(), e => (string)e.Attribute("Style") == "{StaticResource ToolGroup}");
-        // The search comes first, then the four tiles in their fixed order.
+        // The search comes first, then the seven tiles in their fixed order.
         var main = Named(xaml, "ItMain").Descendants().Select(e => (string)e.Attribute(X + "Name")).Where(n => n != null).ToList();
         Assert.True(main.IndexOf("ToolSearch") < main.IndexOf("CategoryTiles") && main.IndexOf("CategoryTiles") < main.IndexOf("ToolList"));
         var tiles = Named(xaml, "CategoryTiles").Elements().Where(e => e.Name.LocalName == "Button").Select(e => (string)e.Attribute(X + "Name")).ToList();
-        Assert.Equal(new[] { "AppsTile", "SignInTile", "MicrosoftTile", "WindowsTile", "DefenderTile", "NetworkTile" }, tiles);
+        Assert.Equal(new[] { "AppsTile", "SignInTile", "MicrosoftTile", "WindowsTile", "DefenderTile", "NetworkTile", "LogsTile" }, tiles);
         Assert.All(tiles, t => Assert.Contains(xaml.Descendants(), e => (string)e.Attribute(X + "Name") == t + "Summary"));
         // The thirteen tools: each has its one button on the detail page, in their fixed order and groups,
         // named by the tool, with no access key, hidden until shown; no text in the XAML (it comes from the catalog).
@@ -222,7 +222,7 @@ public class MenuTests
         Assert.All(buttons.Where(b => (string)b.Attribute("Style") != "{StaticResource DangerPrimaryRunButton}"), b => Assert.Equal("{StaticResource PrimaryRunButton}", (string)b.Attribute("Style")));
         Assert.Equal(new[] { "FullResetButton", "RepairWuButton" }, ToolCatalog.All.Where(t => t.Heavy).Select(t => t.Button));
         Assert.Equal(25, ToolCatalog.All.Count);
-        Assert.Equal(new[] { 5, 2, 5, 4, 4, 5 }, new[] { ToolGroup.Apps, ToolGroup.SignIn, ToolGroup.Microsoft365, ToolGroup.Windows, ToolGroup.Defender, ToolGroup.NetworkStorage }.Select(g => ToolCatalog.InGroup(g).Count));
+        Assert.Equal(new[] { 4, 2, 6, 4, 4, 4, 1 }, new[] { ToolGroup.Apps, ToolGroup.SignIn, ToolGroup.Microsoft365, ToolGroup.Windows, ToolGroup.Defender, ToolGroup.NetworkStorage, ToolGroup.Logs }.Select(g => ToolCatalog.InGroup(g).Count));
         foreach (var tool in ToolCatalog.All)
         {
             Assert.Single(xaml.Descendants(), e => (string)e.Attribute(X + "Name") == tool.Button);
@@ -243,7 +243,7 @@ public class MenuTests
         // No fact for a tool that only opens a folder or tests; the time only from a minute on.
         Assert.Empty(ToolCatalog.Facts(ToolCatalog.ByButton("LogsButton")));
         Assert.Empty(ToolCatalog.Facts(ToolCatalog.ByButton("ConnectivityButton")));
-        Assert.Equal(new[] { "CLOSES OR CHANGES" }, ToolCatalog.Facts(ToolCatalog.ByButton("RefreshSignInButton")).Select(f => f.Label));
+        Assert.Equal(new[] { "TYPICAL TIME", "CLOSES OR CHANGES" }, ToolCatalog.Facts(ToolCatalog.ByButton("RefreshSignInButton")).Select(f => f.Label));
         Assert.Equal(new[] { "TYPICAL TIME", "CLOSES OR CHANGES" }, ToolCatalog.Facts(ToolCatalog.ByButton("RepairWuButton")).Select(f => f.Label));
         foreach (var tool in ToolCatalog.All)
         {
@@ -309,9 +309,9 @@ public class MenuTests
         Assert.Null(columns[1].Attribute("SharedSizeGroup"));
         // The name gets the whole card; how the last run ended is the line below it, with the full time as its tooltip.
         var texts = row.Descendants().Where(e => e.Name.LocalName == "TextBlock").ToList();
-        Assert.Equal(new[] { "{Binding Name}", "{Binding ResultText}" }, texts.Select(t => (string)t.Attribute("Text")));
-        Assert.Equal("StackPanel", texts[1].Parent.Name.LocalName);
-        Assert.Equal("{Binding ResultToolTip}", (string)texts[1].Attribute("ToolTip"));
+        Assert.Equal(new[] { "IT", "{Binding Name}", "{Binding ShortLine}", "{Binding FoundBy}", "{Binding ResultText}" }, texts.Select(t => (string)t.Attribute("Text")));
+        Assert.Equal("StackPanel", texts[4].Parent.Name.LocalName);
+        Assert.Equal("{Binding ResultToolTip}", (string)texts[4].Attribute("ToolTip"));
         Assert.Equal("{Binding RunId}", (string)run.Attribute("AutomationProperties.AutomationId"));
         // For IT's list and the problem paths use the same row.
         Assert.Equal("{StaticResource ToolRowTemplate}", (string)Named(xaml, "ToolList").Attribute("ItemTemplate"));
@@ -388,9 +388,9 @@ public class MenuTests
         Assert.Equal("Re_load the app list", Content("ReloadAppsButton"));
         Assert.Equal("M_y app is not in this list", Content("NotListedButton"));
         Assert.Equal("Check this app aga_in", Content("CheckAgainButton"));
-        Assert.Equal("_View report", Content("ReportButton"));
+        Assert.Equal("Report as text", Content("ReportButton"));
         // The HTML export has no access key: no letter of its label is free.
-        Assert.Equal("Export HTML", Content("HtmlReportButton"));
+        Assert.Equal("_View device report", Content("HtmlReportButton"));
         Assert.Equal("Support pac_kage", Content("PackageButton"));
         Assert.Equal("Searc_h tools", Content("ToolSearchLabel"));
         Assert.Equal("Copy details for I_T", Content("CopyTicketButton"));
@@ -401,7 +401,9 @@ public class MenuTests
     [Theory]
     [InlineData("Company Portal", "PortalButton")]
     [InlineData("company portal", "PortalButton")]
-    [InlineData("IME", "LogsButton")]
+    [InlineData("IME", "FullResetButton")]
+    [InlineData("log", "LogsButton")]
+    [InlineData("CMTrace", "LogsButton")]
     [InlineData("BitLocker", "BackupKeyButton")]
     [InlineData("bitlocker", "BackupKeyButton")]
     [InlineData("clock", "SyncClockButton")]
@@ -417,7 +419,9 @@ public class MenuTests
     public void The_tool_search_matches_word_starts_only_and_an_empty_search_shows_every_tool()
     {
         var ime = ToolCatalog.Search("IME").Select(t => t.Button).ToList();
-        Assert.Equal(new[] { "LogsButton", "FullResetButton" }, ime.Take(2));
+        // The tool named for the IME comes first; the log viewer, which reads the IME logs among others, is found too.
+        Assert.Equal("FullResetButton", ime[0]);
+        Assert.Contains("LogsButton", ime);
         // "ime" is not the end of "time": the clock is not an IME tool.
         Assert.DoesNotContain("SyncClockButton", ime);
         Assert.Equal(new[] { "SyncClockButton" }, ToolCatalog.Search("clock").Select(t => t.Button));

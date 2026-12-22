@@ -333,6 +333,9 @@ public static class PostCheck
             remedy.CheckDiagnosisId = diagnosis.DiagnosisId;
             remedy.CheckObservedText = match?.App.ObservedUtc is DateTime observed ? RemedyRecord.Utc(observed) : "";
             remedy.CheckCode = match?.App.Code ?? "";
+            // An older record without the app's goal takes it from the reading that checked it, so its status
+            // says "App removed" for a removal, not "App installed".
+            if (state == PostCheckState.Detected && string.IsNullOrEmpty(remedy.Intent) && !string.IsNullOrEmpty(match?.App.Intent)) { remedy.Intent = match.App.Intent; }
             remedy.CheckedAtText = RemedyRecord.Utc(diagnosis.CapturedUtc ?? nowUtc);
             checkedNow.Add(remedy);
         }
@@ -457,7 +460,7 @@ public static class PostCheck
                 f.Observation = AppObservation.Detected;
                 f.Severity = FindingSeverity.Ok;
                 f.Next = AppNextStep.None;
-                f.Title = "App detected: " + label;
+                f.Title = "App installed: " + label;
                 f.Text = reason == PostCheckReason.NowDetected
                     ? after + ", a new reading shows it installed and detected: the Intune Management Extension now reports it installed, though its record still carries the time "
                         + (app.App.ObservedUtc is DateTime kept ? AppDecisions.When(kept, zone) : "it had") + " (diagnosis " + app.DiagnosisId + ")."
@@ -613,7 +616,7 @@ public static class PostCheck
     public static string Word(PostCheckState state) => state switch
     {
         PostCheckState.AwaitingEvidence => "Awaiting evidence",
-        PostCheckState.Detected => "App detected",
+        PostCheckState.Detected => "App installed",
         PostCheckState.Failed => "Failed",
         _ => "Unknown",
     };
@@ -724,13 +727,15 @@ public static class PostCheck
     {
         var list = (checkedNow ?? Array.Empty<RemedyRecord>()).ToList();
         if (list.Count == 0) { return ("", Tone.Neutral); }
-        var detected = list.Where(r => r.State == PostCheckState.Detected).ToList();
+        var detected = list.Where(r => r.State == PostCheckState.Detected && r.Intent != "uninstall").ToList();
+        var removed = list.Where(r => r.State == PostCheckState.Detected && r.Intent == "uninstall").ToList();
         var package = list.Where(r => r.State == PostCheckState.Failed && r.Reason == PostCheckReason.PackageUnchanged).ToList();
         var failed = list.Where(r => r.State == PostCheckState.Failed && r.Reason != PostCheckReason.PackageUnchanged).ToList();
         var unknown = list.Where(r => r.State == PostCheckState.Unknown).ToList();
         var waiting = list.Where(r => r.State == PostCheckState.AwaitingEvidence).ToList();
         var parts = new List<string>();
-        if (detected.Count > 0) { parts.Add("App detected: " + Names(detected) + "."); }
+        if (detected.Count > 0) { parts.Add("App installed: " + Names(detected) + "."); }
+        if (removed.Count > 0) { parts.Add("App removed: " + Names(removed) + "."); }
         if (failed.Count > 0) { parts.Add("Failed again: " + Names(failed) + "."); }
         if (package.Count > 0) { parts.Add("Still not detected: " + Names(package) + "; its package needs fixing in Intune."); }
         if (unknown.Count > 0) { parts.Add("Result not known: " + Names(unknown) + "; copy details for IT."); }

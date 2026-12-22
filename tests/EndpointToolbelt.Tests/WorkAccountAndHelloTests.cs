@@ -392,8 +392,8 @@ public class WorkAccountAndHelloTests
         Assert.Equal(names.IndexOf(HealthView.WorkAccount) + 1, names.IndexOf(HealthChecks.WindowsHello));
         Assert.Equal(10, rows.Count);
         var report = DeviceReport.Build(new DeviceFacts(), dsreg, results, Array.Empty<string>(), new DateTimeOffset(2026, 11, 13, 13, 0, 0, TimeSpan.FromHours(1)), "1.0.0");
-        Assert.Contains("[OK     ] Join type (dsregcmd)   Microsoft Entra joined, tenant Contoso", report);
-        Assert.Contains("[OK     ] Windows Hello for Business (NGC) Set up for you (set up for this user: yes; key: present", report);
+        Assert.Matches(@"\[OK     \] Join type \(dsregcmd\) \(app: Work account\) +Microsoft Entra joined, tenant Contoso", report);
+        Assert.Matches(@"\[OK     \] Windows Hello for Business \(NGC\) \(app: Windows Hello\) +Set up for you \(set up for this user: yes; key: present", report);
         Assert.DoesNotContain(KeyId, report, StringComparison.OrdinalIgnoreCase);
     }
 

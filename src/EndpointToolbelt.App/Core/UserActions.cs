@@ -256,29 +256,32 @@ public static class Confirmations
     public static string Text(ToolbeltAction action) => action switch
     {
         ToolbeltAction.ClearAppCache =>
-            "This removes app content that installs left behind on this device. Folders that are in use are left alone, and apps are downloaded again when they next install. " + ConnectionNeeds.AppContent,
+            "Installed apps stay. This removes the install files that earlier installs left behind; files in use are left alone. It usually takes a few minutes. " + ConnectionNeeds.AppContent,
         ToolbeltAction.FullReset =>
-            "The full reset removes all Intune app state on this device. Every app is detected again and pending installs start from scratch. This can take a while and is only needed when Retry work apps and settings did not help. Company Portal must be closed: if it is open, you are asked before it is closed, and it is never closed by force. " + ConnectionNeeds.FullImeReset,
+            "Installed apps stay. What this PC remembers about its work apps is removed: every app is checked again, and waiting installs start from the beginning. Use it only when Retry work apps and settings did not help." + Environment.NewLine + Environment.NewLine + "Company Portal must be closed: if it is open, you are asked first, and it is never closed by force. " + ConnectionNeeds.FullImeReset,
         ToolbeltAction.RepairWU => string.Join(Environment.NewLine,
             "This first checks whether the device is actually behind on updates, then runs only the repair that fits what it finds.",
             "",
             "- If nothing is wrong, it stops within seconds and changes nothing.",
-            "- If Windows Update offers updates that were never installed, it downloads and installs them now.",
+            "- If Windows Update offers updates that were never installed, it downloads and installs them now. That can include a new version of Windows when your organization offers one.",
             string.Format(CultureInfo.InvariantCulture, "- A repair or an install usually takes 15 to 60 minutes and is stopped after {0} at most. The device stays usable but may be slower.", ActionText.WorkLimitText(ToolbeltAction.RepairWU)),
             "- Do not shut down the device or let it sleep while the repair runs. You can close this window.",
             "- A restart may be needed afterwards; the result says so."),
         ToolbeltAction.FreeDiskSpace => string.Join(Environment.NewLine,
             "This frees space on the system drive:",
             "",
-            "- Old files in your own temporary folder (not used for a day) are removed first.",
-            "- Windows' Delivery Optimization cache is cleared; updates are downloaded again when needed.",
+            "- Your own files, the Downloads folder and the Recycle Bin stay as they are.",
+            "- Old files in your own temporary folder (not used for a day) are removed.",
+            "- Downloaded copies of updates (the Delivery Optimization cache) are removed; Windows downloads them again when needed.",
             "- Old versions of Windows components that newer updates replaced are removed. Installed updates can still be removed afterwards.",
             "- This can take 10 to 30 minutes and slows the device while it runs. You can close this window."),
         _ => "",
     };
 
+    public const string BackupKey = "The recovery key of the drive Windows runs from is sent to your organization (Microsoft Entra ID), where your IT support can find it. The encryption and the key itself do not change.";
+
     public const string SignInCacheReset =
-        "This removes your cached work account sign-in from this device. Word, Excel, PowerPoint, Outlook, OneNote, Access and Teams must be closed first; if one is open, you are asked before it is closed. Afterwards, sign out of Windows and sign in again; your Microsoft 365 apps then sign in again, on a work device usually without asking you. Use it only when Refresh work account sign-in did not help. " + ConnectionNeeds.SignInCache;
+        "This removes the saved sign-in of your work account. Use it only when Refresh work account sign-in did not help.\r\n\r\n- Save your work: Word, Excel, PowerPoint, Outlook, OneNote, Access and Teams must be closed. If one is open, you are asked first.\r\n- Afterwards, sign out of Windows and sign in again. The apps then sign in again, on a work device usually without asking you.\r\n\r\n" + ConnectionNeeds.SignInCache;
 
     /// <summary>The question before Reset sign-in cache closes open apps.</summary>
     public const string CloseAppsHeading = "Close open apps first";
@@ -302,7 +305,7 @@ public static class Confirmations
     /// see whether a call is running, so the warning says that closing Teams ends one. Cancel is the default.
     /// </summary>
     public const string TeamsCache =
-        "This clears Teams' cache in your profile. Teams must be closed for that: if it is running, you are asked to quit it yourself, or you can let this app end it. Your chats and files stay in Microsoft 365. Teams starts a little slower the first time afterwards. " + ConnectionNeeds.TeamsCache;
+        "Your chats and files stay. This removes the temporary files of Teams on this PC. Teams must be closed: if it is running, you are asked first. It starts a little slower the first time afterwards. " + ConnectionNeeds.TeamsCache;
 
     public const string TeamsCacheWarning = "A call or meeting in Teams ends when Teams is quit or ended.";
 
@@ -311,19 +314,30 @@ public static class Confirmations
     /// <summary>The question while Teams runs: quit it yourself and Continue (the default), End Teams for me, or Cancel.</summary>
     public const string TeamsRunningHeading = "Teams is running";
 
-    public const string TeamsRunning = "Quit Teams yourself: right-click its icon in the notification area and choose Quit. Then choose Continue.";
+    /// <summary>
+    /// The warning of the heaviest repairs, so they never look as light as clearing a cache; empty for
+    /// any other action.
+    /// </summary>
+    public static string HeavyWarning(ToolbeltAction action) => action switch
+    {
+        ToolbeltAction.FullReset => "This is the heaviest repair of the app installer. Use it when the lighter tools did not help, or when your IT support asks for it.",
+        ToolbeltAction.RepairWU => "A heavy repair: when Windows Update needs it, it starts over and may download and install updates at once, which can take long and may need a restart.",
+        _ => "",
+    };
+
+    public const string TeamsRunning = "Quit Teams yourself: right-click the Teams icon next to the clock and choose Quit. Then choose \"I quit Teams, continue\".";
 
     /// <summary>The same question after Continue, while Teams still runs.</summary>
-    public const string TeamsStillRunning = "Teams is still running. Quit it yourself: right-click its icon in the notification area and choose Quit. Then choose Continue.";
+    public const string TeamsStillRunning = "Teams is still running. Quit it yourself: right-click the Teams icon next to the clock and choose Quit. Then choose \"I quit Teams, continue\".";
 
     public const string TeamsRunningWarning = "End Teams for me ends Teams at once: a call or meeting in Teams ends. Cancel clears nothing.";
 
-    public const string TeamsContinueButton = "C_ontinue";
+    public const string TeamsContinueButton = "I quit Teams, c_ontinue";
 
     public const string TeamsEndForMeButton = "_End Teams for me";
 
     public const string CompanyPortalReset =
-        "This resets the Company Portal app: it clears its data and signs you out of it. Your installed apps are not removed. If Company Portal is open, you are asked before it is closed. " + ConnectionNeeds.CompanyPortal;
+        "Your installed apps stay. This clears the data of the Company Portal app and signs you out of it. If Company Portal is open, you are asked before it is closed. " + ConnectionNeeds.CompanyPortal;
 
     /// <summary>The question before Reset Company Portal data closes Company Portal; Cancel stays the default.</summary>
     public const string CloseCompanyPortalHeading = "Company Portal is open";

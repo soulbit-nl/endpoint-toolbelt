@@ -876,7 +876,9 @@ public class DiskLiveTests
                 Assert.Contains(chosen, files.Items.Cast<DiskListRow>());
                 Assert.Same(chosen, files.SelectedItem);
                 Assert.Equal(scan.Types.Take(DiskAnalyzerView.TypesShown).Select(t => t.Count.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + "/" + DiskSize.Text(t.Allocated)),
-                    types.Items.Cast<DiskListRow>().Select(r => r.CountText + "/" + r.SizeText));
+                    types.Items.Cast<DiskListRow>().Where(r => !Equals(r.Key, DiskListRow.RestKey)).Select(r => r.CountText + "/" + r.SizeText));
+                // A finished scan's last row holds the rest of the used space, so the shares add up to all of it.
+                Assert.Equal(DiskListRow.RestKey, types.Items.Cast<DiskListRow>().Last().Key);
                 Assert.Contains(txt, types.Items.Cast<DiskListRow>());
                 // And those equal the lists of a scan nobody watched.
                 var alone = DiskScan.Read(@"C:\", null, null, CancellationToken.None, new TreeDrive(5, 4, 4) { Deny = p => p == @"C:\d1\d0" }, parallel: false);

@@ -490,7 +490,7 @@ public class NoLongerAssignedTests : IDisposable
         Assert.NotEqual(AppCase.NoLongerAssigned, Decide(msi).Case);
         var plain = AppDiagnosisTests.App("OK");
         Assert.Equal(AppCase.Detected, Decide(plain).Case);
-        Assert.Equal("Detected", AppDecisions.Word(Decide(plain)));
+        Assert.Equal("Installed", AppDecisions.Word(Decide(plain)));
     }
 
     [Fact]

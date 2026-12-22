@@ -32,7 +32,7 @@ public class SafeModeAndIpWindowTests
             window.OfficeApps = OfficeSafeModeTests.FakeOffice.With(word: true, excel: false);
             MainWindowPagesTests.Call(window, "ShowPage", MainWindowPagesTests.PageValue("Problems"), false);
             Assert.Equal(Visibility.Visible, row.Visibility);
-            Assert.Equal("An Office app closes right after it opens. Word, Excel, Outlook (classic), PowerPoint", AutomationProperties.GetName(row));
+            Assert.Equal("An Office app closes right after it opens. " + OfficeSafeMode.ProblemSubtitle, AutomationProperties.GetName(row));
             MainWindowPagesTests.Call(window, "OnProblemOffice", row, new RoutedEventArgs());
             Assert.Equal("An Office app closes right after it opens", MainWindowPagesTests.Get<TextBlock>(window, "ProblemTitle").Text);
             Assert.Equal(new[] { "WordSafeButton" }, PathTools(window).Select(t => t.Tool.Button));
@@ -137,8 +137,8 @@ public class SafeModeAndIpWindowTests
             window.OfficeApps = office;
             MainWindowPagesTests.Call(window, "OpenTool", ToolCatalog.ByButton("PowerPointSafeButton"), false);
             var button = MainWindowPagesTests.Get<Button>(window, "PowerPointSafeButton");
-            Assert.Equal("Start in safe mode", button.Content);
-            Assert.Equal("Start in safe mode: PowerPoint", System.Windows.Automation.AutomationProperties.GetName(button));
+            Assert.Equal("Start PowerPoint", button.Content);
+            Assert.Equal("Start PowerPoint: PowerPoint", System.Windows.Automation.AutomationProperties.GetName(button));
             MainWindowPagesTests.Call(window, "OnPowerPointSafe", button, new RoutedEventArgs());
             MainWindowPagesTests.WaitFor(() => !(bool)MainWindowPagesTests.Field(window, "_busy"));
             Assert.Equal("powerpnt", Path.GetFileNameWithoutExtension(office.Starts.Single().Path).ToLowerInvariant());
@@ -146,13 +146,13 @@ public class SafeModeAndIpWindowTests
             Assert.Equal("PowerPoint was started in safe mode.", MainWindowPagesTests.Get<TextBlock>(window, "StatusText").Text);
             Assert.Equal(Visibility.Collapsed, MainWindowPagesTests.Get<Border>(window, "StatusWordBadge").Visibility);
             // The button has its own text back.
-            Assert.Equal("Start in safe mode", button.Content);
-            Assert.Equal("Start in safe mode: PowerPoint", System.Windows.Automation.AutomationProperties.GetName(button));
+            Assert.Equal("Start PowerPoint", button.Content);
+            Assert.Equal("Start PowerPoint: PowerPoint", System.Windows.Automation.AutomationProperties.GetName(button));
             Assert.EndsWith("|start-requested", Assert.Single(File.ReadAllLines(window.HistoryOverride)));
             MainWindowPagesTests.WaitFor(() => Directory.Exists(window.RunsFolderOverride) && Directory.GetFiles(window.RunsFolderOverride, "*_StartPowerPointinsafemode_*.log").Length == 1);
             MainWindowPagesTests.Call(window, "ShowIt");
             // No badge on the tile, no ENDED anywhere: the row and the recent run say "Start requested".
-            Assert.Equal("5 tools", MainWindowPagesTests.Get<TextBlock>(window, "MicrosoftTileSummary").Text);
+            Assert.Equal("6 tools", MainWindowPagesTests.Get<TextBlock>(window, "MicrosoftTileSummary").Text);
             var recent = ((IEnumerable<RecentRunView>)MainWindowPagesTests.Get<ItemsControl>(window, "RecentRuns").ItemsSource).ToList();
             Assert.EndsWith(" · PowerPoint · Start requested", recent[0].Text);
             Assert.DoesNotContain("local-", recent[0].Text);
@@ -241,9 +241,26 @@ public class SafeModeAndIpWindowTests
             network.Adapters[0].UsableIpv4 = false;
             network.Adapters[0].SelfAssignedOnly = true;
             MainWindowPagesTests.Call(window, "ShowProblem", Problem.CantConnect, false);
-            Assert.Equal(new[] { "ConnectivityButton", "RenewIpButton" }, PathTools(window).Select(t => t.Tool.Button));
-            Assert.Equal("Choose an adapter", PathTools(window).Last().RunText);
+            Assert.Equal(new[] { "RenewIpButton", "ConnectivityButton" }, PathTools(window).Select(t => t.Tool.Button));
+            // With the checks OK the verdict names Get a new IP address, so it is the first step below.
+            Assert.Equal("Choose an adapter", PathTools(window).First().RunText);
         });
+    }
+
+    [Fact]
+    public void A_search_names_the_word_that_only_the_detail_page_says()
+    {
+        var word = ToolCatalog.All.Single(t => t.Office == OfficeApp.Word);
+        Assert.Equal("Found by its description: default", ToolCatalog.FoundBy(word, "default settings"));
+        Assert.Equal("", ToolCatalog.FoundBy(word, "safe mode"));
+    }
+
+    [Fact]
+    public void The_Office_path_asks_to_choose_the_app_and_the_other_paths_give_an_order()
+    {
+        Assert.Equal("Choose the app that closes", ProblemPaths.ToolsHeading(Problem.OfficeCloses, 4));
+        Assert.Equal("Try this", ProblemPaths.ToolsHeading(Problem.OfficeCloses, 1));
+        Assert.Equal("Try these, in this order", ProblemPaths.ToolsHeading(Problem.CantSignIn, 3));
     }
 
     [Fact]
@@ -265,7 +282,7 @@ public class SafeModeAndIpWindowTests
             // The one without an address first, then by kind (Ethernet before Wi-Fi).
             Assert.Equal(new[] { 12, 20, 5 }, rows.Select(r => r.Adapter.InterfaceIndex));
             Assert.Equal("Selected", rows[0].SelectedTag);
-            Assert.Equal("Ethernet · no usable address (169.254.x.x)", rows[0].State);
+            Assert.Equal("Ethernet · connected, but without a usable address", rows[0].State);
             var renew = MainWindowPagesTests.Get<Button>(window, "RenewNowButton");
             Assert.True(renew.IsEnabled);
             Assert.Equal(Visibility.Collapsed, MainWindowPagesTests.Get<TextBlock>(window, "IpNotOffered").Visibility);
@@ -276,8 +293,8 @@ public class SafeModeAndIpWindowTests
             Assert.StartsWith("Not offered: this adapter uses a fixed address", MainWindowPagesTests.Get<TextBlock>(window, "IpNotOffered").Text);
             Assert.Empty(network.Renewed);
 
-            // Cancel goes back to I can't connect and changes nothing.
-            MainWindowPagesTests.Call(window, "OnCancelIp", window, new RoutedEventArgs());
+            // Back goes to I can't connect and changes nothing.
+            Assert.True((bool)MainWindowPagesTests.Invoke(window, "GoBack"));
             Assert.Equal(Visibility.Visible, MainWindowPagesTests.Get<StackPanel>(window, "ProblemPage").Visibility);
             Assert.Empty(network.Renewed);
         });

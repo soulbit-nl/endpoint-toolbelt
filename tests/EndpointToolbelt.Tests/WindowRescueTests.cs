@@ -162,7 +162,7 @@ public class WindowRescueTests
         Assert.Equal("WINDOW run=local-0a1b2c3d time=2026-11-12T10:00:00.000Z ms=0 context=user-app app=notepad result=moved-back before=off-screen before-monitor=none after=on-screen after-monitor=1 minimized=no monitors=2",
             WindowRescue.LogLine(outcome, "local-0a1b2c3d"));
         Assert.Equal("0|local-0a1b2c3d|moved-back", WindowRescue.HistoryResult(outcome, "local-0a1b2c3d"));
-        Assert.Equal("2026-11-12 11:00 +01:00  Bring my window back: moved back (0, reference local-0a1b2c3d)", RunWords.HistoryLine("2026-11-12 11:00:00 +01:00;user;WindowBack;0|local-0a1b2c3d|moved-back"));
+        Assert.Equal("2026-11-12 11:00 +01:00  Bring my window back: moved back (exit code 0, run ID local-0a1b2c3d)", RunWords.HistoryLine("2026-11-12 11:00:00 +01:00;user;WindowBack;0|local-0a1b2c3d|moved-back"));
 
         // The window title is never in the status, the card, the log line or the history.
         foreach (var text in new[] { status, card.AccessibleText, WindowRescue.LogLine(outcome, "x"), WindowRescue.HistoryResult(outcome, "x") })
@@ -427,14 +427,14 @@ public class WindowRescueTests
             Assert.Equal("Selected", MainWindowPagesTests.Get<System.Windows.Controls.Button>(window, "ProblemsNav").Tag);
             var rows = Rows(window);
             // Only the window off the screen at first, and it says so; the others behind a link.
-            Assert.Equal(new[] { "Notepad: Contoso plan - Notepad. Off screen" }, rows.Select(r => r.AccessibleName));
+            Assert.Equal(new[] { "Notepad: Contoso plan. Off screen" }, rows.Select(r => r.AccessibleName));
             Assert.Equal("Off the screen (1)", MainWindowPagesTests.Get<System.Windows.Controls.TextBlock>(window, "WindowsHeading").Text);
             var toggle = MainWindowPagesTests.Get<System.Windows.Controls.Button>(window, "WindowsToggle");
             Assert.Equal("Show the other window", toggle.Content);
             MainWindowPagesTests.Call(window, "OnWindowsToggle", toggle, new System.Windows.RoutedEventArgs());
             rows = Rows(window);
             // Then all of them, the one off the screen first, on one line each (the title after the name).
-            Assert.Equal(new[] { "Notepad: Contoso plan - Notepad. Off screen", "Contoso Editor: Report" }, rows.Select(r => r.AccessibleName));
+            Assert.Equal(new[] { "Notepad: Contoso plan. Off screen", "Contoso Editor: Report" }, rows.Select(r => r.AccessibleName));
             Assert.Equal("   Report", rows[1].TitleSuffix);
             Assert.Equal("Open windows (2)", MainWindowPagesTests.Get<System.Windows.Controls.TextBlock>(window, "WindowsHeading").Text);
             Assert.Equal("Show only the windows off the screen", toggle.Content);
@@ -442,7 +442,7 @@ public class WindowRescueTests
             Assert.Null(window.FindName("BringBackButton"));
             Assert.True(MainWindowPagesTests.Get<System.Windows.Controls.ItemsControl>(window, "WindowList").IsEnabled);
 
-            MainWindowPagesTests.Call(window, "OnCancelWindows", toggle, new System.Windows.RoutedEventArgs());
+            Assert.True((bool)MainWindowPagesTests.Invoke(window, "GoBack"));
             Assert.Equal(System.Windows.Visibility.Visible, MainWindowPagesTests.Get<System.Windows.Controls.StackPanel>(window, "ProblemsPage").Visibility);
             Assert.Empty(api.Placed);
         });

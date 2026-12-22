@@ -53,7 +53,7 @@ public partial class MainWindow
     {
         // The panes change their template and the lists are made again: the keyboard focus goes back to the
         // same app or tool row (or the same element when it is still there) once the new layout is in.
-        var focusedApp = AppList.IsKeyboardFocusWithin && Keyboard.FocusedElement is FrameworkElement { DataContext: AppRowView appRow } ? appRow.Finding : null;
+        var focusedApp = (AppList.IsKeyboardFocusWithin || AppGoneList.IsKeyboardFocusWithin) && Keyboard.FocusedElement is FrameworkElement { DataContext: AppRowView appRow } ? appRow.Finding : null;
         var focusedTool = RowFocus(ToolList);
         var focused = focusedApp == null && focusedTool.Tool == null ? Keyboard.FocusedElement as UIElement : null;
         _wide = wide;
@@ -83,7 +83,7 @@ public partial class MainWindow
         if (_page == Page.It) { ShowIt(); }
         ApplyContentWidth();
         ApplyPageScroll();
-        if (focusedApp != null && AppListHost.Visibility == Visibility.Visible && AppsListPanel.Visibility == Visibility.Visible) { FocusAppRow(focusedApp); }
+        if (focusedApp != null && (AppListHost.Visibility == Visibility.Visible || AppGoneGroup.Visibility == Visibility.Visible) && AppsListPanel.Visibility == Visibility.Visible) { FocusAppRow(focusedApp); }
         else if (focusedTool.Tool != null) { FocusToolRow(focusedTool.Tool, focusedTool.Run); }
         else if (focused != null)
         {
@@ -107,6 +107,8 @@ public partial class MainWindow
         var row = NewHealthRow(result);
         row.OpensInline = !_wide;
         if (_wide && result.Name == _homeOpenCheck) { row.Toggle(); }
+        // In the health view a check that is not OK is open at once: its reason is what the reader came for.
+        else if (!_wide && _showAllHealth && result.Status != HealthStatus.Pass) { row.Toggle(); }
         row.PropertyChanged += OnHomeRowChanged;
         return row;
     }
@@ -153,18 +155,30 @@ public partial class MainWindow
     {
         Dispatcher.BeginInvoke(new Action(() =>
         {
-            AppList.UpdateLayout();
-            for (var i = 0; i < AppList.Items.Count; i++)
+            if (AppRowElement(chosen) is { } element) { RequestFocus(element); }
+        }), DispatcherPriority.Loaded);
+    }
+
+    /// <summary>
+    /// The row of an app in the list, or in the group of apps no longer assigned while that group is open;
+    /// null when neither shows it.
+    /// </summary>
+    private UIElement AppRowElement(AppFinding chosen)
+    {
+        foreach (var list in AppGoneGroup.Visibility == Visibility.Visible && AppGoneGroup.IsExpanded ? new[] { AppList, AppGoneList } : new[] { AppList })
+        {
+            list.UpdateLayout();
+            for (var i = 0; i < list.Items.Count; i++)
             {
-                if (AppList.Items[i] is AppRowView row && ReferenceEquals(row.Finding, chosen)
-                    && AppList.ItemContainerGenerator.ContainerFromIndex(i) is ContentPresenter container
+                if (list.Items[i] is AppRowView row && ReferenceEquals(row.Finding, chosen)
+                    && list.ItemContainerGenerator.ContainerFromIndex(i) is ContentPresenter container
                     && VisualTreeHelper.GetChildrenCount(container) > 0 && VisualTreeHelper.GetChild(container, 0) is UIElement element)
                 {
-                    RequestFocus(element);
-                    return;
+                    return element;
                 }
             }
-        }), DispatcherPriority.Loaded);
+        }
+        return null;
     }
 
     /// <summary>

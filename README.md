@@ -32,7 +32,7 @@ may run, how often and with which confirmation.
   up to three runs at once; a list in the bottom line shows how each one ends.
 - **Hands over to IT support.** "Copy details for IT" gives a ticket text with the evidence; a
   support package collects the logs and the app state in one zip. For IT support gathers every
-  tool in six groups, with a device report as one web page and Check Defender blocks.
+  tool in seven groups, with a device report as one web page and Check Defender blocks.
 - **Stays local and private.** No telemetry and no back end; once a day it reads one small file
   from the publisher's website to see whether a newer version exists (you can switch that off). No
   device or user names in what it copies; it works without a connection for everything that does

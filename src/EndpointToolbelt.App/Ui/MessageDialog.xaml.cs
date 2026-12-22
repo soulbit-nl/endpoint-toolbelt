@@ -40,6 +40,9 @@ public partial class MessageDialog : Window
         {
             ConfirmButton.IsDefault = false;
             CancelButton.IsDefault = true;
+            // The default looks like the default: Cancel is the filled button, the action the outlined one.
+            ConfirmButton.SetResourceReference(StyleProperty, "SecondaryButton");
+            CancelButton.SetResourceReference(StyleProperty, "PrimaryButton");
         }
         AutomationProperties.SetHelpText(this, body ?? "");
         SourceInitialized += (_, _) => ThemeManager.ApplyTitleBar(this);

@@ -26,6 +26,60 @@ internal static class DiskText
         return one.Length <= max ? one : Trim(one, max);
     }
 
+    /// <summary>A file type's kind in plain words, for the people who do not know the extension; null when it is not a well-known one.</summary>
+    public static string Kind(string extension)
+    {
+        if (string.IsNullOrEmpty(extension)) { return "no type"; }
+        return Kinds.TryGetValue(extension, out var kind) ? kind : null;
+    }
+
+    private static readonly Dictionary<string, string> Kinds = Build(
+        ("video", ".mp4 .mov .avi .mkv .wmv .m4v .webm"),
+        ("sound", ".mp3 .wav .m4a .wma .flac .aac"),
+        ("picture", ".jpg .jpeg .png .gif .bmp .heic .tif .tiff .webp .raw"),
+        ("document", ".pdf .doc .docx .rtf .txt .odt .one .vsdx"),
+        ("spreadsheet", ".xls .xlsx .xlsm .csv .ods"),
+        ("presentation", ".ppt .pptx .odp"),
+        ("mailbox or mail", ".pst .ost .msg .eml"),
+        ("compressed folder", ".zip .7z .rar .gz .tar"),
+        ("Windows package", ".cab .msu .esd .wim"),
+        ("installer", ".msi .msix .msixbundle .msp .appx .appxbundle"),
+        ("program", ".exe"),
+        ("program part", ".dll .sys .ocx .winmd"),
+        ("virtual disk", ".vhd .vhdx .vmdk .avhdx"),
+        ("disc image", ".iso .img"),
+        ("log", ".log .etl .evtx"),
+        ("database", ".db .sqlite .mdf .ldf .edb .accdb"),
+        ("data", ".dat .bin"),
+        ("backup", ".bak .bkf"),
+        ("temporary file", ".tmp .temp"),
+        ("font", ".ttf .otf"));
+
+    private static Dictionary<string, string> Build(params (string Kind, string Extensions)[] kinds)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (kind, extensions) in kinds)
+        {
+            foreach (var extension in extensions.Split(' ')) { map[extension] = kind; }
+        }
+        return map;
+    }
+
+    /// <summary>The files right on a drive that Windows keeps for itself.</summary>
+    private static readonly string[] WindowsFiles = { "pagefile.sys", "hiberfil.sys", "swapfile.sys", "DumpStack.log", "DumpStack.log.tmp" };
+
+    /// <summary>
+    /// The path is of Windows itself: the page, hibernation or swap file at a drive's top, or a file
+    /// in a drive's Windows or System Volume Information folder. Such files are not for the user to delete.
+    /// </summary>
+    public static bool OfWindows(string path)
+    {
+        if (string.IsNullOrEmpty(path) || path.Length < 4 || path[1] != ':' || path[2] != '\\') { return false; }
+        var rest = path.Substring(3);
+        if (rest.IndexOf('\\') < 0) { return WindowsFiles.Any(f => string.Equals(f, rest, StringComparison.OrdinalIgnoreCase)); }
+        return rest.StartsWith("Windows\\", StringComparison.OrdinalIgnoreCase) || rest.StartsWith("System Volume Information\\", StringComparison.OrdinalIgnoreCase);
+    }
+
     // The end of a name that is too long on its own is cut with an ellipsis.
     private static string Trim(string text, int max) => text.Length <= max ? text : text.Substring(0, Math.Max(1, max - 1)) + "…";
 }
@@ -93,7 +147,8 @@ internal enum DiskTileMark
 internal sealed class DiskKeptFiles
 {
     private static readonly IReadOnlyList<DiskFile> None = Array.Empty<DiskFile>();
-    private readonly Dictionary<string, List<DiskFile>> _byFolder = new(StringComparer.OrdinalIgnoreCase);
+    // Exact paths: a case-sensitive folder may hold Data and data side by side.
+    private readonly Dictionary<string, List<DiskFile>> _byFolder = new(StringComparer.Ordinal);
 
     public DiskKeptFiles(IEnumerable<DiskFile> files)
     {
@@ -115,12 +170,12 @@ internal sealed class DiskKeptFiles
         if (root == null || file?.Path == null) { return null; }
         var top = Key(root.Path);
         var folder = Key(file.Folder);
-        if (string.Equals(folder, top, StringComparison.OrdinalIgnoreCase)) { return root; }
-        if (!folder.StartsWith(top + "\\", StringComparison.OrdinalIgnoreCase)) { return null; }
+        if (string.Equals(folder, top, StringComparison.Ordinal)) { return root; }
+        if (!folder.StartsWith(top + "\\", StringComparison.Ordinal)) { return null; }
         var node = root;
         foreach (var name in folder.Substring(top.Length + 1).Split('\\'))
         {
-            node = node.Folders.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase));
+            node = node.Folders.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.Ordinal));
             if (node == null) { return null; }
         }
         return node;
@@ -144,8 +199,17 @@ internal static class DiskMap
     /// largest files by folder, made once per scan; null makes it from the scan.
     /// </summary>
     public static List<DiskTile> Tiles(DiskScan scan, DiskNode folder, bool measuring, DiskKeptFiles kept = null) =>
-        scan == null ? new List<DiskTile>() : Tiles(scan.Root, folder, scan.NotReached, measuring ? "Not measured yet, or used by Windows" : "Used by Windows or not reached",
+        scan == null ? new List<DiskTile>() : Tiles(scan.Root, folder, scan.NotReached, RestName(scan, measuring),
             (kept ?? new DiskKeptFiles(scan.Largest)).In(folder));
+
+    /// <summary>
+    /// The name of the used space outside the folders read: Windows' own space alone when every
+    /// folder was read or measured, otherwise also the folders that were not.
+    /// </summary>
+    public static string RestName(DiskScan scan, bool measuring) =>
+        measuring ? "Not measured yet, or used by Windows"
+        : scan != null && scan.NotReadInFull == 0 ? "Used by Windows itself"
+        : "Used by Windows or not read";
 
     /// <summary>
     /// The tiles of one folder of a tree (also of one that is still being counted: each size is

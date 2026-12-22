@@ -23,7 +23,7 @@ public class WordingConsistencyTests
     /// <summary>Labels that mean the same on every page, each page with a handler of its own.</summary>
     // "Yes" and "Not tried" answer the question shown above them: the safe-mode question or the handover's
     // "Does it work now?". The two are never shown together (the handover does not ask after a safe-mode tool).
-    private static readonly string[] SameMeaning = { "Cancel", "← Back", "Copy details for IT", "Yes", "Not tried", "✕" };
+    private static readonly string[] SameMeaning = { "Cancel", "← Back", "Copy details for IT", "Yes", "Not tried", "✕", "Clear search" };
 
     private static XDocument MainWindowXaml()
     {
@@ -45,14 +45,12 @@ public class WordingConsistencyTests
             Assert.True(tool.ButtonText.Split(' ').Length >= 2, tool.ButtonText);
             Assert.Equal(tool.ButtonText + ": " + tool.Name, tool.ButtonName);
         }
-        // Each tool's button says something of its own, except the Office apps' "Start in safe mode"
-        // (the row and the detail page name the app); every button's automation name is its own.
+        // Each tool's button says something of its own: the Office apps' buttons name their app
+        // ("Start Word"); every button's automation name is its own.
         var office = ToolCatalog.All.Where(t => t.Office != null).ToList();
         Assert.Equal(4, office.Count);
-        Assert.All(office, t => Assert.Equal("Start in safe mode", t.ButtonText));
-        var others = ToolCatalog.All.Where(t => t.Office == null).ToList();
-        Assert.Equal(others.Count, others.Select(t => t.ButtonText).Distinct().Count());
-        Assert.DoesNotContain("Start in safe mode", others.Select(t => t.ButtonText));
+        Assert.All(office, t => Assert.StartsWith("Start ", t.ButtonText));
+        Assert.Equal(ToolCatalog.All.Count, ToolCatalog.All.Select(t => t.ButtonText).Distinct().Count());
         Assert.Equal(ToolCatalog.All.Count, ToolCatalog.All.Select(t => t.ButtonName).Distinct().Count());
         // The text is in the catalog, not in the XAML.
         var buttons = MainWindowXaml().Descendants().Single(e => (string)e.Attribute(X + "Name") == "ToolRunButtons").Elements().ToList();
@@ -71,7 +69,7 @@ public class WordingConsistencyTests
         });
         // Examples.
         Assert.Equal("Reset OneDrive", ToolCatalog.ByButton("ResetOneDriveButton").ButtonText);
-        Assert.Equal("Start in safe mode", ToolCatalog.ByButton("WordSafeButton").ButtonText);
+        Assert.Equal("Start Word", ToolCatalog.ByButton("WordSafeButton").ButtonText);
         Assert.Equal("Check connections", ToolCatalog.ByButton("ConnectivityButton").ButtonText);
     }
 

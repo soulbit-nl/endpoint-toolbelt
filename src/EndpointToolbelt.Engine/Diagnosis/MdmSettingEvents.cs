@@ -10,11 +10,16 @@ namespace EndpointToolbelt.Engine.Diagnosis;
 
 internal static class MdmSettingEvents
 {
-    internal static DiagnosisEvent Recognise(MdmEvent record, Guid enrollment, int? writerSession, string generation) =>
-        Recognise(record, enrollment, writerSession, generation, out _);
+    internal static DiagnosisEvent Recognise(MdmEvent record, Guid enrollment, int? writerSession, string generation, bool noWindowsHello = false) =>
+        Recognise(record, enrollment, writerSession, generation, noWindowsHello, out _);
 
-    /// <summary>As above; <paramref name="path"/> is the setting's CSP path when it was recognised, else null.</summary>
-    internal static DiagnosisEvent Recognise(MdmEvent record, Guid enrollment, int? writerSession, string generation, out string path)
+    /// <summary>
+    /// As above; <paramref name="path"/> is the setting's CSP path when it was recognised, else null.
+    /// The same rules as the device report's failed settings: a command on a Microsoft 365 Apps
+    /// installation is the app's, not a setting's, and on a machine without Windows Hello for
+    /// Business (<paramref name="noWindowsHello"/>) its settings cannot apply, so neither is a failure.
+    /// </summary>
+    internal static DiagnosisEvent Recognise(MdmEvent record, Guid enrollment, int? writerSession, string generation, bool noWindowsHello, out string path)
     {
         path = null;
         if (record == null || record.Id != 404 || record.Level != 2 || record.RecordId <= 0 ||
@@ -22,11 +27,11 @@ internal static class MdmSettingEvents
 
         var csp = record.Field("CSPURI");
         if (csp == null || csp.Length > 8192 || !csp.StartsWith("./Device/Vendor/MSFT/", StringComparison.OrdinalIgnoreCase) ||
-            MdmSettingEvidence.KnownHarmless(csp)) return null;
+            MdmSettingEvidence.KnownHarmless(csp) || MdmSettingEvidence.OfficeInstallation(csp) ||
+            noWindowsHello && MdmSettingEvidence.WindowsHelloSetting(csp)) return null;
         if (!Guid.TryParse(record.Field("EnrollmentID"), out var observed) || observed != enrollment) return null;
-        var operation = record.Field("CommandType")?.ToLowerInvariant();
-        if (operation != "add" && operation != "replace" && operation != "delete" &&
-            operation != "exec" && operation != "get") return null;
+        var operation = MdmSettingEvidence.Operation(record.Field("CommandType"));
+        if (operation == null) return null;
 
         using var sha = SHA256.Create();
         var digest = sha.ComputeHash(Encoding.UTF8.GetBytes(csp));

@@ -10,7 +10,7 @@
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                 <Button x:Name="ConfirmButton" Style="{StaticResource PrimaryButton}" MinWidth="110" IsDefault="True" Click="OnConfirm" />
                 <!-- A second way forward, only in a three-way question (Continue, End Teams for me, Cancel). -->
-                <Button x:Name="AlternateButton" Style="{StaticResource SecondaryButton}" MinWidth="110" Visibility="Collapsed" Click="OnAlternate" Margin="0,0,0,8" />
+                <Button x:Name="AlternateButton" Style="{StaticResource SecondaryButton}" MinWidth="110" Visibility="Collapsed" Click="OnAlternate" Margin="0,0,24,8" />
                 <Button x:Name="CancelButton" Style="{StaticResource SecondaryButton}" MinWidth="110" IsCancel="True" Content="_Cancel" Margin="0,0,0,8" />
             </StackPanel>
             <!-- Web links (the About dialog): they open the browser, nothing else. -->
@@ -23,9 +23,8 @@
                        RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.AutomationId="PublisherLogo" />
                 <TextBlock x:Name="HeadingText" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,10" />
                 <TextBlock x:Name="BodyText" TextWrapping="Wrap" />
-                <!-- One option of the dialog's own (About: the check for new versions at start-up). WPF's own
-                     check box style sets the system text colour, so it takes the theme's text colour here. -->
-                <CheckBox x:Name="OptionCheck" Visibility="Collapsed" Margin="0,12,0,0" Foreground="{DynamicResource TextPrimary}"
+                <!-- One option of the dialog's own (About: the check for new versions at start-up). -->
+                <CheckBox x:Name="OptionCheck" Visibility="Collapsed" Margin="0,12,0,0" Style="{StaticResource ThemedCheckBox}" Foreground="{DynamicResource TextPrimary}"
                           AutomationProperties.AutomationId="OptionCheck" />
                 <!-- One action of the dialog's own (About: Check now), with its answer beside it, said once. -->
                 <StackPanel x:Name="ActionPanel" Orientation="Horizontal" Margin="0,10,0,0" Visibility="Collapsed">

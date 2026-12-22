@@ -16,7 +16,7 @@ public enum AdapterKind
 }
 
 /// <summary>
-/// One network adapter as Windows has it now. The app shows its connection name to let the
+/// One network adapter as Windows has it now. The app shows its connection name and address to let the
 /// user choose; logs, history and Copy details for IT carry only its kind and whether it has a usable
 /// IPv4 address, never the name, an address or a Wi-Fi network name.
 /// </summary>
@@ -50,6 +50,12 @@ public sealed class NetAdapter
 
     /// <summary>It has only a self-assigned IPv4 address (169.254.x.x): no DHCP server answered.</summary>
     public bool SelfAssignedOnly { get; set; }
+
+    /// <summary>
+    /// Its IPv4 address, a usable one first. For the adapter page in the app only: never in a log, the
+    /// history, Copy details for IT, the report or the support package.
+    /// </summary>
+    public string ShownIpv4 { get; set; } = "";
 }
 
 /// <summary>Why an adapter is not offered a new address; None when it is.</summary>
@@ -155,7 +161,7 @@ public interface ILeaseRenewer
 /// <summary>
 /// The adapters from WMI, read-only: Win32_NetworkAdapter (physical, driver, connection status),
 /// MSFT_NetAdapter (virtual, the physical medium, the media state) and
-/// Win32_NetworkAdapterConfiguration (DHCP, the IPv4 addresses, which are judged here and never kept).
+/// Win32_NetworkAdapterConfiguration (DHCP, the IPv4 addresses, which are judged here; one is kept for the adapter page only).
 /// Works for a standard user; the engine renews through <see cref="Renew"/> as SYSTEM.
 /// </summary>
 public sealed class WmiNetworkAdapters : INetworkAdapters, ILeaseRenewer
@@ -246,6 +252,7 @@ public sealed class WmiNetworkAdapters : INetworkAdapters, ILeaseRenewer
                 adapter.Dhcp = item["DHCPEnabled"] is true;
                 var addresses = (item["IPAddress"] as string[] ?? Array.Empty<string>()).Where(AdapterRules.IsIpv4).ToList();
                 adapter.UsableIpv4 = addresses.Any(AdapterRules.IsUsableIpv4);
+                adapter.ShownIpv4 = addresses.FirstOrDefault(AdapterRules.IsUsableIpv4) ?? addresses.FirstOrDefault(AdapterRules.IsSelfAssigned) ?? "";
                 adapter.SelfAssignedOnly = !adapter.UsableIpv4 && addresses.Any(AdapterRules.IsSelfAssigned);
             }
         }

@@ -9,6 +9,7 @@ using EndpointToolbelt.Engine.Actions;
 using EndpointToolbelt.Engine.Ime;
 using EndpointToolbelt.Engine.Support;
 using Xunit;
+using EndpointToolbelt.Platform;
 
 namespace EndpointToolbelt.Tests;
 

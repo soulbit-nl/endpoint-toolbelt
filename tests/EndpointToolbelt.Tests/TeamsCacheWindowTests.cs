@@ -122,6 +122,18 @@ public class TeamsCacheWindowTests
             Assert.Equal(1, teams.Ended);
             Assert.False(File.Exists(file));
             Assert.Equal("Clear Teams cache: done. Start Teams again.", MainWindowPagesTests.Get<TextBlock>(window, "StatusText").Text);
+            // The next step stands under the status; with the details open only their card says it.
+            var step = MainWindowPagesTests.Get<TextBlock>(window, "StatusAnswerText");
+            Assert.Equal(Visibility.Visible, step.Visibility);
+            Assert.Equal("Clear Teams cache: done.", MainWindowPagesTests.Get<TextBlock>(window, "DrawerStatusText").Text);
+            MainWindowPagesTests.Call(window, "OpenDrawer");
+            Assert.Equal(Visibility.Collapsed, step.Visibility);
+            // Copy details for IT adds its hint; the step does not come back in the title.
+            MainWindowPagesTests.Call(window, "ShowPasteHint");
+            Assert.StartsWith("Clear Teams cache: done. ", MainWindowPagesTests.Get<TextBlock>(window, "DrawerStatusText").Text);
+            Assert.DoesNotContain("Start Teams again", MainWindowPagesTests.Get<TextBlock>(window, "DrawerStatusText").Text);
+            MainWindowPagesTests.Call(window, "CloseDrawer");
+            Assert.Equal(Visibility.Visible, step.Visibility);
         });
     }
 

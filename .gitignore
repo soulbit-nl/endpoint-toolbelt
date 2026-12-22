@@ -38,3 +38,6 @@ tools/sandbox/out/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# Runtime crash dumps of a local test run
+mono_crash.*.json

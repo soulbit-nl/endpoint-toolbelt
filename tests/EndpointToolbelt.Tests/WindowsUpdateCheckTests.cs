@@ -563,7 +563,7 @@ public class WindowsUpdateCheckTests : IDisposable
     {
         var outcome = Outcome("failing");
         Assert.Equal("2|ab12cd34|failing", ResultPresenter.HistoryResult(outcome));
-        Assert.Equal("2026-11-25 11:00 +01:00  Check Windows Update: updates failed (2, reference ab12cd34)",
+        Assert.Equal("2026-11-25 11:00 +01:00  Check Windows Update: updates failed (exit code 2, run ID ab12cd34)",
             RunWords.HistoryLine("2026-11-25 11:00:00 +01:00;CONTOSO\\user;CheckWindowsUpdate;2|ab12cd34|failing"));
         Assert.Equal("Check Windows Update", ActionText.Name(ToolbeltAction.CheckWindowsUpdate));
     }
@@ -578,7 +578,7 @@ public class WindowsUpdateCheckTests : IDisposable
     {
         var outcome = Outcome("blocked-by-policy", exit: 0, repair: false, policy: "wsus");
         Assert.Equal("0|ab12cd34|blocked-by-policy", ResultPresenter.HistoryResult(outcome));
-        Assert.Equal("2026-11-26 11:00 +01:00  Check Windows Update: a policy decides about the updates (0, reference ab12cd34)",
+        Assert.Equal("2026-11-26 11:00 +01:00  Check Windows Update: a policy decides about the updates (exit code 0, run ID ab12cd34)",
             RunWords.HistoryLine("2026-11-26 11:00:00 +01:00;CONTOSO\\user;CheckWindowsUpdate;0|ab12cd34|blocked-by-policy"));
         Assert.Equal("blocked-by-policy", WuCheck.Of(outcome).Verdict);
     }
@@ -645,7 +645,7 @@ public class WindowsUpdateCheckTests : IDisposable
     {
         var rows = HealthView.Rows(CompactLayoutTests.Health());
         Assert.Null(WuCheck.ForPath(null));
-        Assert.Equal(("These checks found no problem. If it still does not work, the tools below may help, or copy details for IT.", Tone.Success), ProblemPaths.Verdict(UpdatePath, rows));
+        Assert.Equal(("These checks are OK. Does it still not work? Try the steps below.", Tone.Success), ProblemPaths.Verdict(UpdatePath, rows));
         // A run that did not finish, or an older service without the check, adds nothing.
         Assert.Null(WuCheck.ForPath(new RunOutcome { Action = ToolbeltAction.CheckWindowsUpdate, Result = ResultCode.InvalidRequest, Message = "Unknown action." }));
         var running = Outcome("failing");
@@ -659,7 +659,7 @@ public class WindowsUpdateCheckTests : IDisposable
         var rows = HealthView.Rows(CompactLayoutTests.Health());
         var check = WuCheck.ForPath(Outcome("up-to-date", 0, false, ""));
         Assert.True(check.Clean);
-        Assert.Equal(("Check Windows Update and these checks found no problem. If it still does not work, copy details for IT.", Tone.Success), ProblemPaths.Verdict(UpdatePath, rows, check));
+        Assert.Equal(("Check Windows Update and these checks found no problem. Does it still not work? Use Copy details for IT, at the top right.", Tone.Success), ProblemPaths.Verdict(UpdatePath, rows, check));
         // A health row that needs attention still speaks for itself.
         var full = HealthView.Rows(CompactLayoutTests.Health(fail: HealthChecks.FreeSpace));
         Assert.StartsWith("Problem: " + HealthChecks.FreeSpace, ProblemPaths.Verdict(UpdatePath, full, check).Text);
@@ -697,8 +697,9 @@ public class WindowsUpdateCheckTests : IDisposable
         MainWindowPagesTests.OnSta(() =>
         {
             // A Sandbox state at 150 %: the three rows OK, the check found a policy, and a support
-            // contact that wraps to two lines.
+            // contact that wraps to two lines. The check ran before, so its row has a second line.
             var window = MainWindowPagesTests.NewWindow();
+            MainWindowPagesTests.WriteRun(System.IO.Path.Combine(window.RunsFolderOverride, MainWindowPagesTests.RecentName(20, ToolCatalog.ByButton("CheckWuButton").LogKey + "_ab12cd50.log")), true, "[PROBLEM] A policy decides about updates");
             var status = new StatusInfo
             {
                 SupportText = "Contoso IT Service Desk, Monday to Friday 08:00 to 18:00, ext. 5555, or open a request in the Contoso service portal any time",
@@ -707,9 +708,11 @@ public class WindowsUpdateCheckTests : IDisposable
             MainWindowPagesTests.Invoke(window, "ApplyHealth", status, false, CompactLayoutTests.Health(), new DsregInfo(), false);
             MainWindowPagesTests.Call(window, "ShowProblem", Problem.WindowsWontUpdate, false);
             var verdict = MainWindowPagesTests.Get<System.Windows.Controls.TextBlock>(window, "ProblemVerdict");
-            Assert.StartsWith("These checks found no problem.", verdict.Text);
+            Assert.StartsWith("These checks are OK.", verdict.Text);
             Assert.Equal(2, ((IEnumerable<object>)MainWindowPagesTests.Get<System.Windows.Controls.ItemsControl>(window, "ProblemTools").ItemsSource).Count());
             Assert.Single((IEnumerable<object>)MainWindowPagesTests.Get<System.Windows.Controls.ItemsControl>(window, "ProblemHeavyTools").ItemsSource);
+            var checkRow = ((IEnumerable<object>)MainWindowPagesTests.Get<System.Windows.Controls.ItemsControl>(window, "ProblemTools").ItemsSource).Cast<EndpointToolbelt.App.Ui.ToolRowView>().First();
+            Assert.Equal(System.Windows.Visibility.Visible, checkRow.ResultVisibility);
             CompactLayoutTests.AssertFits(window, "Windows Update keeps failing before a check");
 
             var outcome = Outcome("blocked-by-policy", 2, false, "", "wsus,deferred-7");
@@ -719,10 +722,17 @@ public class WindowsUpdateCheckTests : IDisposable
             Assert.Equal(System.Windows.Visibility.Visible, MainWindowPagesTests.Get<System.Windows.Controls.StackPanel>(window, "StatusPanel").Visibility);
             Assert.StartsWith("A policy on this device decides about its updates", MainWindowPagesTests.Get<System.Windows.Controls.TextBlock>(window, "StatusText").Text);
             CompactLayoutTests.AssertFits(window, "Windows Update keeps failing with the check's result");
+            // Also with one more line in the status below it: how to reach IT support.
+            const double statusLine = 24;
+            foreach (var scale in new[] { 1.0, 1.25, 1.5 })
+            {
+                var (extent, viewport) = CompactLayoutTests.Fit(window, WindowLayout.DefaultClientWidth, WindowLayout.CompactClientHeight - statusLine, scale);
+                Assert.True(extent <= viewport, "at " + scale + " the page needs " + extent + " px and has " + viewport + " px");
+            }
 
             // A repair can change the answer: the health rows decide again until the next check.
             MainWindowPagesTests.Call(window, "FollowWuCheck", new RunOutcome { Action = ToolbeltAction.RepairWU, Result = ResultCode.Completed, ExitCode = 0 });
-            Assert.StartsWith("These checks found no problem.", verdict.Text);
+            Assert.StartsWith("These checks are OK.", verdict.Text);
         });
     }
 }

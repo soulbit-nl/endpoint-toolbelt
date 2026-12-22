@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using System.Globalization;
 
-namespace EndpointToolbelt.Engine.Ime;
+namespace EndpointToolbelt.Platform;
 
 /// <summary>One entry of the shared code table.</summary>
 public sealed class CodeEntry
@@ -37,6 +37,7 @@ public static class CodeKnowledge
 {
     internal static readonly IReadOnlyDictionary<string, CodeEntry> Table = new Dictionary<string, CodeEntry>
     {
+        ["0x00000000"] = new("S_OK", "success: the operation ended without an error.", ""),
         ["0x80004004"] = new("E_ABORT", "the operation was aborted: it was stopped before it ended, for example by a restart, a shutdown or the user. Windows Update logs it when a scan, download or install is cancelled; on its own it does not point at a fault.", "Nothing to do when Windows is up to date. If it keeps appearing, check again later.", "If it keeps appearing on a device that falls behind, the Windows Update log in the support package shows which operation was stopped and what else was logged around it."),
         ["0x80070002"] = new("ERROR_FILE_NOT_FOUND", "a file the update needs is missing, often left behind by an earlier incomplete update.", "Restart the device and run the repair again; if it fails again, contact your IT support.", "The CBS log names the missing file (it is in the support package). A download that fails with this right after a cache reset usually succeeds on the next scan."),
         ["0x80070003"] = new("ERROR_PATH_NOT_FOUND", "servicing could not reach a path.", "Restart the device and run the repair again; if it fails again, contact your IT support.", "The CBS log names the path; it is in the support package."),
@@ -92,6 +93,7 @@ public static class CodeKnowledge
         ["0x80180026"] = new("MENROLL_E_DEVICE_MANAGEMENT_BLOCKED", "management is blocked on this device, for example by a policy or by the legacy Intune PC agent.", "Find the policy or agent that blocks MDM enrollment."),
         ["0x8018002b"] = new("UPN not usable for enrollment", "the user's UPN is unverified or ends in .local, or the MDM user scope is None.", "Correct the UPN suffix or the MDM user scope in Entra ID."),
         ["0x801901ad"] = new("HTTP 429, too many requests", "the service is rate limiting this device.", "No action needed: Windows retries by itself, and requesting again only lengthens the wait."),
+        ["0x82ac000b"] = new("MDM sync session failed", "Microsoft does not describe this code, and Windows itself logs it as unknown. When the service throttled the device in the same session (0x801901AD), that is the cause.", "When the same session was throttled, no action is needed: Windows retries by itself. Otherwise sync again later; if it keeps failing, contact your IT support."),
         ["0x80200053"] = new("BG_E_VALIDATION_FAILED", "a downloaded file did not pass validation; Microsoft names a firewall that filters the downloads.", "Contact your IT support.", "Check the firewall or web filter for Windows Update downloads."),
         ["0x8024000b"] = new("WU_E_CALL_CANCELLED", "the operation was cancelled.", "Nothing to fix; run the repair again if needed."),
         ["0x8024000e"] = new("WU_E_XML_INVALID", "the update's description data is invalid.", "Restart the device and run the repair again; if it fails again, contact your IT support.", "Microsoft documents making sure the latest Windows Update Agent is installed."),

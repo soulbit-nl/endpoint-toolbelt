@@ -39,7 +39,7 @@ public sealed class TruthfulTextTests
             var sync = MainWindowPagesTests.ToolRows(theirs).Single(r => r.Name == "Sync clock");
             Assert.Equal("", sync.ResultText);
             MainWindowPagesTests.Call(theirs, "OnToolRow", new Button { DataContext = sync }, new RoutedEventArgs());
-            Assert.StartsWith("It has not run in your history yet", MainWindowPagesTests.Get<TextBlock>(theirs, "ToolLastRunText").Text);
+            Assert.StartsWith("Not in your last 50 runs.", MainWindowPagesTests.Get<TextBlock>(theirs, "ToolLastRunText").Text);
 
             // No text on the page claims the history is the device's.
             var texts = TextsOf(theirs).ToList();

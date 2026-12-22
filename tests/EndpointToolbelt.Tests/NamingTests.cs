@@ -45,7 +45,7 @@ public class NamingTests
         // Two links beside OK: the publisher's site (its own redirect for this product) and the source
         // code, both https; they open only on a click. The addresses carry no version or device data.
         var links = EndpointToolbelt.App.Ui.MainWindow.AboutLinks;
-        Assert.Equal(new[] { "soulbit.app", "GitHub" }, links.Select(l => l.Text));
+        Assert.Equal(new[] { "soulbit.app \u2197", "GitHub \u2197" }, links.Select(l => l.Text));
         Assert.Equal(new[] { "https://soulbit.app/go/endpoint-toolbelt", "https://github.com/soulbit-nl/endpoint-toolbelt" }, links.Select(l => l.Url));
         Assert.All(links, l => Assert.True(new Uri(l.Url).Query.Length == 0 && new Uri(l.Url).Fragment.Length == 0));
         Assert.All(links, l => Assert.False(string.IsNullOrEmpty(l.Name)));

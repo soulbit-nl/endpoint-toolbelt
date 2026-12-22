@@ -33,6 +33,9 @@ namespace EndpointToolbelt.Platform
 
         /// <summary>The file's ID on its volume; 0 when the file system has none. Hard links share it.</summary>
         public long FileId { get; set; }
+
+        /// <summary>When the file was last changed, as a Windows file time (UTC); 0 when unknown.</summary>
+        public long Written { get; set; }
     }
 
     /// <summary>Why a folder could not be opened or listed.</summary>
@@ -140,6 +143,7 @@ namespace EndpointToolbelt.Platform
         // FILE_ID_FULL_DIR_INFORMATION: the listing that carries the allocation and the file ID. Not the
         // "both" form: looking up every short (8.3) name makes a large folder many times slower.
         private const int FileIdFullDirectoryInformation = 38;
+        private const int OffsetLastWriteTime = 24;
         private const int OffsetEndOfFile = 40;
         private const int OffsetAllocationSize = 48;
         private const int OffsetFileAttributes = 56;
@@ -295,6 +299,7 @@ namespace EndpointToolbelt.Platform
                                 Allocated = Math.Max(0, Marshal.ReadInt64(entry, OffsetAllocationSize)),
                                 Length = Math.Max(0, Marshal.ReadInt64(entry, OffsetEndOfFile)),
                                 FileId = Marshal.ReadInt64(entry, OffsetFileId),
+                                Written = Math.Max(0, Marshal.ReadInt64(entry, OffsetLastWriteTime)),
                             });
                         }
                         if (next == 0) { break; }

@@ -318,12 +318,12 @@ public class PostCheckTests
         var after = Diagnosis("diag0002", T0.AddMinutes(30), App("diag0002", "OK", T0.AddMinutes(20)));
         var app = Assert.Single(PostCheck.Overlay(after, new[] { remedy }, T0.AddMinutes(31), Amsterdam).Apps);
         Assert.Equal(PostCheckState.Detected, app.AfterRemedy);
-        Assert.Equal("App detected: Contoso Agent", app.Title);
+        Assert.Equal("App installed: Contoso Agent", app.Title);
         Assert.Contains("diagnosis diag0002", app.Text);
         Assert.Contains("2026-11-10 15:20 (UTC+01:00)", app.Text);
         Assert.Equal(AppNextStep.None, app.Next);
         Assert.False(app.NeedsAttention);
-        Assert.Equal("Post-check: App detected · Retry work apps and settings at 2026-11-10 15:05 (UTC+01:00) · from diagnosis diag0001 · checked in diagnosis diag0002, recorded 2026-11-10 15:20 (UTC+01:00)",
+        Assert.Equal("Post-check: App installed · Retry work apps and settings at 2026-11-10 15:05 (UTC+01:00) · from diagnosis diag0001 · checked in diagnosis diag0002, recorded 2026-11-10 15:20 (UTC+01:00)",
             PostCheck.Line(app, Amsterdam));
     }
 
@@ -334,7 +334,7 @@ public class PostCheckTests
         var after = Diagnosis("diag0002", T0.AddMinutes(30), App("diag0002", "OK", T0.AddHours(-1)));
         var app = Assert.Single(PostCheck.Overlay(after, new[] { Retry() }, T0.AddMinutes(31), Amsterdam).Apps);
         Assert.Equal(PostCheckState.Detected, app.AfterRemedy);
-        Assert.Equal("App detected: Contoso Agent", app.Title);
+        Assert.Equal("App installed: Contoso Agent", app.Title);
         Assert.Contains("now reports it installed, though its record still carries the time 2026-11-10 14:00 (UTC+01:00)", app.Text);
         Assert.False(app.NeedsAttention);
     }
@@ -461,8 +461,8 @@ public class PostCheckTests
             var after = Diagnosis("diag0002", T0.AddMinutes(30), App("diag0002", "OK", T0.AddMinutes(20)));
             var app = PostCheck.Overlay(after, new[] { Retry() }, T0.AddMinutes(31)).Apps[0];
             var row = new AppRowView(app, selected: false);
-            Assert.Equal("App detected", row.ObservationWord);
-            Assert.StartsWith("Contoso Agent: App detected.", row.AccessibleName);
+            Assert.Equal("App installed", row.ObservationWord);
+            Assert.StartsWith("Contoso Agent: App installed", row.AccessibleName);
             var waiting = new AppRowView(PostCheck.Overlay(Before(), new[] { Retry() }, T0.AddMinutes(6)).Apps[0], selected: false);
             Assert.Equal("Awaiting evidence", waiting.ObservationWord);
         });
@@ -478,10 +478,10 @@ public class PostCheckTests
         var line = PostCheck.TicketLine(app, Amsterdam);
         Assert.Equal("Post-check · Original diagnosis diag0001 · Remedy Retry work apps and settings (run ab12cd34) at 2026-11-10 15:05 (UTC+01:00) · Result Failed 0x80070005 in diagnosis diag0002, recorded 2026-11-10 15:20 (UTC+01:00)", line);
         var header = new RunLogHeader { Outcome = new RunOutcome { Action = ToolbeltAction.DiagnoseApps, RunId = "diag0002", Result = ResultCode.Completed, ExitCode = 0 }, Zone = Amsterdam, NowUtc = T0.AddMinutes(32), DeviceName = "pc-contoso-01", User = "CONTOSO\\user" };
-        var ticket = RunTicket.Text(header, new[] { app.Card() }, "App diagnosis finished: 1 app needs attention. Nothing was changed.", Tone.Warning, line);
+        var ticket = RunTicket.Text(header, new[] { app.Card() }, "Check my apps finished: 1 app needs attention. Nothing was changed.", Tone.Warning, line);
         var lines = ticket.Split(new[] { Environment.NewLine }, StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal(6, lines.Length);
-        Assert.StartsWith("Endpoint Toolbelt · App diagnosis · Reference diag0002", lines[0]);
+        Assert.StartsWith("Endpoint Toolbelt · Check my apps · Reference diag0002", lines[0]);
         Assert.Equal(line, lines[5]);
         // Without a remedy the ticket keeps its five lines.
         Assert.Null(PostCheck.TicketLine(Before().Apps[0]));
@@ -543,7 +543,7 @@ public class PostCheckTests
         PostCheck.Check(records, Diagnosis("diag0004", T0.AddMinutes(50),
             App("diag0004", "OK", T0.AddMinutes(20)), App("diag0004", "OK", T0.AddMinutes(40), id: AppB, name: "Contoso Viewer", download: false)), T0.AddMinutes(50));
         Assert.Equal(AppsAfterRetry.AllDetected, PostCheck.AfterRetry(group));
-        Assert.Equal(("Done. Every app that was retried is now detected, and the health checks are clean.", Tone.Success), ResultPresenter.RetryDone(0, 0, PostCheck.AfterRetry(group)));
+        Assert.Equal(("Done. Every app that was retried is now installed or removed as assigned, and the health checks are clean.", Tone.Success), ResultPresenter.RetryDone(0, 0, PostCheck.AfterRetry(group)));
         Assert.NotEqual(Tone.Success, ResultPresenter.RetryDone(1, 0, PostCheck.AfterRetry(group)).Tone);
     }
 
@@ -580,7 +580,12 @@ public class PostCheckTests
     {
         var detected = Retry();
         detected.State = PostCheckState.Detected;
-        Assert.Equal(("Post-check: App detected: Contoso Agent. Nothing was changed.", Tone.Success), PostCheck.Status(new[] { detected }));
+        Assert.Equal(("Post-check: App installed: Contoso Agent. Nothing was changed.", Tone.Success), PostCheck.Status(new[] { detected }));
+        // An app assigned for removal and gone is removed, never "installed".
+        var removed = Retry();
+        removed.State = PostCheckState.Detected;
+        removed.Intent = "uninstall";
+        Assert.Equal(("Post-check: App removed: Contoso Agent. Nothing was changed.", Tone.Success), PostCheck.Status(new[] { removed }));
         var waiting = Retry();
         Assert.Equal(Tone.Neutral, PostCheck.Status(new[] { waiting }).Tone);
         Assert.Contains("Awaiting evidence: Contoso Agent; check again later.", PostCheck.Status(new[] { waiting }).Text);
@@ -713,15 +718,15 @@ public class PostCheckTests
 
         // The Retry closing status: the retried app is detected, but the run is not "Done".
         var (retryText, retryTone) = ResultPresenter.RetryDone(0, 0, AppsAfterRetry.AllDetected, otherApps: 6);
-        Assert.Equal("Every app that was retried is now detected, and the health checks are clean. 6 other apps need attention; see the list.", retryText);
+        Assert.Equal("Every app that was retried is now installed or removed as assigned, and the health checks are clean. 6 other apps need attention; see the list.", retryText);
         Assert.Equal(Tone.Warning, retryTone);
-        Assert.Equal(("Done. Every app that was retried is now detected, and the health checks are clean.", Tone.Success), ResultPresenter.RetryDone(0, 0, AppsAfterRetry.AllDetected));
+        Assert.Equal(("Done. Every app that was retried is now installed or removed as assigned, and the health checks are clean.", Tone.Success), ResultPresenter.RetryDone(0, 0, AppsAfterRetry.AllDetected));
         Assert.Equal(Tone.Error, ResultPresenter.RetryDone(1, 0, AppsAfterRetry.AllDetected, otherApps: 1).Tone);
         Assert.EndsWith("1 other app needs attention; see the list.", ResultPresenter.RetryDone(1, 0, AppsAfterRetry.AllDetected, otherApps: 1).Text);
 
         // Another post-check status the same way.
         var (text, tone) = PostCheck.Status(checkedNow, 6);
-        Assert.Equal("Post-check: App detected: Contoso Agent. 6 other apps need attention; see the list. Nothing was changed.", text);
+        Assert.Equal("Post-check: App installed: Contoso Agent. 6 other apps need attention; see the list. Nothing was changed.", text);
         Assert.Equal(Tone.Warning, tone);
         Assert.Equal(Tone.Success, PostCheck.Status(checkedNow).Tone);
         Assert.Equal(0, PostCheck.OtherAttention(null, checkedNow));

@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using EndpointToolbelt.Engine;
 using EndpointToolbelt.Engine.Ime;
 using Xunit;
+using EndpointToolbelt.Platform;
 
 namespace EndpointToolbelt.Tests;
 
@@ -673,6 +674,8 @@ public class EngineAppStateTests
         Assert.Equal("0x800f081f", CodeKnowledge.Get("-2146498529").Code);
         Assert.Equal("0x800f081f", CodeKnowledge.Get("2148468767").Code);
         Assert.Null(CodeKnowledge.Get("0x12345678"));
+        Assert.Equal("S_OK", CodeKnowledge.Get("0x00000000").Name);
+        Assert.Equal("", CodeKnowledge.Get("0x00000000").NextStep);
         Assert.Null(CodeKnowledge.Get("result 4"));
         Assert.Equal("", CodeKnowledge.Format("0x12345678"));
         Assert.StartsWith(" Code 0x801901ad (HTTP 429", CodeKnowledge.Format("0x801901AD"), StringComparison.Ordinal);

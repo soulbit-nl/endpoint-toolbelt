@@ -86,17 +86,19 @@ public static class Handover
     };
 
     /// <summary>The line that replaces the question once it is answered.</summary>
-    public static string AfterAnswer(WorksNowAnswer answer, bool hasLink, string supportText) => answer switch
+    public static string AfterAnswer(WorksNowAnswer answer, bool hasLink, string supportText, bool nextStep = false) => answer switch
     {
-        WorksNowAnswer.Yes => "Good. Your answer is in Copy details for IT with this run.",
-        WorksNowAnswer.NotYet => "Your answer is in Copy details for IT with this run. " + ResultLine(hasLink, supportText),
-        _ => "Try it when you can. Your answer is in Copy details for IT with this run.",
+        WorksNowAnswer.Yes => "Good, it works now. Nothing more to do.",
+        // The result still has a step for the user: that one comes first, IT support after it.
+        WorksNowAnswer.NotYet when nextStep => "Not yet: first do the next step. Still not working after that? " + ResultLine(hasLink, supportText),
+        WorksNowAnswer.NotYet => "Not yet: noted for your IT support. " + ResultLine(hasLink, supportText),
+        _ => "Not tried yet. Try it when you can.",
     };
 
     // --- My problem is not listed ---------------------------------------------------------------------
 
     public const string NotListedTitle = "My problem is not listed";
-    public const string NotListedSubtitle = "Contact IT support with this device's details and a support package";
+    public const string NotListedSubtitle = "Contact IT support with this PC's details, or a zip file with technical logs";
 
     /// <summary>The row's automation name, "&lt;title&gt;. &lt;subtitle&gt;" as every row of Choose a problem.</summary>
     public const string NotListedName = NotListedTitle + ". " + NotListedSubtitle;
@@ -109,14 +111,14 @@ public static class Handover
     /// organization's own words; without a link or a text, the user's own way; empty with a link only.
     /// </summary>
     public static string NotListedWay(bool hasLink, string supportText)
-        => Text(supportText) is string text ? "Reach them: " + text + "."
-            : hasLink ? "" : "Reach them the way you normally do.";
+        => Text(supportText) is string text ? "Or contact them at: " + text + "."
+            : hasLink ? "" : "Contact them the way you normally do.";
 
     /// <summary>The line above the three steps: each runs only when IT support asks for it.</summary>
     public const string NotListedAsk = "They may ask you to:";
 
     public const string NotListedCopyText = "Copy this device's facts and health checks, to paste into your message.";
-    public const string NotListedPackageText = "Collect logs into a zip file in your Downloads folder, when they ask for logs.";
+    public const string NotListedPackageText = "Puts a zip file with technical logs in your Downloads folder at once. Your own files are not in it.";
     public const string NotListedItText = "Run a tool in For IT support, only the one they name.";
 
     /// <summary>The ticket's outcome line: no verdict, the user's own words follow.</summary>

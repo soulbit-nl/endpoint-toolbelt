@@ -35,7 +35,7 @@ public class RetryToolTests
     {
         var apps = ToolCatalog.InGroup(ToolGroup.Apps);
         Assert.Same(Tool, apps[0]);
-        Assert.Equal(5, apps.Count);
+        Assert.Equal(4, apps.Count);
         Assert.Equal("Retry work apps and settings", Tool.Name);
         Assert.Equal("Retry apps and settings", Tool.ButtonText);
         Assert.Equal(ToolbeltAction.RetryAppsAndPolicies, Tool.Action);

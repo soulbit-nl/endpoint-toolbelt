@@ -31,7 +31,9 @@
                           RenderTransformOrigin="0.5,0.5">
                         <Path.RenderTransform><RotateTransform Angle="{Binding ChevronAngle}" /></Path.RenderTransform>
                     </Path>
-                    <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
+                        <Run Text="{Binding Name, Mode=OneWay}" FontWeight="SemiBold" /><Run Text="{Binding About, Mode=OneWay}" FontSize="12" Foreground="{DynamicResource TextMuted}" />
+                    </TextBlock>
                     <!-- The fix for this problem: starts the same action as its button. No access key: rows repeat. -->
                     <Button Grid.Column="2" Style="{StaticResource LinkButton}" VerticalAlignment="Center"
                             Content="{Binding FixText}" Tag="{Binding Fix}" Click="OnHealthFix" Margin="10,0,0,0" FontSize="12"
@@ -49,9 +51,8 @@
             </ui:AccessibleRow>
         </DataTemplate>
 
-        <!-- One tool in For IT and on a problem path: one line. Its name (with how its last
-             run ended, in words) opens the tool's detail page (click or Enter); what it does is the tooltip
-             and on that page. Beside it the tool's own button (it names its action), which presses the detail
+        <!-- One tool in For IT and on a problem path: its name, what it does and how its last
+             run ended, in words; they open the tool's detail page (click or Enter). Beside it the tool's own button (it names its action), which presses the detail
              page's button: the same confirmations, rules and help texts. No access keys: rows repeat. -->
         <DataTemplate x:Key="ToolRowTemplate">
             <Grid Margin="0,0,0,4">
@@ -65,11 +66,22 @@
                 <Button x:Name="RowName" Style="{StaticResource ChoiceButton}" Margin="0" Tag="{Binding SelectedTag}" Click="OnToolRow" MinHeight="36" Padding="12,2"
                         AutomationProperties.Name="{Binding AccessibleName}" AutomationProperties.ItemStatus="{Binding SelectedTag}"
                         AutomationProperties.AutomationId="{Binding RowId}" ToolTip="{Binding Line}">
-                    <StackPanel>
-                        <TextBlock Style="{StaticResource ToolName}" Text="{Binding Name}" />
+                    <StackPanel Margin="0,2">
+                        <DockPanel>
+                            <!-- A tool only For IT support offers is marked beside its name; its line and its automation name say it in words. -->
+                            <Border DockPanel.Dock="Right" Visibility="{Binding ItOnlyVisibility}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                                    CornerRadius="{StaticResource ControlRadius}" Padding="5,0" Margin="8,0,0,0" VerticalAlignment="Top">
+                                <TextBlock Text="IT" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource TextMuted}" />
+                            </Border>
+                            <TextBlock Style="{StaticResource ToolName}" Text="{Binding Name}" />
+                        </DockPanel>
+                        <!-- What the tool does, so nobody has to open its page to find out. -->
+                        <TextBlock Style="{StaticResource ToolLine}" Text="{Binding ShortLine}" Visibility="{Binding ShortLineVisibility}" />
+                        <!-- A search result says why it was found when its name does not. -->
+                        <TextBlock Style="{StaticResource ToolLine}" Text="{Binding FoundBy}" FontStyle="Italic" Visibility="{Binding FoundByVisibility}" />
                         <!-- The short time ("today 18:38"); the full date and time on its own tooltip and in the row's name. -->
-                        <TextBlock Text="{Binding ResultText}" Foreground="{Binding ResultBrush}" FontSize="12" FontWeight="SemiBold"
-                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding ResultToolTip}" />
+                        <TextBlock Text="{Binding ResultText}" Foreground="{Binding ResultBrush}" FontSize="12" FontWeight="SemiBold" Margin="0,1,0,0"
+                                   Visibility="{Binding ResultVisibility}" TextTrimming="CharacterEllipsis" ToolTip="{Binding ResultToolTip}" />
                     </StackPanel>
                 </Button>
                 <Button x:Name="RowRun" Grid.Column="1" Style="{Binding RunStyle}" Content="{Binding RunText}" Click="OnToolRowRun" Margin="8,0,0,0" HorizontalAlignment="Stretch"
@@ -77,6 +89,27 @@
                         AutomationProperties.Name="{Binding RunName}" AutomationProperties.AutomationId="{Binding RunId}"
                         AutomationProperties.HelpText="{Binding Path=RunTarget.(AutomationProperties.HelpText)}" />
             </Grid>
+        </DataTemplate>
+        <!-- One app row on the app path: the name and the state word. Both app lists use it. -->
+        <DataTemplate x:Key="AppRowTemplate">
+            <!-- One line: the name and the state word. What it means and the next step are in the
+                 app's details once chosen; the tooltip and the automation name carry them too. -->
+            <Button Style="{StaticResource ChoiceButton}" Tag="{Binding SelectedTag}" Click="OnAppSelected" ToolTip="{Binding AccessibleName}"
+                    AutomationProperties.Name="{Binding AccessibleName}" AutomationProperties.ItemStatus="{Binding SelectedTag}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="{Binding RowLabel}" FontWeight="SemiBold" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                        <!-- Why it needs attention, with its code, so nobody has to open every app. -->
+                        <TextBlock Text="{Binding Reason}" Visibility="{Binding ReasonVisibility}" FontSize="12" Foreground="{DynamicResource TextMuted}" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <TextBlock Grid.Column="1" Text="{Binding ObservationWord}" FontWeight="SemiBold" Foreground="{Binding ObservationBrush}"
+                               Margin="12,0,0,0" VerticalAlignment="Center" />
+                </Grid>
+            </Button>
         </DataTemplate>
     </Window.Resources>
     <Grid>
@@ -170,7 +203,7 @@
                         <TextBlock Text="Device health" Style="{StaticResource PageTitle}" />
                         <!-- Check again without leaving the view, to see a row turn OK after its fix; it follows
                              Home's own button (enabled with it). When the checks last ran is under the rows. -->
-                        <Button x:Name="HealthRefreshButton" Style="{StaticResource SecondaryButton}" Content="Check this PC again" Click="OnRefresh" HorizontalAlignment="Left" Margin="0,10,0,0"
+                        <Button x:Name="HealthRefreshButton" Style="{StaticResource SecondaryButton}" Content="Check this PC again" Click="OnRefresh" HorizontalAlignment="Left" Margin="0,10,0,10"
                                 IsEnabled="{Binding IsEnabled, ElementName=RefreshButton}" AutomationProperties.AutomationId="HealthRefreshButton"
                                 AutomationProperties.Name="Check this PC again: device health"
                                 AutomationProperties.HelpText="Runs the device health checks again. Nothing on this device is changed." />
@@ -197,12 +230,13 @@
                         <Button x:Name="RefreshButton" Style="{StaticResource SecondaryButton}" Content="Ch_eck this PC again" Click="OnRefresh"
                                 AutomationProperties.Name="Check this PC again: device health"
                                 AutomationProperties.HelpText="Runs the device health checks again. Nothing on this device is changed." />
-                        <Button x:Name="AnalyzeDiskButton" Style="{StaticResource SecondaryButton}" Content="Analyze disk _space" Click="OnAnalyzeDisk"
-                                AutomationProperties.AutomationId="AnalyzeDiskButton"
-                                AutomationProperties.HelpText="Shows which folders and files take the most space. Nothing on this device is changed." />
-                        <Button x:Name="ReviewAppsLink" Style="{StaticResource LinkButton}" Content="Check my _apps" VerticalAlignment="Center" Margin="4,0,0,8"
+                        <Button x:Name="ReviewAppsLink" Style="{StaticResource SecondaryButton}" Content="Check my _apps"
                                 Click="OnReviewApps" AutomationProperties.Name="Check my apps"
                                 AutomationProperties.HelpText="Checks the apps on this device without changing anything, and shows each one's next step." />
+                        <!-- A link: useful now and then, not a next step for everyone. -->
+                        <Button x:Name="AnalyzeDiskButton" Style="{StaticResource LinkButton}" Content="Analyze disk _space" Click="OnAnalyzeDisk" VerticalAlignment="Center" Margin="4,0,0,8"
+                                AutomationProperties.AutomationId="AnalyzeDiskButton"
+                                AutomationProperties.HelpText="Shows which folders and files take the most space. Nothing on this device is changed." />
                     </WrapPanel>
 
                     <!-- Device health (a count with Show all): the rows show only after Show all. -->
@@ -231,7 +265,7 @@
                             <!-- The uptime in plain words; after a week or longer, or while a restart is pending, it says
                                  so (a signal only: the app never restarts the device and has no button for it).
                                  Collapsed until the start time is known. When the checks last ran, on its right. -->
-                            <DockPanel x:Name="UptimeLine" Margin="0,2,0,0" Visibility="Collapsed">
+                            <DockPanel x:Name="UptimeLine" Margin="0,6,0,0" Visibility="Collapsed">
                                 <TextBlock x:Name="LastCheckedText" DockPanel.Dock="Right" FontSize="12" Foreground="{DynamicResource TextMuted}" Margin="8,0,0,0" VerticalAlignment="Center"
                                            Visibility="Collapsed" AutomationProperties.AutomationId="LastCheckedText" />
                                 <TextBlock x:Name="UptimeText" FontSize="12" Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
@@ -318,6 +352,8 @@
                                     AutomationProperties.AutomationId="HomeCopyTicketButton" AutomationProperties.Name="Copy details for IT: Home"
                                     AutomationProperties.HelpText="Copies a short ticket text for your IT support: the main finding, the health checks, the last restart, the join type, the enrollment ID and the network. It leaves out the device and user name." />
                         </WrapPanel>
+                        <!-- The difference between the two, said where the choice is. -->
+                        <TextBlock Text="Details: a short text to paste in your message. Package: a zip file with technical logs, in Downloads." FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,6" />
                         <!-- A line of its own, so the first line stays short: the organization's contact, then Contact IT. -->
                         <WrapPanel x:Name="HomeContactLine">
                             <!-- The organization's support contact in its own words ("SoulBit Service Desk - ext. 5555"), then Contact IT. -->
@@ -327,7 +363,7 @@
                             <TextBlock x:Name="BrandContactBlock" Visibility="Collapsed" FontSize="12" TextWrapping="Wrap" Margin="0,1,12,6"
                                        AutomationProperties.AutomationId="BrandContactBlock" />
                             <TextBlock x:Name="ContactBlock" Visibility="Collapsed" FontSize="12" Margin="0,1,0,6">
-                                <Hyperlink x:Name="ContactLink" Style="{StaticResource QuietHyperlink}" RequestNavigate="OnSupportLink" Foreground="{DynamicResource LinkText}">Contact IT</Hyperlink>
+                                <Hyperlink x:Name="ContactLink" Style="{StaticResource QuietHyperlink}" RequestNavigate="OnSupportLink" Foreground="{DynamicResource LinkText}">Contact IT (opens a web page)</Hyperlink>
                             </TextBlock>
                             <!-- Without a support link, the way to IT support in words. -->
                             <TextBlock x:Name="ContactEndText" Visibility="Collapsed" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextMuted}" Margin="0,1,0,6"
@@ -385,25 +421,25 @@
                         </Button>
                         <!-- Shown only when Word, Excel, Outlook (classic) or PowerPoint is installed. -->
                         <Button x:Name="ProblemOfficeButton" Style="{StaticResource ProblemRowButton}" Click="OnProblemOffice" Visibility="Collapsed"
-                                AutomationProperties.Name="An Office app closes right after it opens. Word, Excel, Outlook (classic), PowerPoint"
+                                AutomationProperties.Name="An Office app closes right after it opens. Word, Excel, PowerPoint and Outlook (classic), not the new Outlook"
                                 AutomationProperties.HelpText="Start an Office app in safe mode, without add-ins and with default settings, to see whether it works that way.">
                             <DockPanel>
                                 <Path Style="{StaticResource StrokeIcon}" Stroke="{DynamicResource TileIconMicrosoft365}" Data="{StaticResource IconDocument}" Margin="0,0,10,0" />
                                 <StackPanel VerticalAlignment="Center">
                                     <TextBlock Text="An Office app closes right after it opens" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Text="Word, Excel, Outlook (classic), PowerPoint" Style="{StaticResource ProblemSubtitle}" />
+                                    <TextBlock Text="Word, Excel, PowerPoint and Outlook (classic), not the new Outlook" Style="{StaticResource ProblemSubtitle}" />
                                 </StackPanel>
                             </DockPanel>
                         </Button>
                         <!-- Microsoft's documented OneDrive reset (and how to resume a paused OneDrive). -->
                         <Button x:Name="ProblemOneDriveButton" Style="{StaticResource ProblemRowButton}" Click="OnProblemOneDrive"
-                                AutomationProperties.Name="OneDrive doesn't sync. Files stay on &quot;pending&quot; or show red crosses"
+                                AutomationProperties.Name="OneDrive doesn't sync. Files stay on 'pending' or show red crosses"
                                 AutomationProperties.HelpText="How to resume a paused OneDrive, and Reset OneDrive, which makes every account sync again from the start.">
                             <DockPanel>
                                 <Path Style="{StaticResource StrokeIcon}" Stroke="{DynamicResource TileIconMicrosoft365}" Data="{StaticResource IconCloud}" Margin="0,0,10,0" />
                                 <StackPanel VerticalAlignment="Center">
                                     <TextBlock Text="OneDrive doesn't sync" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Text="Files stay on &quot;pending&quot; or show red crosses" Style="{StaticResource ProblemSubtitle}" />
+                                    <TextBlock Text="Files stay on 'pending' or show red crosses" Style="{StaticResource ProblemSubtitle}" />
                                 </StackPanel>
                             </DockPanel>
                         </Button>
@@ -443,18 +479,18 @@
                             </DockPanel>
                         </Button>
                     </UniformGrid>
-                    <!-- The way in for a problem that has no row: the handover, not a path. A link under the
-                         list, not a row shaped like the problems: it is the way out when none fits. In the
-                         text colour and underlined, never orange: orange reads as a warning, and this page has none.
-                         Its second line says what the page offers, as the rows' subtitles do. -->
-                    <Button x:Name="ProblemNotListedButton" Style="{StaticResource LinkButton}" Click="OnProblemNotListed" HorizontalAlignment="Left" Margin="0,6,0,0"
-                            FontSize="13" Foreground="{DynamicResource TextPrimary}"
-                            AutomationProperties.Name="My problem is not listed. Contact IT support with this device's details and a support package"
+                    <!-- The way in for a problem that has no row: the handover, not a path. The same row as the
+                         problems, last in the list: it is the way out when none fits. -->
+                    <Button x:Name="ProblemNotListedButton" Style="{StaticResource ProblemRowButton}" Margin="0,0,0,4" Click="OnProblemNotListed"
+                            AutomationProperties.Name="My problem is not listed. Contact IT support with this PC's details, or a zip file with technical logs"
                             AutomationProperties.HelpText="Copy details for IT with this device's facts, a support package, and how to reach your IT support.">
-                        <StackPanel>
-                            <TextBlock Text="My problem is not listed" TextDecorations="Underline" TextWrapping="Wrap" />
-                            <TextBlock Text="Contact IT support with this device's details and a support package" FontSize="12" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" />
-                        </StackPanel>
+                        <DockPanel>
+                            <Path Style="{StaticResource StrokeIcon}" Stroke="{DynamicResource TextMuted}" Data="{StaticResource IconQuestion}" Margin="0,0,10,0" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="My problem is not listed" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="Contact IT support with this PC's details, or a zip file with technical logs" Style="{StaticResource ProblemSubtitle}" />
+                            </StackPanel>
+                        </DockPanel>
                     </Button>
                 </StackPanel>
 
@@ -464,7 +500,7 @@
                     <DockPanel>
                         <!-- Copy details for IT on every problem path (the app path and the others), next to Back. No access key. -->
                         <Button x:Name="PathCopyTicketButton" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="Copy details for IT" Click="OnPathCopyTicket"
-                                VerticalAlignment="Center" Margin="12,0,0,0" Visibility="Collapsed" AutomationProperties.AutomationId="PathCopyTicketButton"
+                                VerticalAlignment="Center" Margin="12,0,8,0" Visibility="Collapsed" AutomationProperties.AutomationId="PathCopyTicketButton"
                                 AutomationProperties.HelpText="Copies a short ticket text for your IT support: this problem's checks and verdict, the last restart, the join type, the enrollment ID and the network. It leaves out the device and user name." />
                         <Button x:Name="BackButton" Style="{StaticResource LinkButton}" Content="&#x2190; _Back" HorizontalAlignment="Left"
                                 VerticalAlignment="Center" Click="OnPathBack" AutomationProperties.Name="Back to Choose a problem" />
@@ -496,7 +532,7 @@
                             <TextBlock x:Name="DiagnosisRunText" TextWrapping="Wrap" FontSize="12" VerticalAlignment="Center"
                                        AutomationProperties.AutomationId="DiagnosisRunText" AutomationProperties.LiveSetting="Polite" />
                             <TextBlock x:Name="AppChecksDot" Text=" · " FontSize="12" Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center" Visibility="Collapsed" />
-                            <Button x:Name="AppChecksLink" Style="{StaticResource LinkButton}" FontSize="12" Click="OnAppChecksLink" VerticalAlignment="Center" Margin="0"
+                            <Button x:Name="AppChecksLink" Style="{StaticResource LinkButton}" FontSize="12" Foreground="{DynamicResource ToneSuccess}" Click="OnAppChecksLink" VerticalAlignment="Center" Margin="0"
                                     Visibility="Collapsed" AutomationProperties.AutomationId="AppChecksLink" />
                         </WrapPanel>
                         <!-- The usual install blockers (free disk space, a pending restart), one line each: shown when one is
@@ -556,33 +592,26 @@
                                      AutomationProperties.Name="Search apps" AutomationProperties.AutomationId="AppSearch"
                                      AutomationProperties.HelpText="Type part of an app's name. All apps are searched, also the installed ones; Esc clears the search." />
                             <TextBlock x:Name="AppSearchLabel" Text="Search apps" Padding="9,0,0,0" IsHitTestVisible="False" VerticalAlignment="Center" Foreground="{DynamicResource TextMuted}" />
+                            <Button x:Name="AppSearchClear" Style="{StaticResource LinkButton}" Content="Clear search" Click="OnAppSearchClear" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0"
+                                    Visibility="Collapsed" AutomationProperties.AutomationId="AppSearchClear" AutomationProperties.HelpText="Clears the search and shows the list again." />
                         </Grid>
                         <TextBlock x:Name="AppSearchResult" FontSize="12" Foreground="{DynamicResource TextMuted}" Margin="0,0,0,4" TextWrapping="Wrap" Visibility="Collapsed"
                                    AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="AppSearchResult" />
                         <!-- Collapsed while there is no app to list: an empty, sizeless pane is an error for assistive technology.
                              No scroll of its own: the list grows in the page, which scrolls as one. -->
                         <Border x:Name="AppListHost" Visibility="Collapsed">
-                            <ItemsControl x:Name="AppList" Focusable="False" AutomationProperties.Name="Apps on this device">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <!-- One line: the name and the state word. What it means and the next step are in the
-                                             app's details once chosen; the tooltip and the automation name carry them too. -->
-                                        <Button Style="{StaticResource ChoiceButton}" Tag="{Binding SelectedTag}" Click="OnAppSelected" ToolTip="{Binding AccessibleName}"
-                                                AutomationProperties.Name="{Binding AccessibleName}" AutomationProperties.ItemStatus="{Binding SelectedTag}">
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Text="{Binding RowLabel}" FontWeight="SemiBold" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                <TextBlock Grid.Column="1" Text="{Binding ObservationWord}" FontWeight="SemiBold" Foreground="{Binding ObservationBrush}"
-                                                           Margin="12,0,0,0" VerticalAlignment="Center" />
-                                            </Grid>
-                                        </Button>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
+                            <ItemsControl x:Name="AppList" Focusable="False" ItemTemplate="{StaticResource AppRowTemplate}" AutomationProperties.Name="Apps on this device" />
                         </Border>
+                        <!-- The apps Intune no longer assigns, at the bottom of the list: still on the device, nothing to do,
+                             so collapsed until opened ("No longer assigned (3)"). Its header is one toggle button with the
+                             expanded or collapsed state; a search lists them with the other matches instead. -->
+                        <Expander x:Name="AppGoneGroup" Style="{StaticResource PlainExpander}" Margin="0,8,0,0" Visibility="Collapsed"
+                                  Expanded="OnAppGoneGroupToggled" Collapsed="OnAppGoneGroupToggled"
+                                  AutomationProperties.AutomationId="AppGoneGroup"
+                                  AutomationProperties.HelpText="Apps that are still on this device but no longer assigned. Nothing to do for them.">
+                            <ItemsControl x:Name="AppGoneList" Focusable="False" Margin="0,4,0,0" ItemTemplate="{StaticResource AppRowTemplate}"
+                                          AutomationProperties.Name="Apps no longer assigned" />
+                        </Expander>
                     </StackPanel>
 
                     </StackPanel>
@@ -616,9 +645,14 @@
                                         HorizontalAlignment="Left" Margin="0,8,8,0" Visibility="Collapsed" AutomationProperties.AutomationId="AppPortalLink"
                                         AutomationProperties.HelpText="Opens the app's page in Company Portal. Nothing on this device is changed." />
                             </WrapPanel>
-                            <TextBlock x:Name="AppDetailCaveat" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource ToneWarning}" Margin="0,6,0,0" />
-                            <Button x:Name="AppTechToggle" Style="{StaticResource LinkButton}" HorizontalAlignment="Left" Margin="0,8,0,0" Content="Show technical details"
-                                    Click="OnAppTechToggle" AutomationProperties.AutomationId="AppTechToggle" />
+                            <TextBlock x:Name="AppDetailCaveat" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextPrimary}" Margin="0,6,0,0" />
+                            <WrapPanel Margin="0,8,0,0">
+                                <Button x:Name="AppTechToggle" Style="{StaticResource LinkButton}" Margin="0,0,16,0" Content="Show technical details"
+                                        Click="OnAppTechToggle" AutomationProperties.AutomationId="AppTechToggle" />
+                                <!-- Where the next step is IT support's and the organization set a support page. -->
+                                <Button x:Name="AppContactLink" Style="{StaticResource LinkButton}" Content="Contact IT (opens a web page)" Click="OnContactIt" Visibility="Collapsed"
+                                        AutomationProperties.AutomationId="AppContactLink" AutomationProperties.Name="Contact IT about this app" />
+                            </WrapPanel>
                             <StackPanel x:Name="AppTechPanel" Visibility="Collapsed">
                                 <TextBlock x:Name="AppDetailState" FontSize="12" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" Margin="0,4,0,0"
                                            AutomationProperties.AutomationId="AppDetailState" />
@@ -641,16 +675,22 @@
                 <!-- The other three paths: their health rows, a verdict that also says when all is well,
                      and links to their tools, which live in For IT only. -->
                 <StackPanel x:Name="ProblemPage" Grid.Row="1" Visibility="Collapsed">
-                    <TextBlock x:Name="ProblemIntro" TextWrapping="Wrap" Foreground="{DynamicResource TextMuted}" FontSize="12" Margin="0,2,0,6" />
-                    <TextBlock x:Name="ProblemVerdict" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,0,0,6"
-                               AutomationProperties.AutomationId="ProblemVerdict" AutomationProperties.LiveSetting="Polite" />
+                    <TextBlock x:Name="ProblemIntro" TextWrapping="Wrap" Foreground="{DynamicResource TextMuted}" FontSize="12" Margin="0,0,0,4" />
+                    <!-- Only Company Portal knows whether the device is compliant: the way there, on that path alone. -->
+                    <!-- On that path the way to Company Portal stands beside the verdict, so the path keeps its height. -->
+                    <DockPanel Margin="0,0,0,4">
+                        <Button x:Name="ProblemPortalButton" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="Open Company Portal" Click="OnProblemPortal" VerticalAlignment="Top" Margin="12,0,0,0"
+                                Visibility="Collapsed" AutomationProperties.AutomationId="ProblemPortalButton" AutomationProperties.HelpText="Opens Company Portal. Nothing on this device is changed." />
+                        <TextBlock x:Name="ProblemVerdict" TextWrapping="Wrap" FontWeight="SemiBold"
+                                   AutomationProperties.AutomationId="ProblemVerdict" AutomationProperties.LiveSetting="Polite" />
+                    </DockPanel>
                     <Border x:Name="ProblemChecksBox" Style="{StaticResource Card}" Padding="14,6">
                         <ui:AccessibleList x:Name="ProblemChecks" ItemTemplate="{StaticResource HealthRowTemplate}" Focusable="False"
                                       AutomationProperties.Name="Checks for this problem" />
                     </Border>
                     <!-- The checks first, then at most three tools (ProblemPaths.MaxTools); the Office path lists one
                          row per installed Office app (the same tool for each app). -->
-                    <TextBlock x:Name="ProblemToolsHeading" Style="{StaticResource SectionHeading}" Text="Try these" Margin="0,8,0,4" />
+                    <TextBlock x:Name="ProblemToolsHeading" Style="{StaticResource SectionHeading}" Text="Try these" Margin="0,6,0,2" />
                     <!-- The tools as For IT's rows: the name opens the tool's detail page, Run starts it
                          at once with its usual confirmation (one click, not two). -->
                     <ItemsControl x:Name="ProblemTools" Focusable="False" ItemTemplate="{StaticResource ToolRowTemplate}" AutomationProperties.Name="Try these" />
@@ -660,10 +700,16 @@
                         <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Margin="0,0,0,4" />
                         <WrapPanel Margin="0,0,0,2">
                             <TextBlock x:Name="ProblemHeavyHeading" Style="{StaticResource SectionHeading}" Text="With IT support" Margin="0,0,12,0" VerticalAlignment="Center" />
-                            <TextBlock Text="Use these when IT support asks." FontSize="12" Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="ProblemHeavyNote" FontSize="12" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" VerticalAlignment="Center" />
                         </WrapPanel>
                         <ItemsControl x:Name="ProblemHeavyTools" Focusable="False" ItemTemplate="{StaticResource ToolRowTemplate}" AutomationProperties.Name="With IT support" />
                     </StackPanel>
+                    <!-- The way to a person when the steps did not help; only with a support page of the organization. -->
+                    <WrapPanel x:Name="ProblemContactLine" Margin="0,6,0,0" Visibility="Collapsed">
+                        <TextBlock Text="Still not solved?" FontSize="12" Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                        <Button x:Name="ProblemContactLink" Style="{StaticResource LinkButton}" Content="Contact IT (opens a web page)" Click="OnContactIt" VerticalAlignment="Center"
+                                AutomationProperties.AutomationId="ProblemContactLink" AutomationProperties.Name="Contact IT about this problem" />
+                    </WrapPanel>
                 </StackPanel>
 
                 <!-- "My problem is not listed": contact IT support first (their link, or the way in words),
@@ -671,9 +717,9 @@
                      the link next to Back is hidden here), the support package, and For IT support. -->
                 <StackPanel x:Name="NotListedPage" Grid.Row="1" Visibility="Collapsed">
                     <TextBlock x:Name="NotListedIntro" TextWrapping="Wrap" Margin="0,2,0,4" AutomationProperties.AutomationId="NotListedIntro" />
-                    <TextBlock x:Name="NotListedContactBlock" Visibility="Collapsed" Margin="0,0,0,4">
-                        <Hyperlink x:Name="NotListedContactLink" Style="{StaticResource QuietHyperlink}" RequestNavigate="OnSupportLink" Foreground="{DynamicResource LinkText}">Contact IT</Hyperlink>
-                    </TextBlock>
+                    <!-- The page's first step, so its one dark button. -->
+                    <Button x:Name="NotListedContactButton" Style="{StaticResource PrimaryButton}" Content="Contact IT (opens a web page)" Click="OnContactIt" HorizontalAlignment="Left" Margin="0,4,0,6"
+                            Visibility="Collapsed" AutomationProperties.AutomationId="NotListedContactButton" AutomationProperties.Name="Contact IT: My problem is not listed" />
                     <TextBlock x:Name="NotListedEndText" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,0,0,4" AutomationProperties.AutomationId="NotListedEndText" />
                     <TextBlock x:Name="NotListedAsk" TextWrapping="Wrap" Foreground="{DynamicResource TextMuted}" FontSize="12" Margin="0,8,0,6" AutomationProperties.AutomationId="NotListedAsk" />
                     <Grid x:Name="NotListedSteps">
@@ -686,7 +732,7 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <Button x:Name="NotListedCopyButton" Style="{StaticResource PrimaryButton}" Content="Copy details for IT" Click="OnNotListedCopy" Margin="0,0,12,8"
+                        <Button x:Name="NotListedCopyButton" Style="{StaticResource SecondaryButton}" Content="Copy details for IT" Click="OnNotListedCopy" Margin="0,0,12,8"
                                 AutomationProperties.AutomationId="NotListedCopyButton"
                                 AutomationProperties.HelpText="Copies a short ticket text for your IT support: this device's facts and health checks. It leaves out the device and user name." />
                         <TextBlock x:Name="NotListedCopyText" Grid.Column="1" TextWrapping="Wrap" FontSize="12" VerticalAlignment="Center" Margin="0,0,0,8" />
@@ -694,7 +740,7 @@
                                 AutomationProperties.AutomationId="NotListedPackageButton"
                                 AutomationProperties.HelpText="Collects logs and the device state into a zip file in your Downloads folder, for your IT support." />
                         <TextBlock x:Name="NotListedPackageText" Grid.Row="1" Grid.Column="1" TextWrapping="Wrap" FontSize="12" VerticalAlignment="Center" Margin="0,0,0,8" />
-                        <Button x:Name="NotListedItButton" Grid.Row="2" Style="{StaticResource SecondaryButton}" Content="Open For IT support" Click="OnNavIt" Margin="0,0,12,8"
+                        <Button x:Name="NotListedItButton" Grid.Row="2" Style="{StaticResource LinkButton}" Content="Open For IT support" Click="OnNavIt" Margin="0,0,12,8" VerticalAlignment="Center"
                                 AutomationProperties.AutomationId="NotListedItButton"
                                 AutomationProperties.HelpText="Opens For IT support: every tool in one place." />
                         <TextBlock x:Name="NotListedItText" Grid.Row="2" Grid.Column="1" TextWrapping="Wrap" FontSize="12" VerticalAlignment="Center" Margin="0,0,0,8" />
@@ -715,10 +761,8 @@
                                AutomationProperties.AutomationId="WindowsHeading" />
                     <!-- Above the list, so a long list never hides them. -->
                     <WrapPanel Margin="0,0,0,6">
-                        <Button x:Name="RefreshWindowsButton" Style="{StaticResource LinkButton}" Content="Refresh the window list" Click="OnRefreshWindows" Margin="0,0,16,0"
+                        <Button x:Name="RefreshWindowsButton" Style="{StaticResource LinkButton}" Content="Refresh the window list" Click="OnRefreshWindows"
                                 AutomationProperties.AutomationId="RefreshWindowsButton" AutomationProperties.HelpText="Reads your open windows again. Nothing is changed." />
-                        <Button x:Name="CancelWindowsButton" Style="{StaticResource LinkButton}" Content="Cancel" Click="OnCancelWindows"
-                                AutomationProperties.AutomationId="CancelWindowsButton" AutomationProperties.HelpText="Goes back without moving any window." />
                     </WrapPanel>
                     <!-- The windows off the screen only, until Show the other windows; then those first. No scroll
                          of its own, the page scrolls as one. -->
@@ -738,11 +782,14 @@
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="2" Text="{Binding ActionWord}" Foreground="{Binding ActionBrush}" Margin="12,0,0,0" VerticalAlignment="Center" />
+                                            <!-- Drawn as a button: the whole row is the button, this says what it does. -->
+                                            <Border Grid.Column="2" BorderBrush="{Binding ActionBrush}" BorderThickness="1" CornerRadius="{StaticResource ControlRadius}" Padding="10,2" Margin="12,0,0,0" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding ActionWord}" Foreground="{DynamicResource TextPrimary}" />
+                                            </Border>
                                             <TextBlock TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
                                                 <Run Text="{Binding AppName, Mode=OneWay}" FontWeight="SemiBold" /><Run Text="{Binding TitleSuffix, Mode=OneWay}" FontSize="12" Foreground="{DynamicResource TextMuted}" />
                                             </TextBlock>
-                                            <TextBlock Grid.Column="1" Text="{Binding OffScreenWord}" Visibility="{Binding OffScreenVisibility}" FontWeight="SemiBold" Foreground="{DynamicResource ToneWarning}"
+                                            <TextBlock Grid.Column="1" Text="{Binding OffScreenWord}" Visibility="{Binding OffScreenVisibility}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}"
                                                        Margin="12,0,0,0" VerticalAlignment="Center" />
                                         </Grid>
                                     </Button>
@@ -762,7 +809,7 @@
 
                 <StackPanel x:Name="IpPage" Grid.Row="1" Visibility="Collapsed">
                     <TextBlock x:Name="IpIntro" TextWrapping="Wrap" Foreground="{DynamicResource TextMuted}" FontSize="12" Margin="0,4,0,6"
-                               Text="Choose the network adapter. Getting a new address drops its connection for a moment." />
+                               Text="Choose your Wi-Fi or cable connection. It drops for a moment while this PC asks for a new address. An address that starts with 169.254 means that the network gave none." />
                     <TextBlock x:Name="IpEmpty" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,0,0,6" Visibility="Collapsed"
                                AutomationProperties.AutomationId="IpEmpty" AutomationProperties.LiveSetting="Polite"
                                Text="No network adapter was found on this PC. Contact your IT support." />
@@ -773,10 +820,15 @@
                                     <Button Style="{StaticResource ChoiceButton}" Tag="{Binding SelectedTag}" Click="OnAdapterChosen" Margin="0,0,0,6"
                                             AutomationProperties.Name="{Binding AccessibleName}" AutomationProperties.ItemStatus="{Binding SelectedTag}"
                                             AutomationProperties.AutomationId="{Binding RowId}">
-                                        <StackPanel>
-                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Text="{Binding State}" FontSize="12" Foreground="{DynamicResource TextMuted}" TextTrimming="CharacterEllipsis" />
-                                        </StackPanel>
+                                        <DockPanel>
+                                            <TextBlock DockPanel.Dock="Right" Text="Selected" FontWeight="SemiBold" Margin="12,0,0,0" VerticalAlignment="Center" Visibility="{Binding SelectedVisibility}" />
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding State}" FontSize="12" Foreground="{DynamicResource TextMuted}" TextTrimming="CharacterEllipsis" />
+                                                <!-- Shown here only: never in a log, the history or Copy details for IT. -->
+                                                <TextBlock Text="{Binding Address}" FontSize="12" Foreground="{DynamicResource TextMuted}" TextTrimming="CharacterEllipsis" Visibility="{Binding AddressVisibility}" />
+                                            </StackPanel>
+                                        </DockPanel>
                                     </Button>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
@@ -785,20 +837,17 @@
                     <TextBlock x:Name="IpNotOffered" TextWrapping="Wrap" FontSize="12" Margin="0,0,0,4" Visibility="Collapsed"
                                AutomationProperties.AutomationId="IpNotOffered" AutomationProperties.LiveSetting="Polite" />
                     <WrapPanel Margin="0,6,0,0">
-                        <Button x:Name="RenewNowButton" Style="{StaticResource PrimaryButton}" Content="Get a new address" Click="OnRenewNow" IsEnabled="False"
-                                AutomationProperties.AutomationId="RenewNowButton" AutomationProperties.Name="Get a new address"
+                        <Button x:Name="RenewNowButton" Style="{StaticResource PrimaryButton}" Content="Get a new IP address" Click="OnRenewNow" IsEnabled="False"
+                                AutomationProperties.AutomationId="RenewNowButton" AutomationProperties.Name="Get a new IP address now"
                                 AutomationProperties.HelpText="Asks the network for a new address for the chosen adapter, after a short confirmation. Its connection drops for a moment." />
                         <Button x:Name="RefreshAdaptersButton" Style="{StaticResource SecondaryButton}" Content="Refresh the adapter list" Click="OnRefreshAdapters"
                                 AutomationProperties.AutomationId="RefreshAdaptersButton" AutomationProperties.Name="Refresh the adapter list"
                                 AutomationProperties.HelpText="Reads the network adapters again. Nothing is changed." />
-                        <Button x:Name="CancelIpButton" Style="{StaticResource LinkButton}" Content="Cancel" Click="OnCancelIp" VerticalAlignment="Center" Margin="4,0,0,8"
-                                AutomationProperties.AutomationId="CancelIpButton" AutomationProperties.Name="Cancel Get a new IP address"
-                                AutomationProperties.HelpText="Goes back without changing anything." />
                     </WrapPanel>
                 </StackPanel>
 
                 <!-- For IT support (the last tab, one column below the wide breakpoint): the title and its one
-                     line, the search, the six groups as tiles, the report and support package, and the recent
+                     line, the search, the seven groups as tiles, the report and support package, and the recent
                      runs; a tile opens its tools, a tool its detail page in place, each with Back (the pattern of a
                      problem path). Each tool has its one Run (or Open) button on its detail page. -->
                 <!-- On a wide window (WideLayout) the search, the tiles and a group's tools are on the left, and on the
@@ -817,7 +866,7 @@
                         <!-- The page's title and the one line that says who these tools are for, beside the mascot. -->
                         <StackPanel x:Name="ItHeader" Margin="0,0,60,8" MinHeight="{StaticResource MascotSize}">
                             <TextBlock Text="For IT support" Style="{StaticResource PageTitle}" />
-                            <TextBlock x:Name="ItIntro" Text="Every tool in one place. Some are for IT support only; those say so." Style="{StaticResource PageSubtitle}"
+                            <TextBlock x:Name="ItIntro" Text="Every tool in one place. The ones marked IT are for when IT support asks." Style="{StaticResource PageSubtitle}"
                                        AutomationProperties.AutomationId="ItIntro" />
                         </StackPanel>
                         <!-- Ctrl+F and Ctrl+K come here too; Enter opens the first tool found, Esc clears.
@@ -830,6 +879,8 @@
                                      AutomationProperties.HelpText="Type a word, such as Company Portal, IME, BitLocker or clock. Enter opens the first tool found; Esc clears the search. Ctrl+F or Ctrl+K comes back here." />
                             <Label x:Name="ToolSearchLabel" Content="Searc_h tools" Target="{Binding ElementName=ToolSearch}" Padding="9,0,0,0" IsHitTestVisible="False"
                                    VerticalAlignment="Center" Foreground="{DynamicResource TextMuted}" />
+                            <Button x:Name="ToolSearchClear" Style="{StaticResource LinkButton}" Content="Clear search" Click="OnToolSearchClear" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0"
+                                    Visibility="Collapsed" AutomationProperties.AutomationId="ToolSearchClear" AutomationProperties.HelpText="Clears the search and shows the groups again." />
                         </Grid>
                         <TextBlock x:Name="ToolSearchResult" FontSize="12" Foreground="{DynamicResource TextMuted}" Margin="0,4,0,4" TextWrapping="Wrap" Visibility="Collapsed"
                                    AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="ToolSearchResult" />
@@ -841,10 +892,11 @@
                             <TextBlock x:Name="ItPathText" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
                         </DockPanel>
 
-                        <!-- The six groups, each with its tools and how their last runs ended. At most five tools a group, so every
-                             group fits the default window with its status shown. -->
+                        <!-- The seven groups, each with its tools and how their last runs ended. A test opens every group, with
+                             and without Office, with and without a run per tool, and keeps it within the default window at 100,
+                             125 and 150 % with no status, with a status, and with a status and its next step. -->
                         <UniformGrid x:Name="CategoryTiles" Columns="2" Margin="0,4,-8,0">
-                            <Button x:Name="AppsTile" Style="{StaticResource TileButton}" Click="OnCategoryTile">
+                            <Button x:Name="AppsTile" Style="{StaticResource GroupTileButton}" Click="OnCategoryTile">
                                 <DockPanel>
                                     <Path Style="{StaticResource StrokeIcon}" Stroke="{DynamicResource TileIconApps}" Data="{StaticResource IconApps}" Margin="0,0,10,0" VerticalAlignment="Top" />
                                     <StackPanel>
@@ -853,7 +905,7 @@
                                     </StackPanel>
                                 </DockPanel>
                             </Button>
-                            <Button x:Name="SignInTile" Style="{StaticResource TileButton}" Click="OnCategoryTile">
+                            <Button x:Name="SignInTile" Style="{StaticResource GroupTileButton}" Click="OnCategoryTile">
                                 <DockPanel>
                                     <Path Style="{StaticResource StrokeIcon}" Stroke="{DynamicResource TileIconSignIn}" Data="{StaticResource IconPerson}" Margin="0,0,10,0" VerticalAlignment="Top" />
                                     <StackPanel>
@@ -862,7 +914,7 @@
                                     </StackPanel>
                                 </DockPanel>
                             </Button>
-                            <Button x:Name="MicrosoftTile" Style="{StaticResource TileButton}" Click="OnCategoryTile">
+                            <Button x:Name="MicrosoftTile" Style="{StaticResource GroupTileButton}" Click="OnCategoryTile">
                                 <DockPanel>
                                     <Path Style="{StaticResource StrokeIcon}" Stroke="{DynamicResource TileIconMicrosoft365}" Data="{StaticResource IconDocument}" Margin="0,0,10,0" VerticalAlignment="Top" />
                                     <StackPanel>
@@ -871,7 +923,7 @@
                                     </StackPanel>
                                 </DockPanel>
                             </Button>
-                            <Button x:Name="WindowsTile" Style="{StaticResource TileButton}" Click="OnCategoryTile">
+                            <Button x:Name="WindowsTile" Style="{StaticResource GroupTileButton}" Click="OnCategoryTile">
                                 <DockPanel>
                                     <Path Style="{StaticResource StrokeIcon}" Stroke="{DynamicResource TileIconWindows}" Data="{StaticResource IconWindow}" Margin="0,0,10,0" VerticalAlignment="Top" />
                                     <StackPanel>
@@ -880,7 +932,7 @@
                                     </StackPanel>
                                 </DockPanel>
                             </Button>
-                            <Button x:Name="DefenderTile" Style="{StaticResource TileButton}" Click="OnCategoryTile">
+                            <Button x:Name="DefenderTile" Style="{StaticResource GroupTileButton}" Click="OnCategoryTile">
                                 <DockPanel>
                                     <Path Style="{StaticResource StrokeIcon}" Stroke="{DynamicResource TileIconDefender}" Data="{StaticResource IconShield}" Margin="0,0,10,0" VerticalAlignment="Top" />
                                     <StackPanel>
@@ -889,12 +941,21 @@
                                     </StackPanel>
                                 </DockPanel>
                             </Button>
-                            <Button x:Name="NetworkTile" Style="{StaticResource TileButton}" Click="OnCategoryTile">
+                            <Button x:Name="NetworkTile" Style="{StaticResource GroupTileButton}" Click="OnCategoryTile">
                                 <DockPanel>
                                     <Path Style="{StaticResource StrokeIcon}" Stroke="{DynamicResource TileIconNetwork}" Data="{StaticResource IconConnect}" Margin="0,0,10,0" VerticalAlignment="Top" />
                                     <StackPanel>
                                         <TextBlock Text="Network &amp; storage" FontWeight="SemiBold" TextWrapping="Wrap" />
                                         <TextBlock x:Name="NetworkTileSummary" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                    </StackPanel>
+                                </DockPanel>
+                            </Button>
+                            <Button x:Name="LogsTile" Style="{StaticResource GroupTileButton}" Click="OnCategoryTile">
+                                <DockPanel>
+                                    <Path Style="{StaticResource StrokeIcon}" Stroke="{DynamicResource TileIconLogs}" Data="{StaticResource IconLog}" Margin="0,0,10,0" VerticalAlignment="Top" />
+                                    <StackPanel>
+                                        <TextBlock Text="Logs" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        <TextBlock x:Name="LogsTileSummary" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,2,0,0" />
                                     </StackPanel>
                                 </DockPanel>
                             </Button>
@@ -951,8 +1012,6 @@
                                         AutomationProperties.HelpText="Asks Intune to check this PC again and retries failed apps. While other people are signed in to this PC, the apps are retried later by themselves. It affects more than one app." />
                                 <Button x:Name="ClearCacheButton" Style="{StaticResource PrimaryRunButton}" Click="OnClearCache" Visibility="Collapsed"
                                         AutomationProperties.Name="Clear downloaded app content" />
-                                <Button x:Name="LogsButton" Style="{StaticResource PrimaryRunButton}" Click="OnOpenLogs" Visibility="Collapsed"
-                                        AutomationProperties.Name="Open IME logs" />
                                 <Button x:Name="FullResetButton" Style="{StaticResource DangerPrimaryRunButton}" Click="OnFullReset" Visibility="Collapsed"
                                         AutomationProperties.Name="Full IME reset" />
                                 <Button x:Name="PortalButton" Style="{StaticResource PrimaryRunButton}" Click="OnResetPortal" Visibility="Collapsed"
@@ -1016,6 +1075,8 @@
                                 <Button x:Name="ResetOneDriveButton" Style="{StaticResource PrimaryRunButton}" Click="OnResetOneDrive" Visibility="Collapsed"
                                         AutomationProperties.Name="Reset OneDrive"
                                         AutomationProperties.HelpText="Runs Microsoft's documented OneDrive reset as you, after you confirm: every account, work and personal, syncs again from the start. Files stay where they are." />
+                                <Button x:Name="LogsButton" Style="{StaticResource PrimaryRunButton}" Click="OnOpenLogs" Visibility="Collapsed"
+                                        AutomationProperties.Name="Log viewer" />
                             </WrapPanel>
                             <TextBlock Style="{StaticResource SectionHeading}" Text="Last run in your history" Margin="0,8,0,4" />
                             <TextBlock x:Name="ToolLastRunText" TextWrapping="Wrap" FontSize="12" AutomationProperties.AutomationId="ToolLastRunText" />
@@ -1031,18 +1092,22 @@
                         <!-- The buttons say what they do; no heading above them. One row of equal widths; a text wraps
                              inside its button when the window is narrow. -->
                         <UniformGrid x:Name="ReportButtons" Columns="3" Margin="0,8,-8,0">
-                            <Button x:Name="ReportButton" Style="{StaticResource RowButton}" Content="_View report" Click="OnReport"
-                                    AutomationProperties.HelpText="View device report: opens a text report of this device and its health checks." />
-                            <Button x:Name="HtmlReportButton" Style="{StaticResource RowButton}" Content="Export HTML" Click="OnHtmlReport"
-                                    AutomationProperties.HelpText="Export report as HTML: runs the read-only checks, then saves the device report with every work app as one web page in your Downloads folder, for your IT support, and opens it." />
+                            <Button x:Name="HtmlReportButton" Style="{StaticResource RowButton}" Content="_View device report" Click="OnHtmlReport"
+                                    AutomationProperties.HelpText="View device report: runs the read-only checks, then saves the device report with every work app as one web page in your Downloads folder, for your IT support, and opens it." />
                             <Button x:Name="PackageButton" Style="{StaticResource RowButton}" Content="Support pac_kage" Click="OnPackage"
                                     AutomationProperties.HelpText="Create support package: collects logs and the device state into a zip file in your Downloads folder, for your IT support." />
+                            <Button x:Name="ReportButton" Style="{StaticResource RowButton}" Content="Report as text" Click="OnReport"
+                                    AutomationProperties.HelpText="Device report as text: opens a text report of this device and its health checks." />
                         </UniformGrid>
                         <DockPanel>
-                            <Button x:Name="RunsFolderLink" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="All runs" VerticalAlignment="Bottom" Margin="0,6,0,6"
+                            <Button x:Name="RunsFolderLink" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="All runs" VerticalAlignment="Bottom" Margin="0,4,0,4"
                                     Click="OnOpenRunsFolder" AutomationProperties.Name="All runs: open the runs folder"
                                     AutomationProperties.HelpText="Opens the folder with the logs of your recent runs." />
-                            <TextBlock Style="{StaticResource SectionHeading}" Text="Recent runs" Margin="0,6,0,6" />
+                            <!-- The short ticket text, as a link on this row: the report buttons keep one line per label and the page its height. -->
+                            <Button x:Name="ItCopyTicketButton" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="Copy details for IT" Click="OnItCopyTicket" VerticalAlignment="Bottom" Margin="0,4,16,4"
+                                    AutomationProperties.AutomationId="ItCopyTicketButton" AutomationProperties.Name="Copy details for IT: For IT support"
+                                    AutomationProperties.HelpText="Copies a short ticket text: the health checks and this device's first-line facts. It leaves out the device and user name." />
+                            <TextBlock Style="{StaticResource SectionHeading}" Text="Recent runs" Margin="0,4,0,4" />
                         </DockPanel>
                         <ItemsControl x:Name="RecentRuns" Focusable="False" AutomationProperties.Name="Recent runs">
                             <ItemsControl.ItemTemplate>
@@ -1071,7 +1136,13 @@
                      observed state, which the app list shows). Only while a run goes on or after one
                      ended, never to repeat the health checks; the result word and one line, and View
                      details for the rest (the drawer, closed until the user opens it). -->
-                <StackPanel x:Name="StatusPanel" Visibility="Collapsed" Margin="0,12,0,0">
+                <StackPanel x:Name="StatusPanel" Visibility="Collapsed">
+                <!-- The progress bar sits in the gap above the status line, which is always there: it takes no
+                     height of its own, so the page keeps its room and nothing moves when a run starts or ends. -->
+                <Grid Height="12">
+                    <ProgressBar x:Name="Progress" IsIndeterminate="True" Height="6" VerticalAlignment="Center" Visibility="Hidden" Foreground="{DynamicResource AccentBackground}" Background="{DynamicResource ListBackground}" BorderThickness="0"
+                                 AutomationProperties.Name="Working" />
+                </Grid>
                 <DockPanel>
                     <!-- No helper here; the mascot at the top right of the page shows the run's mood. -->
                     <!-- The way to the page the result belongs to ("Show apps" after the app diagnosis), then View details:
@@ -1132,18 +1203,22 @@
                 <!-- A result that sends the user to IT support names the way there, also without a support link. -->
                 <TextBlock x:Name="HandoverText" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"
                            AutomationProperties.AutomationId="HandoverText" />
-                <ProgressBar x:Name="Progress" IsIndeterminate="True" Height="6" Margin="0,6,0,0" Visibility="Hidden" Foreground="{DynamicResource AccentBackground}" Background="{DynamicResource ListBackground}" BorderThickness="0"
-                             AutomationProperties.Name="Working" />
                 <Border x:Name="RestartBanner" Visibility="Collapsed" Margin="0,10,0,0" Padding="10" CornerRadius="{StaticResource ControlRadius}"
                         Background="{DynamicResource BannerBackground}" BorderBrush="{DynamicResource ToneWarning}" BorderThickness="1"
-                        AutomationProperties.LiveSetting="Assertive" AutomationProperties.Name="Restart this device to finish the repair, then check for updates again.">
-                    <TextBlock TextWrapping="Wrap" FontWeight="SemiBold"
-                               Text="Restart this device to finish the repair, then check for updates again." />
+                        AutomationProperties.LiveSetting="Assertive" AutomationProperties.Name="Restart this device to finish the repair, then check for updates again. Save your work first.">
+                    <DockPanel>
+                        <!-- The app never restarts the device: Windows' own Start menu does. Later hides the notice; Home keeps saying that a restart is waiting. -->
+                        <Button x:Name="RestartLaterButton" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="Later" Click="OnRestartLater" VerticalAlignment="Center" Margin="12,0,0,0"
+                                AutomationProperties.AutomationId="RestartLaterButton" AutomationProperties.Name="Later: close the restart notice" />
+                        <TextBlock TextWrapping="Wrap">
+                            <Run FontWeight="SemiBold" Text="Restart this device to finish the repair, then check for updates again." /><Run Text=" Save your work first, then choose Start, Power, Restart." />
+                        </TextBlock>
+                    </DockPanel>
                 </Border>
                 </StackPanel>
                 </Border>
                 <!-- A newer version is available: shown once per version at start-up while the version check is on. -->
-                <Border x:Name="UpdateNotice" Visibility="Collapsed" Margin="0,4,0,0" Padding="8,4" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="{StaticResource ControlRadius}"
+                <Border x:Name="UpdateNotice" Visibility="Collapsed" Margin="0,4,0,0" Padding="8,4" Background="{DynamicResource BannerBackground}" BorderBrush="{DynamicResource LinkText}" BorderThickness="1" CornerRadius="{StaticResource ControlRadius}"
                         AutomationProperties.AutomationId="UpdateNotice">
                     <!-- In reading order for Tab and UI Automation: the sentence, Release notes, close. -->
                     <Grid>
@@ -1154,8 +1229,9 @@
                         </Grid.ColumnDefinitions>
                         <TextBlock x:Name="UpdateNoticeText" Grid.Column="0" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.AutomationId="UpdateNoticeText"
                                    AutomationProperties.LiveSetting="Polite" />
-                        <Button x:Name="UpdateNoticeLink" Grid.Column="1" Style="{StaticResource LinkButton}" Content="Release notes" Click="OnUpdateReleaseNotes" VerticalAlignment="Center" Margin="12,0,0,0"
-                                AutomationProperties.AutomationId="UpdateNoticeLink" AutomationProperties.HelpText="Opens the product's page with its release notes in your browser." />
+                        <Button x:Name="UpdateNoticeLink" Grid.Column="1" Style="{StaticResource LinkButton}" Content="Product page &#x2197;" Click="OnUpdateReleaseNotes" VerticalAlignment="Center" Margin="12,0,0,0"
+                                AutomationProperties.AutomationId="UpdateNoticeLink" AutomationProperties.Name="Product page (opens your browser)"
+                                AutomationProperties.HelpText="Opens the product's page with the download and its release notes in your browser." />
                         <Button x:Name="UpdateNoticeClose" Grid.Column="2" Style="{StaticResource LinkButton}" Content="✕" Click="OnUpdateNoticeClose" VerticalAlignment="Center" Margin="12,0,0,0"
                                 AutomationProperties.AutomationId="UpdateNoticeClose" AutomationProperties.Name="Close this notice" />
                     </Grid>
@@ -1269,19 +1345,21 @@
                     <!-- The engine's steps in plain words: status, number and title, and how long each took. -->
                     <StackPanel x:Name="StepsPanel" Visibility="Collapsed">
                         <TextBlock Style="{StaticResource SectionHeading}" Text="Steps" />
+                        <!-- The status words share one column width over all rows, sized to the longest word at the
+                             current text size, so a longer word never runs into the step's title. -->
                         <ui:AccessibleList x:Name="StepsList" AutomationProperties.Name="Steps" Focusable="False"
-                                      Background="{DynamicResource ListBackground}" Padding="10,4">
+                                      Background="{DynamicResource ListBackground}" Padding="10,4" Grid.IsSharedSizeScope="True">
                             <ui:AccessibleList.ItemTemplate>
                                 <DataTemplate>
                                     <ui:AccessibleRow Focusable="True" FocusVisualStyle="{StaticResource FocusOutline}" Padding="0,3" Background="Transparent"
                                             AutomationProperties.Name="{Binding AccessibleName}" AutomationProperties.HelpText="{Binding HelpText}">
                                         <Grid>
                                             <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="84" />
+                                                <ColumnDefinition Width="Auto" MinWidth="84" SharedSizeGroup="StepWord" />
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0" Text="{Binding Word}" FontWeight="SemiBold" Foreground="{Binding WordBrush}" />
+                                            <TextBlock Grid.Column="0" Text="{Binding Word}" FontWeight="SemiBold" Foreground="{Binding WordBrush}" Margin="0,0,10,0" />
                                             <TextBlock Grid.Column="1" Text="{Binding NumberAndTitle}" TextWrapping="Wrap" Foreground="{Binding TitleBrush}" />
                                             <TextBlock Grid.Column="2" Text="{Binding Duration}" Foreground="{DynamicResource TextMuted}" FontSize="12"
                                                        Margin="12,1,0,0" />
@@ -1294,15 +1372,68 @@
                                    Visibility="Collapsed" />
                     </StackPanel>
 
-                    <!-- The technical log, for IT support: collapsed; it keeps filling while a run goes on. -->
-                    <Expander x:Name="LogExpander" Style="{StaticResource PlainExpander}" Margin="0,14,0,0" Header="Technical details (te_xt log for IT support)">
+                    <!-- The technical log, for IT support: collapsed; it keeps filling while a run goes on. A log reader:
+                         one row per entry (its time, its type word in its tone, its first line), a search and four
+                         filters with their counts, and the whole chosen entry below the list. -->
+                    <Expander x:Name="LogExpander" Style="{StaticResource PlainExpander}" Margin="0,14,0,0" Header="Technical details (te_xt log for IT support)" Expanded="OnLogExpanded">
                         <StackPanel>
-                            <Button x:Name="FullLogButton" Style="{StaticResource LinkButton}" Content="Open full lo_g" HorizontalAlignment="Left" Margin="0,6,0,6"
-                                    Click="OnOpenFullLog" AutomationProperties.HelpText="Saves the whole log of this run with its header and opens it in a text editor." />
-                            <TextBox x:Name="LogBox" Height="300" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
-                                     FontFamily="Consolas" FontSize="11" Background="{DynamicResource LogBackground}" Foreground="{DynamicResource TextPrimary}"
-                                     BorderThickness="0" Padding="6" AutomationProperties.Name="Technical log"
-                                     PreviewMouseWheel="OnLogWheel" />
+                            <DockPanel Margin="0,6,0,4">
+                                <Button x:Name="FullLogButton" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="Open lo_g as text file" VerticalAlignment="Center" Margin="12,0,0,0"
+                                        Click="OnOpenFullLog" ToolTip="Saves the whole log of this run as a text file and opens it in your text editor, to keep or send."
+                                        AutomationProperties.HelpText="Saves the whole log of this run with its header and opens it in a text editor." />
+                                <Button x:Name="LogWindowButton" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="Open in a _window" VerticalAlignment="Center" Margin="12,0,0,0"
+                                        Click="OnOpenLogWindow" AutomationProperties.AutomationId="LogWindowButton"
+                                        ToolTip="Shows this log in a larger window beside this one, with search and filters; it follows the run while it goes on."
+                                        AutomationProperties.HelpText="Shows this log in a larger window of its own, beside this one; it follows the run while it goes on." />
+                                <Grid>
+                                    <TextBox x:Name="LogSearch" TextChanged="OnLogSearch" PreviewKeyDown="OnLogSearchKey" Padding="6,4" MinHeight="28" VerticalContentAlignment="Center"
+                                             Background="{DynamicResource SurfaceBackground}" Foreground="{DynamicResource TextPrimary}" BorderBrush="{DynamicResource BorderBrush}"
+                                             CaretBrush="{DynamicResource TextPrimary}" AutomationProperties.Name="Search the technical log" AutomationProperties.AutomationId="LogSearch"
+                                             AutomationProperties.HelpText="Shows only the entries with this text; Esc clears the search." />
+                                    <TextBlock x:Name="LogSearchLabel" Text="Search the log" Padding="9,0,0,0" IsHitTestVisible="False" VerticalAlignment="Center" Foreground="{DynamicResource TextMuted}" />
+                                </Grid>
+                            </DockPanel>
+                            <WrapPanel x:Name="LogFilters" Margin="0,0,0,4">
+                                <Button x:Name="LogFilterAll" Style="{StaticResource LinkButton}" Tag="All" Click="OnLogFilter" Margin="0,0,14,2" AutomationProperties.AutomationId="LogFilterAll" />
+                                <Button x:Name="LogFilterProblems" Style="{StaticResource LinkButton}" ToolTip="Lines written as a warning or an error." Tag="WarningsAndErrors" Click="OnLogFilter" Margin="0,0,14,2" AutomationProperties.AutomationId="LogFilterProblems" />
+                                <Button x:Name="LogFilterFindings" Style="{StaticResource LinkButton}" ToolTip="What a tool found and reported as a result (one line per finding), whatever its level." Tag="Findings" Click="OnLogFilter" Margin="0,0,14,2" AutomationProperties.AutomationId="LogFilterFindings" />
+                                <Button x:Name="LogFilterChanges" Style="{StaticResource LinkButton}" ToolTip="What a tool changed on this device." Tag="Changes" Click="OnLogFilter" Margin="0,0,14,2" AutomationProperties.AutomationId="LogFilterChanges" />
+                            </WrapPanel>
+                            <ListBox x:Name="LogList" Height="260" FontFamily="Consolas" FontSize="11" Background="{DynamicResource LogBackground}" Foreground="{DynamicResource TextPrimary}"
+                                     BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.ScrollUnit="Item"
+                                     SelectionMode="Single" SelectionChanged="OnLogEntryChosen" PreviewMouseWheel="OnLogWheel"
+                                     AutomationProperties.Name="Technical log" AutomationProperties.AutomationId="LogList">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="Background" Value="{Binding RowBrush}" />
+                                        <Setter Property="Padding" Value="4,1" />
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                        <Setter Property="AutomationProperties.Name" Value="{Binding AccessibleName}" />
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="62" />
+                                                <ColumnDefinition Width="Auto" MinWidth="70" SharedSizeGroup="LogWord" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{Binding Time}" Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center" />
+                                            <Border Grid.Column="1" BorderBrush="{Binding WordBrush}" BorderThickness="1" CornerRadius="{StaticResource ControlRadius}" Padding="3,0" Margin="0,0,8,0"
+                                                    HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Word}" FontFamily="Segoe UI" FontSize="10" FontWeight="Bold" Foreground="{Binding WordBrush}" />
+                                            </Border>
+                                            <TextBlock Grid.Column="2" Text="{Binding Message}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip="{Binding Message}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <!-- The chosen entry whole, with the lines under it; selectable, so a line can be copied. -->
+                            <TextBox x:Name="LogEntryText" IsReadOnly="True" TextWrapping="Wrap" MinHeight="48" MaxHeight="200" VerticalScrollBarVisibility="Auto"
+                                     FontSize="12" Background="{DynamicResource SurfaceBackground}" Foreground="{DynamicResource TextPrimary}"
+                                     BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="6"
+                                     AutomationProperties.Name="Chosen log entry" AutomationProperties.AutomationId="LogEntryText" />
                         </StackPanel>
                     </Expander>
                 </StackPanel>

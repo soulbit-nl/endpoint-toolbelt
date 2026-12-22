@@ -156,7 +156,7 @@ public class DocScreenshotTests
         Shot(window, Path.Combine(folder, "window-list.png"), SmallWidth, SmallHeight);
     }
 
-    /// <summary>For IT support: the search, the six groups as tiles, the three report buttons and the recent runs.</summary>
+    /// <summary>For IT support: the search, the seven groups as tiles, the three report buttons and the recent runs.</summary>
     private static void ForIt(string folder)
     {
         var window = Window();
