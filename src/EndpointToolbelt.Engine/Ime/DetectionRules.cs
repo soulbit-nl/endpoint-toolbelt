@@ -771,13 +771,38 @@ public static class DetectionRules
             result.Found = "not run here; its last run in the IME log is of another revision";
             return result;
         }
+        if (run.Refused)
+        {
+            // The script never ran: what it would find is not known. The IME runs a requirement script from
+            // the same file name and its agent log does not say which one this was.
+            result.Found = run.Kind == ImeDetectionRun.DetectionKind
+                ? "Windows PowerShell refused to run the detection script: " + RefusalText(run.Refusal)
+                : "Windows PowerShell refused to run the script from this file (the detection script, or the requirement script, which uses the same file name): " + RefusalText(run.Refusal);
+            return result;
+        }
         var exit = run.ExitCode is int code ? "exited with code " + code.ToString(CultureInfo.InvariantCulture) : "has no exit code in the log";
         var output = run.Output switch { true => "wrote output", false => "wrote no output", _ => "has no output in the log" };
-        result.Found = "its last run " + exit + " and " + output;
+        result.Found = "its last run " + exit + " and " + output + (run.Error == true ? ", and wrote an error" : "");
+        if (run.MayBeRequirement)
+        {
+            // Not checked: the run may have been the requirement script's, which says nothing about the app being there.
+            result.Found = "the last run from this file " + exit + " and " + output + (run.Error == true ? ", and wrote an error" : "")
+                + "; the app also has a requirement script with the same file name, and the IME logs no longer say which one ran";
+            return result;
+        }
         if (run.NotPresent) { result.Result = Fail; }
         else if (run.ExitCode == 0 && run.Output == true) { result.Result = Pass; }
         return result;
     }
+
+    /// <summary>Why PowerShell refused an app's script, as a sentence ending in a period.</summary>
+    public static string RefusalText(string refusal) => refusal switch
+    {
+        "unsigned" => "the script is not signed, and a policy on this device runs only signed scripts.",
+        "disabled" => "running scripts is disabled on this device.",
+        "language" => "it ran in ConstrainedLanguage mode and could not finish.",
+        _ => "a security policy on this device blocked it.",
+    };
 
     // --- Near misses --------------------------------------------------------------------------
 

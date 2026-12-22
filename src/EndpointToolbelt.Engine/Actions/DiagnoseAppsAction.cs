@@ -137,10 +137,30 @@ public sealed class DiagnoseAppsHandler : IActionHandler
             return EngineExitCode.Success;
         }
 
-        // Attention first, then offered, then installed or on their way, and not applicable or
-        // nothing to do last: when the list is cut, those are the first to go.
+        // The script runs, read before the list is cut: of the apps that are not settled (how far their
+        // newest attempt got), and of the apps that do not apply because of their requirement script,
+        // where PowerShell may have refused that script. The same rule as the attempts: no log evidence
+        // for an app another user on this device also has.
+        var scriptLookUp = state.Rows.Where(r => (!SettledVerdicts.Contains(r.Verdict) || ScriptRequirementNotMet(r)) && !state.OtherAppIds.Contains(r.AppId))
+            .Select(r => r.AppId).Distinct(StringComparer.Ordinal).ToList();
+        var detections = scriptLookUp.Count == 0 ? new Dictionary<string, ImeDetectionRun>() : Safe(() => Parts.Detections(run, scriptLookUp), new Dictionary<string, ImeDetectionRun>());
+        // An app whose requirement script decided has one: a run the logs do not name may be that script's.
+        var refusedScript = new HashSet<AppStateRow>();
+        foreach (var row in state.Rows.Where(ScriptRequirementNotMet))
+        {
+            var id = (row.AppId ?? "").ToLowerInvariant();
+            detections.TryGetValue(id, out var unnamed);
+            if (unnamed != null && unnamed.Kind.Length == 0) { unnamed.MayBeRequirement = true; }
+            ImeDetectionRun requirementRun = null;
+            (detections as ImeScriptRuns)?.Requirement.TryGetValue(id, out requirementRun);
+            // PowerShell refused a script of this revision: the app is not "not meant for this device", it needs attention.
+            if (SameRevisionRefusal(row, requirementRun) || SameRevisionRefusal(row, unnamed)) { refusedScript.Add(row); }
+        }
+
+        // Attention first (with an app whose script PowerShell refused), then offered, then installed or
+        // on their way, and not applicable or nothing to do last: when the list is cut, those are the first to go.
         var rows = state.Rows
-            .OrderBy(r => AppState.ListRank(r.Verdict))
+            .OrderBy(r => refusedScript.Contains(r) ? 0 : AppState.ListRank(r.Verdict))
             .ThenBy(r => r.ScopeRef, StringComparer.Ordinal)
             .ThenBy(r => r.AppId, StringComparer.Ordinal)
             .ToList();
@@ -167,9 +187,6 @@ public sealed class DiagnoseAppsHandler : IActionHandler
         var failed = listed.Where(r => r.Verdict == "RETRY-HELPS").ToList();
         var retries = failed.Count == 0 ? new Dictionary<string, ImeRetryEntry>() : Safe(() => Parts.Retries(run), new Dictionary<string, ImeRetryEntry>());
 
-        // The detection-script runs of the same apps (the same rule: no log evidence for an app another user has).
-        var detections = lookUp.Count == 0 ? new Dictionary<string, ImeDetectionRun>() : Safe(() => Parts.Detections(run, lookUp), new Dictionary<string, ImeDetectionRun>());
-
         // Which IME apps are Microsoft Store apps (WinGet): by WinGet's own error range, or the IME log's WinGet lines.
         var store = Safe(() => Parts.StoreIds(run, listed.Select(r => r.AppId)), new HashSet<string>(StringComparer.OrdinalIgnoreCase));
 
@@ -188,7 +205,7 @@ public sealed class DiagnoseAppsHandler : IActionHandler
         if (packaging.Count > 0)
         {
             run.Log(string.Format(CultureInfo.InvariantCulture, "Detection rules: {0} of {1} checked on this device (read-only).",
-                ruleChecks.Values.Count(c => c.Rules.Count > 0), TextFormat.Count(packaging.Select(p => p.AppId).Distinct(StringComparer.Ordinal).Count(), "app installed but not detected")));
+                ruleChecks.Values.Count(c => c.Rules.Count > 0), TextFormat.Count(packaging.Select(p => p.AppId).Distinct(StringComparer.Ordinal).Count(), "app installed but not detected", "apps installed but not detected")));
         }
 
         foreach (var row in listed)
@@ -196,19 +213,21 @@ public sealed class DiagnoseAppsHandler : IActionHandler
             evidence.Attempts.TryGetValue(row.AppId, out var attempt);
             retries.TryGetValue(row.AppId, out var retry);
             detections.TryGetValue(row.AppId, out var detection);
+            ImeDetectionRun requirement = null;
+            (detections as ImeScriptRuns)?.Requirement.TryGetValue((row.AppId ?? "").ToLowerInvariant(), out requirement);
             var kind = LobApps.IsWinGetCode(row.ErrorCode) || store.Contains(row.AppId) ? "store" : "win32";
             sources.TryGetValue(row.AppId, out var source);
             var assignment = assignments == null ? null : ImeAssignments.Evaluate(row.ScopeId, row.AppId, row.Intent, row.KeyWrittenUtc, assignments, now);
             if (assignment?.NoLongerAssigned == true) { noLongerAssigned++; }
             var rules = row.Verdict == "PACKAGING" && ruleChecks.TryGetValue((row.AppId ?? "").ToLowerInvariant(), out var check) ? check : null;
-            Write(run, row, attempt, retry, state.OtherAppIds.Contains(row.AppId), detection, source ?? "", kind, assignment, rules);
+            Write(run, row, attempt, retry, state.OtherAppIds.Contains(row.AppId), detection, source ?? "", kind, assignment, rules, requirement);
         }
         if (assignments != null) { ImeAssignments.Report(run, assignments, noLongerAssigned); }
         foreach (var row in msiRows) { WriteMsi(run, row); }
         foreach (var row in msixRows) { WriteMsix(run, row); }
         foreach (var row in officeRows) { WriteOffice(run, row); }
 
-        var attention = rows.Count(r => AppState.VerdictOrder.Contains(r.Verdict));
+        var attention = rows.Count(r => AppState.VerdictOrder.Contains(r.Verdict) || refusedScript.Contains(r));
         run.Log(string.Format(CultureInfo.InvariantCulture, "Win32 app state now: {0} in {1}, {2} need attention.",
             TextFormat.Count(rows.Count, "app record"), TextFormat.Count(state.Scopes, "scope"), attention));
         if (rows.Count > listed.Count)
@@ -482,8 +501,11 @@ public sealed class DiagnoseAppsHandler : IActionHandler
     }
 
     private static void Write(RunContext run, AppStateRow row, ImeAppAttempt attempt, ImeRetryEntry retry, bool shared, ImeDetectionRun detection = null, string nameSource = "", string kind = "win32", AssignmentVerdict assignment = null,
-        DetectionCheck rules = null)
+        DetectionCheck rules = null, ImeDetectionRun requirement = null)
     {
+        // A refused requirement run is the cause only while the IME says the requirement script decided:
+        // an app now held back by something else (a dependency) keeps that cause.
+        if (!ScriptRequirementNotMet(row)) { requirement = null; }
         var observed = ObservedUtc(row.LastUpdatedUtc);
         var download = DownloadProblem(row, attempt);
         var gone = assignment?.NoLongerAssigned == true;
@@ -521,6 +543,17 @@ public sealed class DiagnoseAppsHandler : IActionHandler
             RunContext.Field("detectbits", detection?.Ran32Bit switch { true => "32", false => "64", _ => "" }),
             RunContext.Field("detectexit", detection?.ExitCode is int exit ? exit.ToString(CultureInfo.InvariantCulture) : ""),
             RunContext.Field("detectoutput", detection?.Output switch { true => "yes", false => "no", _ => "" }),
+            // Why PowerShell refused the app's detection or requirement script ("unsigned", "disabled", "language" or "policy"); '' when it ran.
+            RunContext.Field("detectrefused", SameRevisionRefusal(row, detection) ? detection.Refusal : ""),
+            // "detection" when the IME's app log names the run as the detection script's; '' when it no longer covers the run.
+            RunContext.Field("detectkind", detection?.Kind ?? ""),
+            // "yes" when the app also has a requirement script and the logs no longer say which of the two ran; '' otherwise.
+            RunContext.Field("detectmayreq", detection?.MayBeRequirement == true ? "yes" : ""),
+            // Why PowerShell refused the newest run the app log names as the app's requirement script, of this revision; '' otherwise.
+            RunContext.Field("reqrefused", SameRevisionRefusal(row, requirement) ? requirement.Refusal : ""),
+            RunContext.Field("requtc", SameRevisionRefusal(row, requirement) ? Iso(requirement.Utc) : ""),
+            // "user" when the IME ran that refused requirement script in the signed-in user's session, "machine" in the system's; '' when the app log does not say.
+            RunContext.Field("reqsession", SameRevisionRefusal(row, requirement) ? requirement.Session : ""),
             // "win32", or "store" for a Microsoft Store app the IME installs through WinGet; for a
             // Store app the WinGet code in words from the shared table, and the step it leads to.
             RunContext.Field("kind", kind),
@@ -552,6 +585,26 @@ public sealed class DiagnoseAppsHandler : IActionHandler
                 label, Scope(row), rules.Total, rules.Rules.Count(r => r.Result == Ime.DetectionRules.Pass), rules.Rules.Count(r => r.Result == Ime.DetectionRules.Fail),
                 rules.Rules.Count(r => r.Result == Ime.DetectionRules.NotChecked), rules.Rules.Sum(r => r.NearMisses.Count), quickStop.HasValue ? 1 : 0, rules.CutShort ? " cut=1" : ""));
         }
+        if (SameRevisionRefusal(row, detection))
+        {
+            // In words for whoever reads the log, then the marker: the cause an exit code alone hides.
+            var which = detection.Kind == ImeDetectionRun.DetectionKind ? "its detection script" : "its detection or requirement script (the IME logs no longer say which)";
+            run.PersistentLog(label + ": Windows PowerShell refused to run " + which + ": " + Ime.DetectionRules.RefusalText(detection.Refusal),
+                LogSeverity.Warning);
+            run.PersistentLog(string.Format(CultureInfo.InvariantCulture, "EndpointToolbelt:APP-DETECTION {0} [{1}] verdict={2} rev={3} script={4} refused={5} exit={6} at={7}",
+                label, Scope(row), row.Verdict, detection.Revision, detection.Kind.Length > 0 ? detection.Kind : "unknown", detection.Refusal,
+                detection.ExitCode is int refusedExit ? refusedExit.ToString(CultureInfo.InvariantCulture) : "none", Iso(detection.Utc)),
+                LogSeverity.Warning);
+        }
+        if (SameRevisionRefusal(row, requirement))
+        {
+            run.PersistentLog(label + ": Windows PowerShell refused to run its requirement script: " + Ime.DetectionRules.RefusalText(requirement.Refusal)
+                + " Intune then treats the app as not meant for this device.", LogSeverity.Warning);
+            run.PersistentLog(string.Format(CultureInfo.InvariantCulture, "EndpointToolbelt:APP-DETECTION {0} [{1}] verdict={2} rev={3} script=requirement refused={4} exit={5} at={6}",
+                label, Scope(row), row.Verdict, requirement.Revision, requirement.Refusal,
+                requirement.ExitCode is int requirementExit ? requirementExit.ToString(CultureInfo.InvariantCulture) : "none", Iso(requirement.Utc)),
+                LogSeverity.Warning);
+        }
         if (gone)
         {
             run.PersistentLog(string.Format(CultureInfo.InvariantCulture, "EndpointToolbelt:APP-ASSIGNMENT {0} [{1}] no longer assigned: not in {2} from {3} to {4}",
@@ -561,6 +614,15 @@ public sealed class DiagnoseAppsHandler : IActionHandler
         run.PersistentLog(string.Format(CultureInfo.InvariantCulture, "EndpointToolbelt:APP-DIAGNOSIS {0} [{1}] verdict={2} code={3} observed={4}",
             label, Scope(row), row.Verdict, row.ErrorCode.Length > 0 ? row.ErrorCode : "none", observed.Length > 0 ? observed : "unknown"));
     }
+
+    /// <summary>The IME says the app does not apply because its requirement script said so (ScriptRequirementRuleNotMet).</summary>
+    internal static bool ScriptRequirementNotMet(AppStateRow row)
+        => (row.State ?? "").IndexOf("ScriptRequirementRuleNotMet", StringComparison.OrdinalIgnoreCase) >= 0
+            || (row.ImeApplicability ?? "").IndexOf("ScriptRequirementRuleNotMet", StringComparison.OrdinalIgnoreCase) >= 0;
+
+    /// <summary>The script run of the app's current revision was refused by PowerShell; a run of another or an unknown revision proves nothing.</summary>
+    private static bool SameRevisionRefusal(AppStateRow row, ImeDetectionRun detection)
+        => detection != null && detection.Refused && detection.Revision >= 0 && row.Revision >= 0 && detection.Revision == row.Revision;
 
     private static void Close(RunContext run, bool present, int records, int listed, int scopes, int otherScopes, bool userScope, bool logEvidence, int msi = 0, int msiOtherScopes = 0, int msix = 0, int office = 0)
     {
@@ -579,6 +641,15 @@ public sealed class DiagnoseAppsHandler : IActionHandler
             // The MSIX line-of-business app installs listed (other users' are not read).
             RunContext.Field("msix", msix),
             // The Microsoft 365 Apps installations listed (the Office CSP's records).
-            RunContext.Field("office", office));
+            RunContext.Field("office", office),
+            // The remediations whose last run failed or still finds the issue, so the device report can name them.
+            RunContext.Field("remediationsfailing", FailingRemediations(run)));
+    }
+
+    /// <summary>The remediations (current versions, visible scopes) whose last run failed or still finds the issue; -1 when they could not be read.</summary>
+    private static int FailingRemediations(RunContext run)
+    {
+        try { return Support.Remediation.Read(run).Rows.Count(r => Support.Remediation.Failing(r.Verdict)); }
+        catch (Exception) { return -1; }
     }
 }

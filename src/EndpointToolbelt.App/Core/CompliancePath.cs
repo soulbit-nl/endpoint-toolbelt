@@ -54,7 +54,7 @@ public static class CompliancePath
 
     /// <summary>What this device cannot know, in one sentence, and where the verdict is (the path's intro).</summary>
     public const string NotKnown =
-        "This device cannot see the compliance verdict or why sign-in was blocked; Company Portal shows it (Devices, this device, Check status).";
+        "Only Company Portal knows whether this PC meets the rules and why it is blocked (Devices > this device > Check status). Below: what this PC can see itself.";
 
     private const string NotReadYet = "Unknown: still being read; check again in a moment";
 
@@ -123,7 +123,8 @@ public static class CompliancePath
         var notOk = mine.Where(r => r.Status != HealthStatus.Pass).OrderByDescending(r => r.Status).ToList();
         if (notOk.Count == 0) { return ("The settings this device can check look fine.", Tone.Neutral); }
         var tone = notOk.Any(r => r.Status == HealthStatus.Fail) ? Tone.Error : Tone.Warning;
-        return (string.Format(CultureInfo.InvariantCulture, "To look at: {0} of {1} items.", notOk.Count, mine.Count), tone);
+        // The same count as Home's ("1 warning, 3 OK.").
+        return (HealthView.Verdict(mine), tone);
     }
 
     /// <summary>

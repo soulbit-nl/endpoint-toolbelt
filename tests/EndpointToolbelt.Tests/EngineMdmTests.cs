@@ -6,6 +6,7 @@ using System.Threading;
 using EndpointToolbelt.Engine;
 using EndpointToolbelt.Engine.Ime;
 using Xunit;
+using EndpointToolbelt.Platform;
 
 namespace EndpointToolbelt.Tests;
 

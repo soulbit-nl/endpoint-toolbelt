@@ -1342,7 +1342,7 @@ public class UniformLayoutAndMascotTests
     [Fact]
     public void Only_the_tools_no_problem_page_offers_say_to_use_them_when_IT_support_asks()
     {
-        Assert.Equal(new[] { "ClearCacheButton", "LogsButton", "FullResetButton", "PortalButton", "CheckDefenderButton", "BackupKeyButton", "RepairWuButton" },
+        Assert.Equal(new[] { "ClearCacheButton", "FullResetButton", "PortalButton", "CheckDefenderButton", "BackupKeyButton", "RepairWuButton", "LogsButton" },
             ToolCatalog.All.Where(ToolCatalog.ForItOnly).Select(t => t.Button));
         Assert.EndsWith(ToolCatalog.ItOnlyNote, ToolCatalog.ByButton("FullResetButton").Line);
         Assert.DoesNotContain("IT support asks", ToolCatalog.ByButton("TeamsCacheButton").Line);

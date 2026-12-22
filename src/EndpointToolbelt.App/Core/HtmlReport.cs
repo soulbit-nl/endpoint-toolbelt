@@ -74,8 +74,8 @@ public static class HtmlReport
         views.Add(("apps", "Work apps"));
         views.Add(("device", "Device"));
         views.Add(("recent", "Recent actions"));
-        var sections = new List<(string Id, string Title)> { ("summary", "Overview") };
-        sections.AddRange(views);
+        // The side bar leads to the overview and to the views as one entry: the tabs above the views choose among them.
+        var sections = new List<(string Id, string Title)> { ("summary", "Overview"), (views[0].Id, "Details") };
 
         var html = new StringBuilder(64 * 1024);
         ReportPage.Head(html, ProductInfo.DisplayName + " device report", Style + ReportPage.TabStyle(views.Select(v => v.Id).ToList()));
@@ -194,6 +194,7 @@ public static class HtmlReport
         foreach (var r in checks)
         {
             html.Append("<tr><td class=\"st\"><span class=\"pill ").Append(HealthClass(r)).Append("\">").Append(E(r.StatusWord)).Append("</span></td><td>").Append(E(HealthChecks.ReportName(r.Name)))
+                .Append(HealthView.InApp(r.Name) is string inApp && !string.Equals(inApp, HealthChecks.ReportName(r.Name), StringComparison.OrdinalIgnoreCase) ? "<span class=\"sup\">In the app: " + E(inApp) + "</span>" : "")
                 .Append("</td><td>").Append(E(r.ReportDetail));
             if (!string.IsNullOrWhiteSpace(r.Support)) { html.Append("<span class=\"sup\">For IT support: ").Append(E(r.Support)).Append("</span>"); }
             html.Append("</td></tr>\r\n");
@@ -222,9 +223,18 @@ public static class HtmlReport
             {
                 items.Add(("apps", a.App.Label, StatusWord(a), AppClass(a)));
             }
+            // A remediation that does not do its job is no app, but the service desk must not read "nothing needs attention".
+            if (apps.RemediationsFailing > 0)
+            {
+                items.Add(("apps", "Remediations", RemediationsText(apps.RemediationsFailing), "warn"));
+            }
         }
         return items;
     }
+
+    /// <summary>The line for remediations that do not do their job; which ones and why is in the support package.</summary>
+    internal static string RemediationsText(int failing)
+        => EndpointToolbelt.Platform.TextFormat.Count(failing, "remediation") + (failing == 1 ? " fails" : " fail") + " or still finds its issue; a support package names " + (failing == 1 ? "it" : "them") + " and the script that failed";
 
     /// <summary>The list of what needs attention, each with its severity in a word and a link to it.</summary>
     private static void Attention(StringBuilder html, List<(string Anchor, string Name, string Text, string Css)> items)

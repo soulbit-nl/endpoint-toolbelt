@@ -420,6 +420,29 @@ public sealed class RunLogHeader
     /// <summary>When the run started: as the app or the service knew it, else its first record's time.</summary>
     public DateTime? StartUtc => Outcome == null ? Check?.StartedUtc : Outcome.StartedUtc ?? Outcome.Records.FirstOrDefault(r => r?.Utc != null)?.Utc;
 
+    /// <summary>
+    /// When the run ran, in one line in local time: its date with its start and end, that it still runs, or
+    /// that its end is not known (also for a run the app lost sight of: <paramref name="lost"/>). Empty
+    /// for an ended run without a start.
+    /// </summary>
+    public string TimesText(bool lost = false)
+    {
+        var running = Running && !lost;
+        if (StartUtc is not { } started) { return running ? "Still running; its start is not known" : Running ? "The times of this run are not known" : ""; }
+        string Local(DateTime utc, string format)
+            => TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), Zone).ToString(format, CultureInfo.InvariantCulture);
+        const string Day = "yyyy-MM-dd", Clock = "HH:mm";
+        var from = Local(started, Day);
+        if (EndedUtc is not { } ended)
+        {
+            return "Run started " + from + " " + Local(started, Clock) + (running ? ", still running" : "; its end is not known");
+        }
+        var to = Local(ended, Day);
+        return to == from
+            ? "Run of " + from + ", " + Local(started, Clock) + " to " + Local(ended, Clock)
+            : "Run of " + from + " " + Local(started, Clock) + " to " + to + " " + Local(ended, Clock);
+    }
+
     /// <summary>The time zone's label at a moment; the zone's ID when the moment cannot be placed in it.</summary>
     public string ZoneLabelAt(DateTime utc)
     {

@@ -274,6 +274,16 @@ public static class Remediation
             }
         }
 
+        // A remediation that an assignment filter excludes never downloads its scripts, so it has no
+        // folder in the cache: its own filtered result is the only sign of it, and it is listed as
+        // filtered out instead of disappearing among the older results.
+        foreach (var filtered in results.Where(r => !cached.ContainsKey(r.PolicyId)).GroupBy(r => r.PolicyId)
+            .Select(g => g.OrderByDescending(r => r.Version).ThenByDescending(r => r.LastRunValue).First())
+            .Where(r => r.Verdict == "FILTERED").ToList())
+        {
+            cached[filtered.PolicyId] = filtered.Version;
+            foreach (var r in results.Where(r => r.PolicyId == filtered.PolicyId && r.Version == filtered.Version)) r.IsCurrent = true;
+        }
         result.Leftover = results.Count(r => !r.IsCurrent);
         result.Policies = cached.Count;
         foreach (var policy in cached.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase))
@@ -314,6 +324,9 @@ public static class Remediation
         }
         return result;
     }
+
+    /// <summary>A verdict of a remediation that does not do its job: its detection failed, its remediation failed, or the issue is still found.</summary>
+    public static bool Failing(string verdict) => verdict is "DETECT-ERROR" or "REMEDIATION-FAILED" or "STILL-FAILING";
 
     public static int VerdictRank(string verdict)
     {

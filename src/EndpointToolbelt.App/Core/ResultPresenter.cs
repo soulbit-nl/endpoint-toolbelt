@@ -258,14 +258,14 @@ public static class ResultPresenter
         switch (apps)
         {
             case AppsAfterRetry.AllDetected when failedChecks == 0 && warnChecks == 0:
-                return ("Done. Every app that was retried is now detected, and the health checks are clean.", Tone.Success);
+                return ("Done. Every app that was retried is now installed or removed as assigned, and the health checks are clean.", Tone.Success);
             case AppsAfterRetry.AllDetected:
-                return ("Every app that was retried is now detected, but " + checks + ". See the list above.", failedChecks > 0 ? Tone.Error : Tone.Warning);
+                return ("Every app that was retried is now installed or removed as assigned, but " + checks + ". See the list above.", failedChecks > 0 ? Tone.Error : Tone.Warning);
             case AppsAfterRetry.SomeFailing:
-                return ("Retry requested, but apps still fail to install" + (checks.Length > 0 ? ", and " + checks : "") + ". Create a support package if this stays.", failedChecks > 0 ? Tone.Error : Tone.Warning);
+                return ("Retry requested, but apps still fail" + (checks.Length > 0 ? ", and " + checks : "") + ". Create a support package if this stays.", failedChecks > 0 ? Tone.Error : Tone.Warning);
         }
         // The apps' state is not known yet: the request went out, the result is still to come.
-        const string pending = " Whether the failed apps install is not known yet: the IME retries them in the background, which can take a while, especially for large apps.";
+        const string pending = " Whether the failed apps are now installed or removed as assigned is not known yet: the IME retries them in the background, which can take a while, especially for large apps.";
         if (failedChecks > 0) { return ("Retry requested, but " + checks + "." + pending + " Create a support package if the problems stay.", Tone.Warning); }
         if (warnChecks > 0) { return ("Retry requested. No problems in the health checks, but " + Words.Count(warnChecks, "point") + (warnChecks == 1 ? " needs" : " need") + " checking." + pending, Tone.Warning); }
         return ("Retry requested. Intune was asked to check this device again." + pending, Tone.Neutral);

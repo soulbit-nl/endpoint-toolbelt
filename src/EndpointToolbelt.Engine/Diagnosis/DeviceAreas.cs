@@ -253,7 +253,11 @@ internal static class DeviceAreas
         }
         var age = f.NowUtc - last;
         var verdict = DiagnosisRules.Age(age);
-        area = Area(DiagnosisAreaIds.LastSync, verdict, "The last successful MDM sync ended " + Age(age) + " before the package was made.", f.NowUtc);
+        // A newer session the service throttled while Windows queued its own retry, within a day of that success: information.
+        var waited = sync.ThrottledSyncUtc is DateTime t && t > last
+            ? " After it, Intune asked this device to wait (throttled) at " + t.ToString("yyyy-MM-dd HH:mm", Invariant) + " UTC, and Windows retries by itself."
+            : "";
+        area = Area(DiagnosisAreaIds.LastSync, verdict, "The last successful MDM sync ended " + Age(age) + " before the package was made." + waited, f.NowUtc);
         area.With("lastSuccessUtc", DiagnosisRules.Utc(last)).With("ageHours", Math.Max(0, (long)Math.Floor(age.TotalHours)).ToString(Invariant)).With("enrollmentId", sync.EnrollmentId);
         if (verdict != DiagnosisVerdicts.Ok) area.Next = Action(ToolbeltAction.RetryAppsAndPolicies);
         return area;

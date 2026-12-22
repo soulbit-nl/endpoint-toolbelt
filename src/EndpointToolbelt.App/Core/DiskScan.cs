@@ -540,6 +540,12 @@ internal sealed class DiskFile
     public string Folder => Path.LastIndexOf('\\') <= 2 ? Path.Substring(0, 3) : Path.Substring(0, Path.LastIndexOf('\\'));
     public long Allocated { get; set; }
     public long Length { get; set; }
+
+    /// <summary>When the file was last changed (UTC); null when unknown.</summary>
+    public DateTime? WrittenUtc { get; set; }
+
+    /// <summary>The file belongs to Windows itself (the page file, the hibernation file, a file in the Windows folder): not one to delete yourself.</summary>
+    public bool OfWindows => Ui.DiskText.OfWindows(Path);
 }
 
 /// <summary>The files of one extension.</summary>
@@ -653,6 +659,12 @@ internal sealed class DiskScan
     /// <summary>The closed folders the service has not given a size for (also one it measured in part and counted nothing in).</summary>
     public int ClosedWithoutSize => Closed.Count(c => !c.SizeKnown);
 
+    /// <summary>
+    /// The folders whose size is not all known: closed without a size, read in part, or measured in part
+    /// by the service (their size is at least what is shown). Zero only when every byte is accounted for.
+    /// </summary>
+    public int NotReadInFull => ClosedWithoutSize + PartialFolders + Closed.Count(c => c.SizeKnown && c.MeasuredInPart);
+
     /// <summary>The files the service counted in closed folders: counted, never read.</summary>
     public long CountedFiles => Root?.CountedFiles ?? 0;
 
@@ -720,7 +732,7 @@ internal sealed class DiskScan
             type.Allocated += entry.Allocated;
             // Below the smallest kept size no path is made: most files of a drive never reach the list.
             if (entry.Allocated < Largest.Floor) { return; }
-            Add(new DiskFile { Path = Join(folder, entry.Name), Allocated = entry.Allocated, Length = entry.Length });
+            Add(new DiskFile { Path = Join(folder, entry.Name), Allocated = entry.Allocated, Length = entry.Length, WrittenUtc = Written(entry.Written) });
         }
 
         public void Add(DiskFile file) => Largest.Add(file);
@@ -1034,6 +1046,14 @@ internal sealed class DiskScan
             _progress.Report(new DiskProgress { Files = Interlocked.Read(ref _files), Folders = Interlocked.Read(ref _folders), Allocated = Interlocked.Read(ref _bytes), Current = current });
         }
         finally { Interlocked.Exchange(ref _reporting, 0); }
+    }
+
+    /// <summary>A Windows file time (UTC) as a time; null when it is 0 or out of range.</summary>
+    internal static DateTime? Written(long fileTime)
+    {
+        if (fileTime <= 0) { return null; }
+        try { return DateTime.FromFileTimeUtc(fileTime); }
+        catch (ArgumentOutOfRangeException) { return null; }
     }
 
     internal static string Join(string folder, string name) => folder.EndsWith("\\", StringComparison.Ordinal) ? folder + name : folder + "\\" + name;

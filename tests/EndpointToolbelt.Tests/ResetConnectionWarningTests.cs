@@ -29,7 +29,8 @@ public class ResetConnectionWarningTests
         foreach (var pair in bodies)
         {
             var sentence = ConnectionNeeds.After(pair.Key);
-            Assert.EndsWith(" " + sentence, pair.Value);
+            Assert.EndsWith(sentence, pair.Value);
+            Assert.True(char.IsWhiteSpace(pair.Value[pair.Value.Length - sentence.Length - 1]), pair.Key + " starts its connection sentence after a space or a line");
             Assert.Contains("needs a connection", sentence);
             Assert.Contains("without one, ", sentence);
             Assert.EndsWith("until it is back.", sentence);

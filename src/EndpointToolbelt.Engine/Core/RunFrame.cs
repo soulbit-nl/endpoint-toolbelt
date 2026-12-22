@@ -213,6 +213,12 @@ public static class RunFrame
             RunContext.Field("changes", run.Changes.Count),
             RunContext.Field("restart", run.RestartRequired),
             RunContext.Field("info", info));
+        // The run's end in words, so a reader of the shared log, where runs can interleave, sees where
+        // each one stops and how it went; the marker line after it is for tools.
+        run.PersistentLog(string.Format(CultureInfo.InvariantCulture, "Run ended: {0}; {1}, {2}, {3}; exit code {4}.",
+            run.Action, TextFormat.Count(errors, "problem"), TextFormat.Count(warnings, "warning"),
+            run.Changes.Count == 0 ? "nothing changed" : TextFormat.Count(run.Changes.Count, "change") + " on this device", exitCode),
+            errors > 0 || exitCode == 1 ? LogSeverity.Error : warnings > 0 ? LogSeverity.Warning : LogSeverity.Info);
         run.PersistentLog(string.Format(CultureInfo.InvariantCulture,
             "EndpointToolbelt:SUMMARY exit={0} findings={1} errors={2} warnings={3} changes={4} restart={5} info={6} ids={7}",
             exitCode, run.Findings.Count, errors, warnings, run.Changes.Count, run.RestartRequired ? "yes" : "no", info ? "yes" : "no",

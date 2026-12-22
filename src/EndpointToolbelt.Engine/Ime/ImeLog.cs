@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using EndpointToolbelt.Platform;
@@ -42,8 +43,14 @@ public sealed class ImeAppRules
     /// <summary>The agent log files the detection rules read (wildcards).</summary>
     public IReadOnlyList<string> DetectionFiles { get; set; } = Array.Empty<string>();
 
-    /// <summary>The detection-script rules, in table order: Kind "script", "begin", "bitness", "exit" or "output".</summary>
+    /// <summary>The detection-script rules, in table order: Kind "refusal" (with its reason in Error), "script", "begin", "bitness", "exit", "output" or "error".</summary>
     public IReadOnlyList<ImeCheckInRule> DetectionRules { get; set; } = Array.Empty<ImeCheckInRule>();
+
+    /// <summary>The app log files that say which script of an app was saved for the next run (wildcards).</summary>
+    public IReadOnlyList<string> ScriptKindFiles { get; set; } = Array.Empty<string>();
+
+    /// <summary>The rules for those lines: Kind "requirement" or "detection", groups app and rev.</summary>
+    public IReadOnlyList<ImeCheckInRule> ScriptKindRules { get; set; } = Array.Empty<ImeCheckInRule>();
 
     /// <summary>The IME logs that hold its Win32 app check-ins with their policy lists (wildcards).</summary>
     public IReadOnlyList<string> AssignmentFiles { get; set; } = Array.Empty<string>();
@@ -74,8 +81,77 @@ public sealed class ImeDetectionRun
     /// <summary>The script wrote something: more than a line break (two characters); null when unknown.</summary>
     public bool? Output => OutputLength is int length ? length > 2 : null;
 
-    /// <summary>The run says "not there": a non-zero exit code or no output (Intune needs both exit 0 and output).</summary>
-    public bool NotPresent => (ExitCode is int code && code != 0) || Output == false;
+    /// <summary>The characters the script wrote to standard error; null when the log has none.</summary>
+    public int? ErrorLength { get; set; }
+
+    /// <summary>The script wrote an error: more than a line break (two characters); null when unknown.</summary>
+    public bool? Error => ErrorLength is int length ? length > 2 : null;
+
+    /// <summary>
+    /// Why Windows PowerShell refused to run the script, from its error: "unsigned" (the script is not
+    /// signed and a policy allows only signed scripts), "disabled" (running scripts is disabled),
+    /// "language" (the script ran in ConstrainedLanguage mode) or "policy"
+    /// (another security refusal); "" when it was not refused. Only the reason, never the text.
+    /// </summary>
+    public string Refusal { get; set; } = "";
+
+    /// <summary>The script never ran: PowerShell refused it, so its exit code says nothing about the app.</summary>
+    public bool Refused => !string.IsNullOrEmpty(Refusal);
+
+    /// <summary>
+    /// The run says "not there": a non-zero exit code or no output (Intune needs both exit 0 and
+    /// output). A refused run says nothing about the app, though Intune counts it as not detected.
+    /// </summary>
+    public bool NotPresent => !Refused && !MayBeRequirement && ((ExitCode is int code && code != 0) || Output == false);
+
+    public const string DetectionKind = "detection";
+    public const string RequirementKind = "requirement";
+
+    /// <summary>
+    /// Which script ran from the file: "detection" or "requirement" when the IME's app log says so
+    /// (it saves the script before each run), '' when the app log no longer covers the run.
+    /// </summary>
+    public string Kind { get; set; } = "";
+
+    /// <summary>
+    /// The app also has a requirement script, which the IME runs from the same file name, and the logs
+    /// no longer say which of the two this run was: its exit code says nothing about the app being there.
+    /// </summary>
+    public bool MayBeRequirement { get; set; }
+
+    /// <summary>
+    /// "machine" or "user": the session the IME launched the script in, from the app log's line after its
+    /// save; "" when the app log does not cover the run. A script in the user's session runs with the
+    /// signed-in user's credentials and under the user's execution policy.
+    /// </summary>
+    public string Session { get; set; } = "";
+
+    /// <summary>The run's time was not the one in the agent log: written in the user's own time zone, or out of order.</summary>
+    public bool ClockShifted { get; set; }
+
+    /// <summary>The time of the agent log's line before the run's boundary (its process start), the earliest it can have run.</summary>
+    internal DateTime? Before { get; set; }
+}
+
+/// <summary>The newest detection-script run per app (the dictionary) and the newest requirement-script run per app the app log names.</summary>
+public sealed class ImeScriptRuns : Dictionary<string, ImeDetectionRun>
+{
+    public ImeScriptRuns() : base(StringComparer.Ordinal) { }
+
+    /// <summary>The newest run per app that the app log names as its requirement script.</summary>
+    public Dictionary<string, ImeDetectionRun> Requirement { get; } = new(StringComparer.Ordinal);
+}
+
+/// <summary>One line of the IME's app log that saves an app's script for the next run.</summary>
+internal sealed class ImeScriptSave
+{
+    public string AppId { get; set; }
+    public int Revision { get; set; }
+    public DateTime Utc { get; set; }
+    public bool Requirement { get; set; }
+
+    /// <summary>"machine" or "user": the session the IME launched the script in; "" when the app log does not say.</summary>
+    public string Session { get; set; } = "";
 }
 
 /// <summary>The newest attempt of one app, from the IME's app log.</summary>
@@ -170,12 +246,14 @@ public static class ImeLog
             var rules = table.AppWorkload.Select(r => new ImeAppRule { Id = r.Id ?? "", Phase = r.Phase ?? "", Result = r.Result ?? "", Regex = new Regex(r.Pattern ?? "", options, TimeSpan.FromSeconds(2)) }).ToList();
             if (rules.Count == 0) { throw new InvalidOperationException("the IME log pattern table has no app rules"); }
             var checkIn = table.CheckIn.Select(r => new ImeCheckInRule { Id = r.Id ?? "", Kind = r.Kind ?? "", Error = r.Error ?? "", Regex = new Regex(r.Pattern ?? "", options, TimeSpan.FromSeconds(2)) }).ToList();
-            var detection = (table.Detection ?? new List<ImeLogRule>()).Select(r => new ImeCheckInRule { Id = r.Id ?? "", Kind = r.Kind ?? "", Regex = new Regex(r.Pattern ?? "", options, TimeSpan.FromSeconds(2)) }).ToList();
+            var detection = (table.Detection ?? new List<ImeLogRule>()).Select(r => new ImeCheckInRule { Id = r.Id ?? "", Kind = r.Kind ?? "", Error = r.Error ?? "", Regex = new Regex(r.Pattern ?? "", options, TimeSpan.FromSeconds(2)) }).ToList();
+            var scriptKind = (table.ScriptKind ?? new List<ImeLogRule>()).Select(r => new ImeCheckInRule { Id = r.Id ?? "", Kind = r.Kind ?? "", Regex = new Regex(r.Pattern ?? "", options, TimeSpan.FromSeconds(2)) }).ToList();
             var assignment = (table.Assignment ?? new List<ImeLogRule>()).Select(r => new ImeCheckInRule { Id = r.Id ?? "", Kind = r.Kind ?? "", Regex = new Regex(r.Pattern ?? "", options, TimeSpan.FromSeconds(2)) }).ToList();
             _cached = new ImeAppRules
             {
                 Version = table.Version, AppWorkloadFiles = table.AppWorkloadFiles, AppRules = rules, CheckInRuleCount = table.CheckIn.Count, CheckInFiles = table.CheckInFiles, CheckInRules = checkIn,
                 DetectionFiles = table.DetectionFiles ?? new List<string>(), DetectionRules = detection,
+                ScriptKindFiles = table.ScriptKindFiles ?? new List<string>(), ScriptKindRules = scriptKind,
                 AssignmentFiles = table.AssignmentFiles ?? new List<string>(), AssignmentRules = assignment,
             };
             _cachedPath = patternFile;
@@ -360,12 +438,15 @@ public static class ImeLog
     /// The newest detection-script run per app ID from the IME's agent log (and its rotated
     /// files): when, 32-bit or 64-bit, the exit code and how much output. A run is tied to its app by
     /// the script's file name (DetectionScripts\&lt;app&gt;_&lt;revision&gt;.ps1) and its lines by
-    /// the thread that wrote them. Only apps in <paramref name="appIds"/> are kept; nothing else of
-    /// the log is kept.
+    /// the thread that wrote them. The IME runs an app's requirement script from the same file name:
+    /// its app log says which script it saved before each run, and where that covers a run the run is
+    /// known as a detection or a requirement run (the requirement runs are in
+    /// <see cref="ImeScriptRuns.Requirement"/>). Only apps in <paramref name="appIds"/> are kept;
+    /// nothing else of the logs is kept.
     /// </summary>
-    public static Dictionary<string, ImeDetectionRun> DetectionRuns(RunContext run, IEnumerable<string> appIds, int days = 7, int maxSeconds = 10)
+    public static ImeScriptRuns DetectionRuns(RunContext run, IEnumerable<string> appIds, int days = 7, int maxSeconds = 10)
     {
-        var result = new Dictionary<string, ImeDetectionRun>(StringComparer.Ordinal);
+        var result = new ImeScriptRuns();
         var wanted = new HashSet<string>((appIds ?? Enumerable.Empty<string>()).Where(i => !string.IsNullOrEmpty(i)).Select(i => i.ToLowerInvariant()), StringComparer.Ordinal);
         if (wanted.Count == 0) { return result; }
         var started = run.Services.Clock.Elapsed;
@@ -378,18 +459,119 @@ public static class ImeLog
         var records = new List<CmTraceRecord>();
         foreach (var filter in table.DetectionFiles)
         {
+            // Kept in the order the agent wrote them (oldest file first): its user-session runs write
+            // another clock than its own, so only the file order is the order the runs happened in.
             var read = CmTraceReader.Read(run.Services.ImePaths.LogsFolder, filter, Elapsed, 3, 4L * 1024 * 1024, maxSeconds, notBefore);
             records.AddRange(read.Records);
         }
-        return DetectionRuns(records.OrderBy(r => r.Utc), table.DetectionRules, wanted, () => Elapsed().TotalSeconds >= maxSeconds);
+        var saves = ScriptSaves(run.Services.ImePaths.LogsFolder, table, notBefore, Elapsed, maxSeconds);
+        return DetectionRuns(records, table.DetectionRules, wanted, () => Elapsed().TotalSeconds >= maxSeconds, saves, run.Services.Clock.UtcNow);
     }
 
-    /// <summary>The detection runs of the records, oldest first (separate so it can be tested without files).</summary>
-    internal static Dictionary<string, ImeDetectionRun> DetectionRuns(IEnumerable<CmTraceRecord> records, IReadOnlyList<ImeCheckInRule> rules, ISet<string> wanted, Func<bool> outOfTime = null)
+    /// <summary>The text every script-file line of the app log holds, so the app log is filtered by line before it is parsed.</summary>
+    internal const string ScriptFileMarker = "script file";
+
+    /// <summary>The text of the app log's line that names the session a script is launched in.</summary>
+    internal const string SessionMarker = "executor in";
+
+    /// <summary>
+    /// The app log's lines that say which script of an app it saved for the next run (a detection or a
+    /// requirement script, both under DetectionScripts\&lt;app&gt;_&lt;revision&gt;.ps1), oldest first.
+    /// Only lines with the marker are parsed: the app log holds policy lists of several MB.
+    /// </summary>
+    internal static List<ImeScriptSave> ScriptSaves(string logsFolder, ImeAppRules table, DateTime notBeforeUtc, Func<TimeSpan> elapsed, int maxSeconds)
     {
-        var result = new Dictionary<string, ImeDetectionRun>(StringComparer.Ordinal);
+        var saves = new List<ImeScriptSave>();
+        if (table.ScriptKindRules.Count == 0) { return saves; }
+        var records = new List<CmTraceRecord>();
+        foreach (var filter in table.ScriptKindFiles)
+        {
+            FileInfo[] files;
+            try
+            {
+                files = new DirectoryInfo(logsFolder).GetFiles(filter)
+                    .Where(f => (f.Attributes & FileAttributes.ReparsePoint) == 0 && f.LastWriteTimeUtc >= notBeforeUtc)
+                    .OrderByDescending(f => f.LastWriteTimeUtc).Take(3).Reverse().ToArray();
+            }
+            catch (Exception) { continue; }
+            foreach (var file in files)
+            {
+                if (elapsed().TotalSeconds >= maxSeconds) { break; }
+                var lines = new List<string>();
+                try
+                {
+                    lines.AddRange(SafeFileReader.FindLines(file.FullName, ScriptFileMarker, 16L * 1024 * 1024, 4000));
+                    lines.AddRange(SafeFileReader.FindLines(file.FullName, SessionMarker, 16L * 1024 * 1024, 4000));
+                }
+                catch (Exception) { continue; }
+                foreach (var line in lines)
+                {
+                    try { records.AddRange(CmTraceReader.ParseText(line, notBeforeUtc, file.Name, elapsed, maxSeconds)); }
+                    catch (Exception) { }
+                }
+            }
+        }
+        return ScriptSaves(records, table.ScriptKindRules);
+    }
+
+    /// <summary>The script saves in the records (separate so it can be tested without files).</summary>
+    internal static List<ImeScriptSave> ScriptSaves(IEnumerable<CmTraceRecord> records, IReadOnlyList<ImeCheckInRule> rules)
+    {
+        var saves = new List<ImeScriptSave>();
+        // The app log writes the device's own clock throughout: its time order is the order of its lines.
+        // A stable sort keeps a save before the session line written in the same tick.
+        var ordered = (records ?? Enumerable.Empty<CmTraceRecord>()).Select((r, i) => (Record: r, Index: i))
+            .OrderBy(x => x.Record.Utc).ThenBy(x => IsSessionLine(x.Record) ? 1 : 0).ThenBy(x => x.Index).Select(x => x.Record);
+        foreach (var record in ordered)
+        {
+            foreach (var rule in rules)
+            {
+                Match m;
+                try { m = rule.Regex.Match(record.Message ?? ""); }
+                catch (RegexMatchTimeoutException) { continue; }
+                if (!m.Success) { continue; }
+                if (rule.Kind == "session")
+                {
+                    // The session belongs to the save just before it, written moments earlier; never to an older one.
+                    var last = saves.Count > 0 ? saves[saves.Count - 1] : null;
+                    if (last != null && last.Session.Length == 0 && record.Utc - last.Utc >= TimeSpan.Zero && record.Utc - last.Utc <= SameClock)
+                        last.Session = Group(m, "session").ToLowerInvariant();
+                    break;
+                }
+                if (!int.TryParse(Group(m, "rev"), NumberStyles.None, CultureInfo.InvariantCulture, out var revision)) { break; }
+                saves.Add(new ImeScriptSave { AppId = Group(m, "app").ToLowerInvariant(), Revision = revision, Utc = record.Utc, Requirement = rule.Kind == "requirement" });
+                break;
+            }
+        }
+        return saves;
+    }
+
+    private static bool IsSessionLine(CmTraceRecord record)
+        => (record.Message ?? "").IndexOf(SessionMarker, StringComparison.OrdinalIgnoreCase) >= 0
+            && (record.Message ?? "").IndexOf(ScriptFileMarker, StringComparison.OrdinalIgnoreCase) < 0;
+
+    /// <summary>A save and the agent's run of that file are this close when both write the same clock.</summary>
+    internal static readonly TimeSpan SameClock = TimeSpan.FromMinutes(2);
+
+    /// <summary>How far a run's first line may read before its save: the two logs round their times differently.</summary>
+    internal static readonly TimeSpan SaveLead = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// The detection runs of the records in the order the agent wrote them (separate so it can be
+    /// tested without files). With the app log's <paramref name="saves"/>, each run of a file is
+    /// matched to the save before it, newest first, and is then known as a detection or a requirement
+    /// run; a run of the user's session, written in the user's own time zone, gets the save's time.
+    /// </summary>
+    internal static ImeScriptRuns DetectionRuns(IEnumerable<CmTraceRecord> records, IReadOnlyList<ImeCheckInRule> rules, ISet<string> wanted, Func<bool> outOfTime = null,
+        IReadOnlyList<ImeScriptSave> saves = null, DateTime? nowUtc = null)
+    {
+        var runs = new List<ImeDetectionRun>();
         var current = new Dictionary<string, ImeDetectionRun>(StringComparer.Ordinal);
         var bitness = new Dictionary<string, bool>(StringComparer.Ordinal);
+        DateTime? previous = null;
+        // The time of the line before the newest run boundary: written before the run's own process started,
+        // so in the clock of the run before it, not in a user session's own.
+        DateTime? boundary = null;
         foreach (var record in records)
         {
             if (outOfTime != null && outOfTime()) { break; }
@@ -404,21 +586,27 @@ public static class ImeLog
                 {
                     case "script":
                         var id = Group(m, "app").ToLowerInvariant();
-                        if (!wanted.Contains(id)) { current.Remove(key); break; }
-                        var detection = new ImeDetectionRun
-                        {
-                            AppId = id,
-                            Revision = int.TryParse(Group(m, "rev"), NumberStyles.None, CultureInfo.InvariantCulture, out var rev) ? rev : -1,
-                            Utc = record.Utc,
-                        };
+                        var revision = int.TryParse(Group(m, "rev"), NumberStyles.None, CultureInfo.InvariantCulture, out var rev) ? rev : -1;
+                        // The IME names the script again within the same run (the file it prepares, its
+                        // error text): that continues the open run instead of starting an empty one.
+                        if (current.TryGetValue(key, out var same) && same.AppId == id && same.Revision == revision) { break; }
+                        // Every app's run is followed, so the runs around a wanted one show its clock.
+                        var detection = new ImeDetectionRun { AppId = id, Revision = revision, Utc = record.Utc, Before = boundary ?? previous };
                         // The bitness line can come just before the script's command line.
                         if (bitness.TryGetValue(key, out var wow)) { detection.Ran32Bit = wow; bitness.Remove(key); }
                         current[key] = detection;
-                        result[id] = detection;
+                        runs.Add(detection);
                         break;
                     case "begin":
+                        boundary = previous;
                         current.Remove(key);
                         bitness.Remove(key);
+                        if (record.Thread == 0)
+                        {
+                            // A record whose thread attribute was lost (two writers at once): end every open run of its file.
+                            var suffix = "|" + record.Source;
+                            foreach (var stale in current.Keys.Where(k => k.EndsWith(suffix, StringComparison.Ordinal)).ToList()) { current.Remove(stale); bitness.Remove(stale); }
+                        }
                         break;
                     case "bitness":
                         var is32 = string.Equals(Group(m, "wow"), "True", StringComparison.OrdinalIgnoreCase);
@@ -431,11 +619,171 @@ public static class ImeLog
                     case "output":
                         if (current.TryGetValue(key, out var wrote) && int.TryParse(Group(m, "length"), NumberStyles.None, CultureInfo.InvariantCulture, out var length)) { wrote.OutputLength = length; }
                         break;
+                    case "error":
+                        if (current.TryGetValue(key, out var erred) && int.TryParse(Group(m, "length"), NumberStyles.None, CultureInfo.InvariantCulture, out var errorLength)) { erred.ErrorLength = errorLength; }
+                        break;
+                    case "refusal":
+                        // The first reason of a run stands: its error text names it before the IME repeats the text.
+                        // Only a run that failed: a script that ran and exited 0 was not refused.
+                        if (current.TryGetValue(key, out var refused) && !refused.Refused && refused.ExitCode is int failed && failed != 0) { refused.Refusal = rule.Error ?? ""; }
+                        break;
                 }
                 break;
             }
+            previous = record.Utc;
+        }
+        var shift = MatchSaves(runs, saves, nowUtc);
+        PlaceUnmatched(runs, shift, nowUtc);
+        // A file the app log saved as a requirement script holds one: a run of it the app log does not name may be that script's.
+        var hasRequirement = new HashSet<string>(
+            (saves ?? Array.Empty<ImeScriptSave>()).Where(s => s.Requirement).Select(s => FileKey(s.AppId, s.Revision))
+                .Concat(runs.Where(r => r.Kind == ImeDetectionRun.RequirementKind).Select(r => FileKey(r.AppId, r.Revision))),
+            StringComparer.Ordinal);
+        foreach (var r in runs.Where(r => r.Kind.Length == 0 && hasRequirement.Contains(FileKey(r.AppId, r.Revision)))) { r.MayBeRequirement = true; }
+        var result = new ImeScriptRuns();
+        foreach (var r in runs)
+        {
+            if (!wanted.Contains(r.AppId)) { continue; }
+            // The newest run in the agent's own order; a requirement run never stands for the detection script.
+            // The app log's pairs are always a file's newest runs, so an unnamed run never comes after a named one of its file.
+            if (r.Kind == ImeDetectionRun.RequirementKind) { result.Requirement[r.AppId] = r; }
+            else { result[r.AppId] = r; }
         }
         return result;
+    }
+
+    /// <summary>
+    /// Pairs the runs of each script file with the app log's saves of that file, newest first, and
+    /// stops at the first pair whose times do not agree: the app log is kept for minutes where the
+    /// agent log is kept for a day, so only its newest runs have a save. A pair agrees when both
+    /// write the same clock (within <see cref="SameClock"/>) or the run is a whole number of quarter
+    /// hours off, at most 14 hours (the user's own time zone in a user-session run), and the save
+    /// comes before the run. The newest saves of a file that come after its newest run in every clock
+    /// that fits have no run in the agent log yet and are passed over. A pair in another clock is taken
+    /// only for a run whose own time is out of the agent's order (ahead of a later run or of now, or
+    /// behind an earlier run), so a run that reads right is never moved to a save an hour away.
+    /// Returns that offset of the newest such pair, or zero.
+    /// </summary>
+    private static TimeSpan MatchSaves(List<ImeDetectionRun> runs, IReadOnlyList<ImeScriptSave> saves, DateTime? nowUtc)
+    {
+        var shift = TimeSpan.Zero;
+        DateTime? shiftAt = null;
+        if (saves == null || saves.Count == 0) { return shift; }
+        var quarter = TimeSpan.FromMinutes(15).Ticks;
+        // Out of order in the agent's own times, before any run is moved.
+        var ahead = new HashSet<ImeDetectionRun>();
+        var behind = new HashSet<ImeDetectionRun>();
+        DateTime? later = nowUtc;
+        for (var i = runs.Count - 1; i >= 0; i--)
+        {
+            if (later is DateTime l && runs[i].Utc > l + SameClock) { ahead.Add(runs[i]); }
+            later = later is DateTime m && m < runs[i].Utc ? m : runs[i].Utc;
+        }
+        DateTime? earlier = null;
+        foreach (var run in runs)
+        {
+            if (earlier is DateTime e && run.Utc < e - SameClock) { behind.Add(run); }
+            earlier = earlier is DateTime m && m > run.Utc ? m : run.Utc;
+        }
+        foreach (var file in runs.GroupBy(r => FileKey(r.AppId, r.Revision), StringComparer.Ordinal))
+        {
+            var ofFile = file.ToList();
+            var savesOfFile = saves.Where(s => FileKey(s.AppId, s.Revision) == file.Key).ToList();
+            var paired = false;
+            for (int i = ofFile.Count - 1, j = savesOfFile.Count - 1; i >= 0 && j >= 0; i--, j--)
+            {
+                var run = ofFile[i];
+                var save = savesOfFile[j];
+                var delta = run.Utc - save.Utc;
+                var off = TimeSpan.FromTicks((long)Math.Round(delta.Ticks / (double)quarter, MidpointRounding.AwayFromZero) * quarter);
+                // The save is written just before the run: a run that starts before its save is another run's.
+                var sameClock = delta >= -SaveLead && delta <= SameClock;
+                var shifted = off != TimeSpan.Zero && off.Duration() <= TimeSpan.FromHours(14) && delta - off >= -SaveLead && delta - off <= SameClock
+                    && (off > TimeSpan.Zero ? ahead.Contains(run) : behind.Contains(run));
+                // A newest save that only fits in another clock while the save before it fits this run in its own
+                // clock: the newest save's run is not written yet, and a pair in the run's own clock always wins.
+                if (!sameClock && shifted && !paired && j > 0 && run.Utc - savesOfFile[j - 1].Utc >= -SaveLead && run.Utc - savesOfFile[j - 1].Utc <= SameClock) { i++; continue; }
+                if (!sameClock && !shifted)
+                {
+                    // A newest save after the newest run, in no clock that fits: the agent has not run it yet
+                    // (or not written it). Only such saves at the end are passed over; any other mismatch stops.
+                    if (!paired && delta < -SaveLead) { i++; continue; }
+                    break;
+                }
+                paired = true;
+                run.Kind = save.Requirement ? ImeDetectionRun.RequirementKind : ImeDetectionRun.DetectionKind;
+                run.Session = save.Session;
+                if (!sameClock)
+                {
+                    run.Utc -= off;
+                    run.ClockShifted = true;
+                    if (shiftAt == null || save.Utc > shiftAt) { shift = off; shiftAt = save.Utc; }
+                }
+            }
+        }
+        return shift;
+    }
+
+    private static string FileKey(string appId, int revision) => appId + "_" + revision.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// A run the app log does not cover keeps its own time, unless that time cannot be right: the
+    /// agent writes its runs in order, so a run that starts after the next run (or, for the newest,
+    /// after now) was written in another clock. It gets the offset a matched user-session run showed
+    /// when that puts it in order, else the time of the line before it, the earliest it can have run.
+    /// </summary>
+    private static void PlaceUnmatched(List<ImeDetectionRun> runs, TimeSpan shift, DateTime? nowUtc)
+    {
+        // A paired run behind its save shows a clock behind the device's: the runs ahead of their next are then the device's own.
+        if (shift < TimeSpan.Zero) { PlaceBehind(runs, shift, nowUtc); return; }
+        // Newest first. A run after the next run starts a block: it and the unplaced runs before it that
+        // are after that next run too (a user session writes several runs in its own clock). The block
+        // moves as a whole, so no run of it is checked against another run of the same wrong clock.
+        for (var i = runs.Count - 1; i >= 0; i--)
+        {
+            var run = runs[i];
+            if (run.ClockShifted || run.Kind.Length > 0) { continue; }
+            var next = i + 1 < runs.Count ? runs[i + 1].Utc : nowUtc;
+            if (next is not DateTime n || run.Utc <= n + SameClock) { continue; }
+            var first = i;
+            while (first > 0 && !runs[first - 1].ClockShifted && runs[first - 1].Kind.Length == 0 && runs[first - 1].Utc > n + SameClock) { first--; }
+            var prior = first > 0 ? runs[first - 1].Utc : (DateTime?)null;
+            var block = runs.GetRange(first, i - first + 1);
+            if (shift > TimeSpan.Zero && block.All(r => r.Utc - shift <= n + SameClock && (prior == null || r.Utc - shift >= prior - SameClock)))
+            {
+                foreach (var r in block) { r.Utc -= shift; r.ClockShifted = true; }
+            }
+            else if (runs[first].Before is DateTime before && before <= n + SameClock && block.All(r => before <= r.Utc))
+            {
+                // The line before the block's first boundary was written before the session's process started.
+                foreach (var r in block) { r.Utc = before; r.ClockShifted = true; }
+            }
+            i = first;
+        }
+    }
+
+    /// <summary>The runs of a user session whose clock is behind the device's, as a paired run showed: moved forward by that offset when it puts them in order.</summary>
+    private static void PlaceBehind(List<ImeDetectionRun> runs, TimeSpan shift, DateTime? nowUtc)
+    {
+        // A time zone west of the device's clock writes the user-session runs behind: oldest first. A run
+        // before the run ahead of it starts a block, with the unplaced runs after it that are before that
+        // run too, and the block moves as a whole.
+        for (var i = 1; i < runs.Count; i++)
+        {
+            var run = runs[i];
+            if (run.ClockShifted || run.Kind.Length > 0) { continue; }
+            var prior = runs[i - 1].Utc;
+            if (run.Utc >= prior - SameClock) { continue; }
+            var last = i;
+            while (last + 1 < runs.Count && !runs[last + 1].ClockShifted && runs[last + 1].Kind.Length == 0 && runs[last + 1].Utc < prior - SameClock) { last++; }
+            var next = last + 1 < runs.Count ? runs[last + 1].Utc : nowUtc;
+            var block = runs.GetRange(i, last - i + 1);
+            if (block.All(r => r.Utc - shift >= prior - SameClock && (next == null || r.Utc - shift <= next + SameClock)))
+            {
+                foreach (var r in block) { r.Utc -= shift; r.ClockShifted = true; }
+            }
+            i = last;
+        }
     }
 
     /// <summary>

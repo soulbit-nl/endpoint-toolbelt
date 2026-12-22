@@ -6,8 +6,8 @@ using System.Linq;
 namespace EndpointToolbelt.App.Core;
 
 /// <summary>
-/// The six groups of the tools in "For IT"; each tool is in exactly one. At most five tools a group, so
-/// every group fits the default window with its status shown and has room for new tools.
+/// The seven groups of the tools in "For IT"; each tool is in exactly one. Every group's list fits the
+/// default window with a status and its next step below it; a layout test keeps it so.
 /// </summary>
 public enum ToolGroup
 {
@@ -17,6 +17,7 @@ public enum ToolGroup
     Windows,
     Defender,
     NetworkStorage,
+    Logs,
 }
 
 /// <summary>One tool of "For IT": the button it has in the window, its texts and what a search finds it by.</summary>
@@ -43,6 +44,18 @@ public sealed class ToolInfo
     /// <see cref="ToolCatalog.ItOnlyNote"/>: the other tools are also self-service on Choose a problem.
     /// </summary>
     public string Line => ToolCatalog.ForItOnly(this) ? _line + " " + ToolCatalog.ItOnlyNote : _line;
+
+    /// <summary>What the tool does, without the sentence about IT support: the line on a row, which marks an IT tool beside its name.</summary>
+    public string PlainLine => _line;
+
+    private string _rowLine;
+
+    /// <summary>The line on the tool's row in For IT support: shorter than the detail page's where several tools do the same; <see cref="PlainLine"/> when not set.</summary>
+    public string RowLine
+    {
+        get => _rowLine ?? _line;
+        internal set => _rowLine = value;
+    }
 
     /// <summary>
     /// The text of the tool's button, on its detail page and on its row: the action it
@@ -87,7 +100,7 @@ public sealed class ToolInfo
     /// <summary>One of the two heavy tools (Full IME reset, Repair Windows Update): its buttons carry the red outline.</summary>
     public bool Heavy { get; internal set; }
 
-    /// <summary>The tool opens something and leaves no run (Open IME logs).</summary>
+    /// <summary>The tool opens something and leaves no run (the log viewer).</summary>
     public bool OpensOnly => !Action.HasValue && CheckName.Length == 0;
 
     /// <summary>The tool opens a page of its own where the user chooses before anything runs (Bring my window back); its button says Open.</summary>
@@ -144,7 +157,7 @@ public static class ToolCatalog
     public const string ItOnlyNote = "Use it when IT support asks.";
 
     /// <summary>The intro of For IT support: every tool is here; the ones for IT support only say so on their line.</summary>
-    public const string ItIntro = "Every tool in one place. Some are for IT support only; those say so.";
+    public const string ItIntro = "Every tool in one place. The ones marked IT are for when IT support asks.";
 
     /// <summary>
     /// A tool no problem page offers: not among the paths' tools, not the tool of the window page, the network
@@ -165,83 +178,84 @@ public static class ToolCatalog
     {
         // The app path's Retry, pressed at once. It cannot be switched off: its action is no tool of
         // ToolPolicy, so the policy value never names it.
-        new ToolInfo(RetryTool.Button, ToolGroup.Apps, "Retry work apps and settings", "Tries every failed work app again and asks Intune for all settings again.",
+        new ToolInfo(RetryTool.Button, ToolGroup.Apps, "Retry work apps and settings", "Tries every failed work app again, also a removal your IT support assigned, and asks Intune for all settings again.",
             "retry", "sync", "IME", "apps", "policies", "settings", "Company Portal")
-            { Action = ToolbeltAction.RetryAppsAndPolicies, ButtonText = "Retry apps and settings", Changes = "Restarts the IME, clears its retry timers and syncs. Installed apps stay." },
-        new ToolInfo("ClearCacheButton", ToolGroup.Apps, "Clear downloaded app content", "Removes app content the Intune Management Extension unpacked, so it downloads it again.",
+            { Action = ToolbeltAction.RetryAppsAndPolicies, ButtonText = "Retry apps and settings", Changes = "Restarts the app installer (IME) and clears its waiting times." },
+        new ToolInfo("ClearCacheButton", ToolGroup.Apps, "Clear downloaded app content", "Removes app content that installs left behind on this PC. Installed apps stay.",
             "IMECache", "cache", "download", "content", "app")
-            { Action = ToolbeltAction.ClearAppCache, ButtonText = "Clear app content", Changes = "Removes downloaded app content; apps download it again when they next install." },
-        new ToolInfo("LogsButton", ToolGroup.Apps, "Open IME logs", "Opens the folder with the Intune Management Extension's logs.",
-            "IME", "logs", "AppWorkload", "IntuneManagementExtension")
-            { PolicyName = ToolPolicy.OpenImeLogs },
-        new ToolInfo("FullResetButton", ToolGroup.Apps, "Full IME reset", "Resets the Intune Management Extension so it checks every app again.",
+            { Action = ToolbeltAction.ClearAppCache, ButtonText = "Clear app content", Time = "A few minutes.", Changes = "Folders in use are left alone; an app downloads its content again when it next installs." },
+        new ToolInfo("FullResetButton", ToolGroup.Apps, "Full IME reset", "Starts the Intune Management Extension (IME), which installs work apps, from scratch: it checks every app again.",
             "IME", "reset", "apps", "Win32")
             { Action = ToolbeltAction.FullReset, ButtonText = "Start full reset", Heavy = true, Time = "Several minutes.", Changes = "Removes all Intune app state on this device; every app is detected again. Asks before it closes Company Portal (never by force).", HealthRow = HealthView.AppInstaller },
-        new ToolInfo("PortalButton", ToolGroup.Apps, "Reset Company Portal data", "Clears the Company Portal app's local data, as Reset in its app settings does.",
+        new ToolInfo("PortalButton", ToolGroup.Apps, "Reset Company Portal data", "Clears the Company Portal app's data, as Reset in its app settings does. You sign in to it again.",
             "Company Portal", "portal", "store", "reset")
-            { CheckName = "Reset Company Portal data", ButtonText = "Reset Company Portal", PolicyName = ToolPolicy.ResetCompanyPortal, Changes = "Asks before it closes Company Portal (never by force), clears its data and signs you out of it. Installed apps stay." },
-        new ToolInfo("RefreshSignInButton", ToolGroup.SignIn, "Refresh work account sign-in", "Renews your work account sign-in now.",
+            { CheckName = "Reset Company Portal data", ButtonText = "Reset Company Portal", PolicyName = ToolPolicy.ResetCompanyPortal, Time = "About a minute.", Changes = "Asks before it closes Company Portal (never by force). Installed apps stay." },
+        new ToolInfo("RefreshSignInButton", ToolGroup.SignIn, "Refresh work account sign-in", "Renews your work account sign-in now. Start with this one.",
             "sign-in", "PRT", "token", "Entra", "account", "login")
-            { CheckName = "Refresh work account sign-in", ButtonText = "Refresh sign-in", PolicyName = ToolPolicy.RefreshSignIn, Changes = "Renews your work account sign-in; nothing is removed.", HealthRow = HealthView.WorkAccount },
-        new ToolInfo("ResetSignInButton", ToolGroup.SignIn, "Reset sign-in cache", "Removes the cached sign-in of your Microsoft 365 apps. Close them first.",
+            { CheckName = "Refresh work account sign-in", ButtonText = "Refresh sign-in", PolicyName = ToolPolicy.RefreshSignIn, Time = "Less than a minute.", Changes = "Renews the sign-in only: nothing is removed and no app is closed.", HealthRow = HealthView.WorkAccount },
+        new ToolInfo("ResetSignInButton", ToolGroup.SignIn, "Reset sign-in cache", "Only when Refresh did not help: removes the cached sign-in of your Microsoft 365 apps. Afterwards, sign out of Windows and sign in again.",
             "sign-in", "Office", "Outlook", "Microsoft 365", "token", "login", "password")
-            { CheckName = "Reset sign-in cache", PolicyName = ToolPolicy.ResetSignInCache, Changes = "Asks before it closes open Microsoft 365 apps (they get up to 20 seconds); removes your cached work account sign-in.", HealthRow = HealthView.WorkAccount },
-        new ToolInfo("TeamsCacheButton", ToolGroup.Microsoft365, "Clear Teams cache", "Closes Teams and clears its cache in your profile.",
+            { CheckName = "Reset sign-in cache", PolicyName = ToolPolicy.ResetSignInCache, Time = "About a minute.", Changes = "Asks before it closes open Microsoft 365 apps. If one stays open after 20 seconds nothing is changed; no app is closed by force. You may have to confirm your sign-in (MFA) again.", HealthRow = HealthView.WorkAccount },
+        new ToolInfo("TeamsCacheButton", ToolGroup.Microsoft365, "Clear Teams cache", "Clears what the new Teams keeps on this PC. Teams asks to close first.",
             "Teams", "cache", "Microsoft 365", "sign-in")
-            { CheckName = "Clear Teams cache", PolicyName = ToolPolicy.ClearTeamsCache, Changes = "Closes Teams and clears its cache in your profile. Chats and files stay in Microsoft 365." },
+            { CheckName = "Clear Teams cache", PolicyName = ToolPolicy.ClearTeamsCache, RowLine = "Clears what new Teams keeps on this PC.", Time = "About a minute.", Changes = "Asks before Teams closes; a call or meeting ends then. Chats and files stay in Microsoft 365." },
         // Offered only when the Office desktop app is installed; they run as the user, in the app.
         SafeModeTool(OfficeApp.Word, "Word"),
         SafeModeTool(OfficeApp.Excel, "Excel"),
         SafeModeTool(OfficeApp.Outlook, "Outlook", "mail", "classic"),
         SafeModeTool(OfficeApp.PowerPoint, "PowerPoint", "slides", "presentation"),
-        new ToolInfo("UpdateDefenderButton", ToolGroup.Defender, "Update Defender definitions", "Gets Microsoft Defender's latest security intelligence now.",
+        new ToolInfo("UpdateDefenderButton", ToolGroup.Defender, "Update Defender definitions", "Gets the latest virus definitions for Microsoft Defender now.",
             "Defender", "antivirus", "security", "signatures", "virus")
-            { Action = ToolbeltAction.UpdateDefender, ButtonText = "Update definitions", Time = "A few minutes.", Changes = "Updates Microsoft Defender's security intelligence.", HealthRow = HealthChecks.Defender },
+            { Action = ToolbeltAction.UpdateDefender, ButtonText = "Update definitions", Time = "A few minutes.", Changes = "Only the definitions (Windows calls them security intelligence); no Defender setting changes.", HealthRow = HealthChecks.Defender },
         // Read-only; it says which threats Microsoft Defender detected and what its attack surface
         // reduction rules, controlled folder access and network protection blocked, and changes no
         // rule, allowed app or exclusion.
-        new ToolInfo("CheckDefenderButton", ToolGroup.Defender, DefenderCheck.Name, "Reads what Microsoft Defender detected or blocked in the last 14 days and warns only about the last 3 days: threats, attack surface reduction rules, protected folders and network connections. Changes nothing.",
+        new ToolInfo("CheckDefenderButton", ToolGroup.Defender, DefenderCheck.Name, "Shows the threats Microsoft Defender found and what it blocked in the last 14 days; it warns only about the last 3. Changes nothing.",
             "Defender", "blocked", "block", "ASR", "attack surface reduction", "controlled folder access", "protected folder", "cannot save", "network protection", "website", "antivirus", "virus", "threat", "detection", "quarantine", "security")
-            { Action = ToolbeltAction.CheckDefenderBlocks, ButtonText = "Check blocks" },
-        new ToolInfo("BackupKeyButton", ToolGroup.Defender, "Back up recovery key", "Saves the BitLocker recovery key to your organization's Microsoft Entra ID.",
+            { Action = ToolbeltAction.CheckDefenderBlocks, ButtonText = "Check blocks", RowLine = "Threats and blocks of the last 14 days." },
+        new ToolInfo("BackupKeyButton", ToolGroup.Defender, "Back up recovery key", "Saves the BitLocker recovery key of the Windows drive to your organization's Microsoft Entra ID.",
             "BitLocker", "recovery", "encryption", "key")
-            { Action = ToolbeltAction.BackupRecoveryKey, Changes = "Saves the drive's existing recovery key to Microsoft Entra ID; nothing on the drive changes." },
-        new ToolInfo("SyncClockButton", ToolGroup.Windows, "Sync clock", "Sets the clock from its time source.",
+            { Action = ToolbeltAction.BackupRecoveryKey, ButtonText = "Back up recovery key", Time = "Less than a minute.", Changes = "Asks first. Nothing on the drive changes; other drives are not included." },
+        new ToolInfo("SyncClockButton", ToolGroup.Windows, "Sync clock", "Sets this PC's clock to the right time.",
             "clock", "time", "date", "w32tm")
-            { Action = ToolbeltAction.SyncClock, Changes = "Sets the clock from its existing time source.", HealthRow = HealthChecks.Clock },
+            { Action = ToolbeltAction.SyncClock, Time = "Less than a minute.", Changes = "The clock takes the time of the time server this PC already uses.", HealthRow = HealthChecks.Clock },
         // Read-only; it says why Windows does not update and which next step fits, and never repairs.
-        new ToolInfo("CheckWuButton", ToolGroup.Windows, WuCheck.Name, "Reads why Windows does not update: the last update, failures, policies, services, a waiting restart and disk space. Changes nothing.",
+        new ToolInfo("CheckWuButton", ToolGroup.Windows, WuCheck.Name, "Reads why Windows does not update and names the next step. Changes nothing.",
             "Windows Update", "update", "updates", "patch", "cumulative", "WSUS", "policy", "pause", "check")
             { Action = ToolbeltAction.CheckWindowsUpdate },
-        new ToolInfo("RepairWuButton", ToolGroup.Windows, "Repair Windows Update", "Checks Windows Update and repairs what is broken. Can take up to about two hours.",
+        new ToolInfo("RepairWuButton", ToolGroup.Windows, "Repair Windows Update", "Finds what is broken in Windows Update and repairs only that. Keep the charger connected.",
             "Windows Update", "update", "updates", "patch", "cumulative")
-            { Action = ToolbeltAction.RepairWU, Heavy = true, Time = "Seconds when nothing is wrong; usually 15 to 60 minutes for a repair or an install.", Changes = "Only the repair that fits what it finds; it may install updates and ask for a restart.", HealthRow = HealthChecks.PendingRestart },
-        new ToolInfo("ConnectivityButton", ToolGroup.NetworkStorage, ConnectivityTest.Name, "Checks whether device management, work account sign-in, device registration, download optimization and Outlook on the web answer this PC over a secure connection.",
+            { Action = ToolbeltAction.RepairWU, Heavy = true, Time = "Seconds when nothing is wrong, usually 15 to 60 minutes for a repair; it stops after two hours.", Changes = "May reset Windows Update's files and install waiting updates. A restart may be needed afterwards.", HealthRow = HealthChecks.PendingRestart },
+        new ToolInfo("ConnectivityButton", ToolGroup.NetworkStorage, ConnectivityTest.Name, "Checks whether the work services (Intune, sign-in, downloads and Outlook on the web) answer this PC. Changes nothing.",
             "network", "connect", "connection", "connectivity", "internet", "proxy", "VPN", "firewall", "offline", "Intune", "Outlook")
             { CheckName = ConnectivityTest.Name, ButtonText = "Check connections", PolicyName = ToolPolicy.CheckConnections, EarlierLogKeys = new[] { RunLogStore.KeyFor(ConnectivityTest.EarlierName) }, HealthRow = HealthView.Network },
-        new ToolInfo("WindowBackButton", ToolGroup.Windows, WindowRescue.Name, "Moves an open app window that is off-screen, for example after undocking, back onto your screen.",
+        new ToolInfo("WindowBackButton", ToolGroup.Windows, WindowRescue.Name, "Moves an open window that is off-screen, for example after undocking, back onto your screen.",
             "window", "off-screen", "offscreen", "monitor", "screen", "display", "dock", "undock", "missing", "lost")
             { CheckName = WindowRescue.Name, PolicyName = ToolPolicy.BringWindowBack, OpensPage = true, ButtonText = "Choose a window" },
         // The read-only check of "My device is blocked or 'not compliant'"; it runs in the app.
-        new ToolInfo("ComplianceButton", ToolGroup.Defender, CompliancePath.CheckName, "Reads the settings compliance policies usually check on this device and gives each one that is off its next step. It cannot see the compliance verdict.",
+        new ToolInfo("ComplianceButton", ToolGroup.Defender, CompliancePath.CheckName, "Reads the settings an organization usually requires and gives each one that is off its next step. Changes nothing. Company Portal shows whether the PC is compliant.",
             "compliance", "compliant", "not compliant", "blocked", "Conditional Access", "requirements", "BitLocker", "firewall", "Secure Boot", "TPM", "Company Portal")
-            { CheckName = CompliancePath.CheckName, PolicyName = ToolPolicy.CheckCompliance, ButtonText = "Check settings" },
+            { CheckName = CompliancePath.CheckName, PolicyName = ToolPolicy.CheckCompliance, ButtonText = "Check compliance" },
         // Read-only; the user chooses a drive on its own page and sees which folders and files take the space.
-        new ToolInfo("AnalyzeDiskTool", ToolGroup.NetworkStorage, "Analyze disk space", "Shows which folders and files take the most space. Changes nothing.",
+        new ToolInfo("AnalyzeDiskTool", ToolGroup.NetworkStorage, "Analyze disk space", "Only looks: shows which folders and files take the most space. Changes nothing.",
             "disk", "space", "storage", "full", "folder", "size")
             { Action = ToolbeltAction.MeasureDiskSpace, OpensPage = true, ButtonText = "Open the analysis" },
-        new ToolInfo("FreeSpaceButton", ToolGroup.NetworkStorage, "Free up disk space", "Removes old temporary files and Windows components that newer updates replaced.",
+        new ToolInfo("FreeSpaceButton", ToolGroup.NetworkStorage, "Free up disk space", "Deletes old temporary files and old Windows parts. Your documents, Downloads and Recycle Bin stay.",
             "disk", "storage", "space", "temp", "full", "update")
-            { Action = ToolbeltAction.FreeDiskSpace, Time = "10 to 30 minutes.", Changes = "Removes old temporary files, the Delivery Optimization cache and Windows components that newer updates replaced.", HealthRow = HealthChecks.FreeSpace },
+            { Action = ToolbeltAction.FreeDiskSpace, Time = "10 to 30 minutes.", Changes = "Removes temporary files not used for a day, stored update downloads (Delivery Optimization) and Windows parts that newer updates replaced.", HealthRow = HealthChecks.FreeSpace },
         // The user chooses the adapter on its own page; the service renews only that one.
-        new ToolInfo("RenewIpButton", ToolGroup.NetworkStorage, IpRenewal.Name, "Asks the network for a new address for the adapter you choose, as when it has none or only 169.254.x.x.",
+        new ToolInfo("RenewIpButton", ToolGroup.NetworkStorage, IpRenewal.Name, "Asks the network for a new address, for when this PC is connected but has no working address.",
             "IP", "address", "DHCP", "lease", "renew", "ipconfig", "169.254", "APIPA", "network", "connect", "Wi-Fi", "Ethernet")
-            { Action = ToolbeltAction.RenewIpAddress, OpensPage = true, ButtonText = "Choose an adapter", Changes = "Renews the chosen adapter's address; its connection drops for a moment.", HealthRow = HealthView.Network },
+            { Action = ToolbeltAction.RenewIpAddress, OpensPage = true, ButtonText = "Choose an adapter", Time = "Less than a minute.", Changes = "You choose the Wi-Fi or cable connection; it drops for a moment.", HealthRow = HealthView.Network },
         // Microsoft's documented OneDrive reset, as the user, after a confirmation.
-        new ToolInfo("ResetOneDriveButton", ToolGroup.NetworkStorage, OneDriveReset.ToolName, "Resets the OneDrive sync app, so every account syncs again from the start. Files stay where they are.",
+        new ToolInfo("ResetOneDriveButton", ToolGroup.Microsoft365, OneDriveReset.ToolName, "Connects every OneDrive account on this PC again, work and personal; each syncs from the start. Files stay where they are.",
             "OneDrive", "sync", "syncing", "pending", "upload", "red", "cross", "files", "reset", "Microsoft 365")
-            { CheckName = OneDriveReset.ToolName, PolicyName = ToolPolicy.ResetOneDrive, NeedsOneDrive = true, ShortName = OneDriveReset.ShortName, Time = "A few minutes; the sync after it can take longer.",
-              Changes = "Disconnects and reconnects every OneDrive account, work and personal; they sync again from the start. Files stay where they are." },
+            { CheckName = OneDriveReset.ToolName, PolicyName = ToolPolicy.ResetOneDrive, NeedsOneDrive = true, ShortName = OneDriveReset.ShortName, RowLine = "Every account syncs again; files stay.", Time = "A few minutes; the sync after it can take longer.",
+              Changes = "Asks first. OneDrive closes and starts again; until the sync is done, files may show as pending." },
+        // Read-only; it opens the log viewer in a window of its own, which also opens any log file.
+        new ToolInfo("LogsButton", ToolGroup.Logs, "Log viewer", "Opens the logs of work apps and device management with warnings and errors marked, and any other log file. The logs are technical. Changes nothing.",
+            "IME", "logs", "log", "AppWorkload", "IntuneManagementExtension", "CMTrace", "PSADT", "viewer", "reader", "text")
+            { PolicyName = ToolPolicy.OpenImeLogs, ButtonText = "Open log viewer" },
     };
 
     /// <summary>The safe-mode tool of one Office app, in Microsoft 365.</summary>
@@ -250,9 +264,9 @@ public static class ToolCatalog
         var name = OfficeSafeMode.AppName(app);
         var keywords = words.Concat(OfficeWords).ToArray();
         return new ToolInfo(OfficeSafeMode.Button(app), ToolGroup.Microsoft365, OfficeSafeMode.ToolName(app),
-            "Starts " + name + " without add-ins and with default settings, to see whether " + name + " works that way.", keywords)
+            "Starts " + name + " without add-ins (extra programs inside " + name + ") and with default settings, for one start. Nothing is changed.", keywords)
             // The row and the detail page already name the app; the button names the action.
-            { CheckName = OfficeSafeMode.ToolName(app), Office = app, ShortName = name, PolicyName = SafeModePolicyName(app), ButtonText = "Start in safe mode" };
+            { CheckName = OfficeSafeMode.ToolName(app), Office = app, ShortName = name, PolicyName = SafeModePolicyName(app), ButtonText = "Start " + name, RowLine = "Without add-ins, for this start only." };
     }
 
     /// <summary>The policy name of an Office app's safe-mode tool.</summary>
@@ -301,6 +315,7 @@ public static class ToolCatalog
         ToolGroup.Microsoft365 => "Microsoft 365",
         ToolGroup.Windows => "Windows",
         ToolGroup.Defender => "Defender & security",
+        ToolGroup.Logs => "Logs",
         _ => "Network & storage",
     };
 
@@ -349,6 +364,26 @@ public static class ToolCatalog
             .ThenBy(x => x.Index)
             .Select(x => x.Tool)
             .ToList();
+    }
+
+    /// <summary>
+    /// Why a search found the tool when its name and line do not say it: the keyword that matched, or the
+    /// problem it helps with ("Found by: proxy"); empty when the reader can see it.
+    /// </summary>
+    public static string FoundBy(ToolInfo tool, string query)
+    {
+        if (tool == null) { return ""; }
+        bool Starts(string text, string term) => WordsOf(text).Any(w => w.StartsWith(term, StringComparison.Ordinal));
+        foreach (var term in WordsOf(query))
+        {
+            if (Starts(tool.Name, term) || Starts(tool.RowLine, term)) { continue; }
+            // Only the detail page says it: the row names the word.
+            if (WordsOf(tool.PlainLine).FirstOrDefault(w => w.StartsWith(term, StringComparison.Ordinal)) is string own) { return "Found by its description: " + own; }
+            if (tool.Keywords.FirstOrDefault(k => Starts(k, term)) is string word) { return "Found by: " + word; }
+            if (ProblemPaths.LeadingTo(tool.Button).FirstOrDefault(p => Starts(p.Title, term) || Starts(p.Subtitle, term)) is { } path) { return "Helps with: " + path.Title; }
+            if (Starts(GroupName(tool.Group), term)) { return "Found by its group: " + GroupName(tool.Group); }
+        }
+        return "";
     }
 
     private static int Score(ToolInfo tool, List<string> terms)
@@ -469,29 +504,30 @@ public static class ProblemPaths
     public static readonly IReadOnlyList<ProblemPath> All = new[]
     {
         new ProblemPath(Problem.AppWontInstall, "An app from Company Portal won't install", "Stuck, failed, or not in the list",
-            "Shows what Intune recorded for your apps. Nothing is changed.",
+            "Shows what Intune recorded for your apps. Looking changes nothing; Retry does.",
             Array.Empty<string>(), HealthView.AppInstaller, HealthView.IntuneConnection, HealthChecks.FreeSpace, HealthChecks.PendingRestart)
             { SearchTools = new[] { "ClearCacheButton", "LogsButton", "FullResetButton", "PortalButton" } },
         new ProblemPath(Problem.CantSignIn, "Teams or Office keeps asking me to sign in", "Or says your work account has a problem",
-            "Your work account, the clock (a wrong time breaks sign-in) and the connection to the sign-in service.",
+            "Checked: your work account, the clock (a wrong time breaks sign-in) and the connection to the sign-in service. Try the steps below in this order.",
             // Three tools at most; Sync clock and Check Microsoft connections are the fix links of the Clock and
             // network rows above them, and the search still finds all five by the row's words.
             new[] { "RefreshSignInButton", "ResetSignInButton", "TeamsCacheButton" }, HealthView.WorkAccount, HealthChecks.Clock, HealthView.Network)
             { SearchTools = new[] { "RefreshSignInButton", "ResetSignInButton", "TeamsCacheButton", "SyncClockButton", "ConnectivityButton" } },
         new ProblemPath(Problem.CantConnect, "No internet, or work apps can't connect", "Wi-Fi, network cable, or Teams and Outlook stay offline",
-            "Whether this device reaches the Intune and Microsoft sign-in services, directly and through a proxy.",
-            new[] { "ConnectivityButton", "RenewIpButton" }, HealthView.Network, HealthView.IntuneConnection),
+            "First check that airplane mode is off and that Wi-Fi or the network cable is connected. The checks below test the connection to Microsoft's work services.",
+            // Get a new IP address shows only while an adapter needs one, and then it is the first step.
+            new[] { "RenewIpButton", "ConnectivityButton" }, HealthView.Network, HealthView.IntuneConnection),
         new ProblemPath(Problem.OfficeCloses, OfficeSafeMode.ProblemTitle, OfficeSafeMode.ProblemSubtitle,
-            "Safe mode starts the app without add-ins and with default settings, for one start. Nothing is changed.",
+            "Safe mode starts the app without add-ins (extra programs inside the app), for one start. Nothing is changed. The new Outlook has no safe mode: use Outlook on the web and contact IT support.",
             OfficeSafeMode.Apps.Select(OfficeSafeMode.Button).ToArray()),
         new ProblemPath(Problem.OneDriveSync, OneDriveReset.ProblemTitle, OneDriveReset.ProblemSubtitle,
             OneDriveReset.ResumeHint,
-            new[] { "ResetOneDriveButton" }),
+            new[] { "ResetOneDriveButton" }, HealthChecks.FreeSpace, HealthView.Network),
         // Its rows are its own (CompliancePath.Rows), one per item the device can read itself.
         new ProblemPath(Problem.DeviceBlocked, CompliancePath.Title, CompliancePath.Subtitle, CompliancePath.NotKnown,
             new[] { "ComplianceButton", "UpdateDefenderButton", "RepairWuButton" }, CompliancePath.RowNames.ToArray()),
         new ProblemPath(Problem.WindowsWontUpdate, "Windows Update keeps failing", "Or the same update comes back every time",
-            "Check Windows Update reads why without changing anything and names the next step.",
+            "Start with Check Windows Update: it changes nothing and names the next step. Free up disk space makes room for updates.",
             new[] { "CheckWuButton", "RepairWuButton", "FreeSpaceButton" }, HealthChecks.FreeSpace, HealthChecks.PendingRestart, HealthView.Network),
         new ProblemPath(Problem.WindowOffScreen, WindowRescue.ProblemTitle, WindowRescue.ProblemSubtitle,
             "Choose the window you can't see. Only that window is moved onto your screen; nothing else changes.",
@@ -543,6 +579,14 @@ public static class ProblemPaths
     /// Update has run, "Windows Update keeps failing" says what it found and its step first
     /// (<paramref name="wuCheck"/>), never "no problem" next to a check that found one.
     /// </summary>
+    /// <summary>The heading above a path's tools: steps in their order, or for Office the one app to choose.</summary>
+    public static string ToolsHeading(Problem problem, int count)
+        => count == 1 ? "Try this" : problem == Problem.OfficeCloses ? "Choose the app that closes" : "Try these, in this order";
+
+    /// <summary>What the red outline of the long repair means, and on a blocked device why it is there.</summary>
+    public static string HeavyNote(Problem problem)
+        => problem == Problem.DeviceBlocked ? "Only for an old Windows version; can take up to two hours." : "When IT support asks; can take up to two hours.";
+
     public static (string Text, Tone Tone) Verdict(ProblemPath path, IReadOnlyList<HealthResult> rows, WuPathCheck wuCheck = null)
     {
         // Its own rows (CompliancePath.Rows) and its own words: never a verdict of compliance.
@@ -553,10 +597,10 @@ public static class ProblemPaths
         if (mine.Count == 0) { return ("These checks have not run yet. Use Check this PC again on Home.", Tone.Neutral); }
         var fails = mine.Where(r => r.Status == HealthStatus.Fail).ToList();
         var warns = mine.Where(r => r.Status == HealthStatus.Warn).ToList();
-        if (fails.Count > 0) { return ("Problem: " + string.Join(", ", fails.Select(r => r.Name)) + ". " + Hint(fails[0]), Tone.Error); }
-        if (warns.Count > 0) { return ("To check: " + string.Join(", ", warns.Select(r => r.Name)) + ". " + Hint(warns[0]), Tone.Warning); }
-        if (check != null) { return (WuCheck.Name + " and these checks found no problem. If it still does not work, copy details for IT.", Tone.Success); }
-        return ("These checks found no problem. If it still does not work, the tools below may help, or copy details for IT.", Tone.Success);
+        if (fails.Count > 0) { return ("Problem: " + string.Join(", ", fails.Select(r => HealthView.PlainName(r.Name))) + ". " + Hint(fails[0]), Tone.Error); }
+        if (warns.Count > 0) { return ("To check: " + string.Join(", ", warns.Select(r => HealthView.PlainName(r.Name))) + ". " + Hint(warns[0]), Tone.Warning); }
+        if (check != null) { return (WuCheck.Name + " and these checks found no problem. Does it still not work? Use Copy details for IT, at the top right.", Tone.Success); }
+        return ("These checks are OK. Does it still not work? Try the steps below.", Tone.Success);
     }
 
     private static string Hint(HealthResult row) => string.IsNullOrEmpty(row.HintBelow) ? "" : row.HintBelow;
@@ -748,7 +792,7 @@ public static class HomeSummary
             // complaint that is still there.
             Title = list.Count == 0 ? "Checking this device..." : CleanTitle,
             Text = list.Count == 0 ? "" : appsChecked ? CleanAppsChecked : CleanAppsNotChecked,
-            Tone = list.Count == 0 ? Tone.Neutral : Tone.Success,
+            Tone = list.Count == 0 || !appsChecked ? Tone.Neutral : Tone.Success,
             Link = HomeLink.CheckApps,
             CalmApps = calmApps,
             CalmLine = calmLine,

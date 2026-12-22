@@ -56,7 +56,29 @@ public static class HealthView
         Network => "Connection to work services",
         HealthChecks.Profiles => "Work settings",
         HealthChecks.PendingRestart => "Restart",
+        CompliancePath.Intune => "Link to your organization",
+        CompliancePath.DeviceSettings => "Security settings",
         _ => row ?? "",
+    };
+
+    /// <summary>
+    /// The name of the row a check is shown in on screen, in the app's own words ("Work app
+    /// installer" for the IME check-in), so a report's technical name can be found in the app.
+    /// </summary>
+    public static string InApp(string check)
+    {
+        var group = Groups.FirstOrDefault(g => g.Parts.Contains(check));
+        return group == null ? null : PlainName(group.Name);
+    }
+
+    /// <summary>What a check is about, for the rows whose plain name does not say it by itself; '' for the others.</summary>
+    public static string About(string row) => row switch
+    {
+        IntuneConnection => "brings apps and settings to this PC",
+        AppInstaller => "installs the apps from your organization",
+        HealthChecks.Profiles => "the settings your organization set",
+        CompliancePath.DeviceSettings => "encryption, firewall and Windows version",
+        _ => "",
     };
 
     /// <summary>The row's detail on screen: its technical name first when the row shows a plain one.</summary>

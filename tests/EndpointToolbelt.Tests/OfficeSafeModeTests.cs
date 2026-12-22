@@ -173,14 +173,14 @@ public class OfficeSafeModeTests
         Assert.EndsWith(" context=user-app app=word switch=/safe result=works-in-safe-mode", line);
         Assert.DoesNotContain("Program Files", line);
         Assert.Equal("0|local-ab12cd34|works-in-safe-mode", OfficeSafeMode.HistoryResult(outcome, "local-ab12cd34"));
-        Assert.Equal("2026-11-12 11:00 +01:00  Start Word in safe mode: works in safe mode (0, reference local-ab12cd34)",
+        Assert.Equal("2026-11-12 11:00 +01:00  Start Word in safe mode: works in safe mode (exit code 0, run ID local-ab12cd34)",
             RunWords.HistoryLine("2026-11-12 11:00:00 +01:00;CONTOSO\\user;WordSafeMode;0|local-ab12cd34|works-in-safe-mode"));
         // A start without an answer is "start requested" (the earlier slug still reads the same).
         var requested = OfficeSafeMode.Start(FakeOffice.All(), OfficeApp.PowerPoint, null);
         Assert.Equal("3|local-ab12cd34|start-requested", OfficeSafeMode.HistoryResult(requested, "local-ab12cd34"));
-        Assert.Equal("2026-11-12 11:00 +01:00  Start PowerPoint in safe mode: start requested (3, reference local-ab12cd34)",
+        Assert.Equal("2026-11-12 11:00 +01:00  Start PowerPoint in safe mode: start requested (exit code 3, run ID local-ab12cd34)",
             RunWords.HistoryLine("2026-11-12 11:00:00 +01:00;CONTOSO\\user;PowerPointSafeMode;3|local-ab12cd34|start-requested"));
-        Assert.Equal("2026-11-12 11:00 +01:00  Start Word in safe mode: start requested (3, reference local-ab12cd34)",
+        Assert.Equal("2026-11-12 11:00 +01:00  Start Word in safe mode: start requested (exit code 3, run ID local-ab12cd34)",
             RunWords.HistoryLine("2026-11-12 11:00:00 +01:00;CONTOSO\\user;WordSafeMode;3|local-ab12cd34|safe-start-requested"));
         Assert.EndsWith("app=powerpoint switch=/safe result=start-requested", OfficeSafeMode.LogLine(requested, "local-ab12cd34"));
         Assert.Equal(OfficeApp.Outlook, OfficeSafeMode.FromHistoryName("OutlookSafeMode"));
@@ -253,7 +253,7 @@ public class OfficeSafeModeTests
         Assert.Equal(expected, ProblemPaths.Get(Problem.OfficeCloses).Tools);
         Assert.Equal(new[] { "ExcelSafeButton" }, ProblemPaths.ToolsShown(ProblemPaths.Office, b => b == "ExcelSafeButton"));
         Assert.Equal("An Office app closes right after it opens", ProblemPaths.Office.Title);
-        Assert.Equal("Word, Excel, Outlook (classic), PowerPoint", ProblemPaths.Office.Subtitle);
+        Assert.Equal("Word, Excel, PowerPoint and Outlook (classic), not the new Outlook", ProblemPaths.Office.Subtitle);
         Assert.Empty(ProblemPaths.Office.Rows);
     }
 }

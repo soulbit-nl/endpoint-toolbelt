@@ -149,6 +149,14 @@ public class HandoverTests
     }
 
     [Fact]
+    public void Not_yet_puts_the_step_of_the_result_before_IT_support()
+    {
+        Assert.StartsWith("Not yet: first do the next step. Still not working after that? Copy details for IT", Handover.AfterAnswer(WorksNowAnswer.NotYet, false, "", nextStep: true));
+        Assert.StartsWith("Not yet: noted for your IT support. Copy details for IT", Handover.AfterAnswer(WorksNowAnswer.NotYet, false, ""));
+        Assert.Equal(Handover.AfterAnswer(WorksNowAnswer.Yes, false, ""), Handover.AfterAnswer(WorksNowAnswer.Yes, false, "", nextStep: true));
+    }
+
+    [Fact]
     public void After_Reset_OneDrive_on_its_path_the_user_answers_and_both_Copy_for_IT_texts_carry_it_apart_from_the_result()
     {
         MainWindowPagesTests.OnSta(() =>
@@ -171,7 +179,7 @@ public class HandoverTests
             Assert.Equal(Visibility.Collapsed, question.Visibility);
             var after = MainWindowPagesTests.Get<TextBlock>(window, "WorksNowAnswerText");
             Assert.Equal(Visibility.Visible, after.Visibility);
-            Assert.Equal("Your answer is in Copy details for IT with this run. Copy details for IT, then send it the way you normally reach IT support.", after.Text);
+            Assert.Equal("Not yet: first do the next step. Still not working after that? Copy details for IT, then send it the way you normally reach IT support.", after.Text);
             // Apart from the technical outcome: the status line and its word stay as the run left them.
             Assert.Equal(status, MainWindowPagesTests.Get<TextBlock>(window, "StatusText").Text);
             Assert.Equal(word, MainWindowPagesTests.Get<TextBlock>(window, "StatusWord").Text);
@@ -273,9 +281,9 @@ public class HandoverTests
             Assert.Equal(Handover.NotListedPackageText, MainWindowPagesTests.Get<TextBlock>(window, "NotListedPackageText").Text);
             Assert.Equal("Open For IT support", MainWindowPagesTests.Get<Button>(window, "NotListedItButton").Content);
             Assert.Equal(Handover.NotListedItText, MainWindowPagesTests.Get<TextBlock>(window, "NotListedItText").Text);
-            Assert.Equal(Visibility.Visible, MainWindowPagesTests.Get<TextBlock>(window, "NotListedContactBlock").Visibility);
+            Assert.Equal(Visibility.Visible, MainWindowPagesTests.Get<Button>(window, "NotListedContactButton").Visibility);
             // The organization's own words beside Contact IT (the window no longer shows them in its footer).
-            Assert.Equal("Reach them: Contoso IT Service Desk - ext. 5555.", MainWindowPagesTests.Get<TextBlock>(window, "NotListedEndText").Text);
+            Assert.Equal("Or contact them at: Contoso IT Service Desk - ext. 5555.", MainWindowPagesTests.Get<TextBlock>(window, "NotListedEndText").Text);
             CompactLayoutTests.AssertFits(window, "My problem is not listed");
 
             // The ticket: the first-line facts, nothing run, the user's own words to follow.
@@ -290,12 +298,12 @@ public class HandoverTests
 
             // Without a link: the way to IT support in words instead of Contact IT.
             Apply(window, "", "");
-            Assert.Equal(Visibility.Collapsed, MainWindowPagesTests.Get<TextBlock>(window, "NotListedContactBlock").Visibility);
+            Assert.Equal(Visibility.Collapsed, MainWindowPagesTests.Get<Button>(window, "NotListedContactButton").Visibility);
             var end = MainWindowPagesTests.Get<TextBlock>(window, "NotListedEndText");
             Assert.Equal(Visibility.Visible, end.Visibility);
-            Assert.Equal("Reach them the way you normally do.", end.Text);
+            Assert.Equal("Contact them the way you normally do.", end.Text);
             Apply(window, "Contoso IT Service Desk - ext. 5555", "");
-            Assert.Equal("Reach them: Contoso IT Service Desk - ext. 5555.", end.Text);
+            Assert.Equal("Or contact them at: Contoso IT Service Desk - ext. 5555.", end.Text);
 
             // Back returns to Choose a problem, on the row it came from.
             MainWindowPagesTests.Call(window, "OnPathBack", window, new RoutedEventArgs());

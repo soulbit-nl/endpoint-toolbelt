@@ -37,7 +37,7 @@ public sealed class ImeLogPatternTable
     /// <summary>The IME's agent log files, where it writes its detection-script runs (engine only).</summary>
     [DataMember(Name = "detectionFiles", Order = 6)] public List<string> DetectionFiles { get; set; } = new();
 
-    /// <summary>The detection-script rules (engine only): kinds script, bitness, exit and output.</summary>
+    /// <summary>The detection-script rules (engine only): kinds refusal, script, begin, bitness, exit, output and error.</summary>
     [DataMember(Name = "detection", Order = 7)] public List<ImeLogRule> Detection { get; set; } = new();
 
     /// <summary>The IME logs that hold its Win32 app check-ins with their policy lists (engine only).</summary>
@@ -45,6 +45,12 @@ public sealed class ImeLogPatternTable
 
     /// <summary>The check-in rules that tie a policy list to its scope (engine only): kinds session, required, available and policies.</summary>
     [DataMember(Name = "assignment", Order = 9)] public List<ImeLogRule> Assignment { get; set; } = new();
+
+    /// <summary>The app log files that say which script of an app the IME saved for its next run (engine only).</summary>
+    [DataMember(Name = "scriptKindFiles", Order = 10)] public List<string> ScriptKindFiles { get; set; } = new();
+
+    /// <summary>The rules for those lines (engine only): kinds requirement and detection, groups app and rev.</summary>
+    [DataMember(Name = "scriptKind", Order = 11)] public List<ImeLogRule> ScriptKind { get; set; } = new();
 
     /// <summary>The table the engine ships with, or null when it is missing or damaged.</summary>
     public static ImeLogPatternTable Load(string path)

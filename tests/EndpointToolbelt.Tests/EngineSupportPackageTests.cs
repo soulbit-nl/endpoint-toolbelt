@@ -662,6 +662,80 @@ public class EngineDeviceSettingsTests
         Assert.Equal("Enrollment Status Page", PackageSheets.EspSheet(rows).Name);
         Assert.Empty(PackageSheets.EspRows(run, root + "Missing"));
     }
+
+    [Fact]
+    public void Lists_the_value_names_of_device_preparation_without_their_data()
+    {
+        const string key = @"SOFTWARE\Microsoft\Provisioning\AutopilotSettings\DevicePreparation";
+        _h.Registry.Put(key, "CueAutoLaunchConfig", "{\"contoso\":true}");
+        _h.Registry.Put(key, "CueAutoLaunchState", "pending");
+        var rows = PackageSheets.EspRows(_h.NewRun(), @"TEST\NoEsp");
+        Assert.Equal(new[] { "CueAutoLaunchConfig", "CueAutoLaunchState" }, rows.Select(r => r.Item).OrderBy(i => i, StringComparer.Ordinal));
+        Assert.All(rows, r => Assert.Equal("Device preparation", r.Category));
+        Assert.Equal("Present", rows.Single(r => r.Item == "CueAutoLaunchConfig").State);
+        Assert.Equal("", rows.Single(r => r.Item == "CueAutoLaunchConfig").Raw);
+        Assert.Equal("Pending", rows.Single(r => r.Item == "CueAutoLaunchState").State);
+        Assert.Empty(PackageIssues.Esp(rows));
+
+        // A value it does not know is only present.
+        _h.Registry.Put(key, "CueAutoLaunchState", "Contoso");
+        Assert.Equal("Present", PackageSheets.EspRows(_h.NewRun(), @"TEST\NoEsp").Single(r => r.Item == "CueAutoLaunchState").State);
+        Assert.Contains("device preparation", PackageSheets.EspSheet(Array.Empty<EspRow>()).EmptyText);
+        Assert.DoesNotContain("did not go through", PackageSheets.EspSheet(Array.Empty<EspRow>()).EmptyText);
+
+        // At most 50 names, then how many more; values that cannot be listed are named as unknown, not as absent.
+        for (var i = 0; i < 60; i++) { _h.Registry.Put(key, "Contoso" + i.ToString("D2", CultureInfo.InvariantCulture), 1); }
+        var many = PackageSheets.EspRows(_h.NewRun(), @"TEST\NoEsp");
+        Assert.Equal(PackageSheets.DevicePreparationMaxValues + 1, many.Count);
+        Assert.Equal("12 more values", many.Last().Item);
+        Assert.Equal("CueAutoLaunchState", many[0].Item);
+        Assert.Equal(new[] { "Contoso00", "Contoso01" }, many.Skip(1).Take(2).Select(r => r.Item));
+        Assert.DoesNotContain(many, r => (r.Item + r.Raw).IndexOf("true", StringComparison.OrdinalIgnoreCase) >= 0);
+        _h.Registry.UnreadableValues.Add(key);
+        var unknown = Assert.Single(PackageSheets.EspRows(_h.NewRun(), @"TEST\NoEsp"));
+        Assert.Equal("Unknown", unknown.State);
+    }
+
+    [Fact]
+    public void Shows_a_failed_device_preparation_as_past_or_as_going_on()
+    {
+        const string key = @"SOFTWARE\Microsoft\Provisioning\AutopilotSettings\DevicePreparation";
+        _h.Registry.Put(key, "PageStatus", 4);
+        _h.Registry.Put(key, "PageEnabled", 0);
+        _h.Registry.Put(key, "PageErrorCode", unchecked((int)0x80004005));
+        _h.Registry.Put(key + @"\MDMProvider", "EndTimeInUtc", "2025-12-02T20:25:31.8068699Z");
+        var past = PackageSheets.EspRows(_h.NewRun(), @"TEST\NoEsp");
+        Assert.Equal("Windows Autopilot device preparation failed during setup on 2025-12-02 (0x80004005); its setup page is no longer shown.", past[0].Item);
+        Assert.Equal("Setup failed", past[0].State);
+        Assert.Equal("0x80004005", past[0].Raw);
+        Assert.False(PackageSheets.EspSheet(past).Attention(past[0]));
+        Assert.Empty(PackageIssues.Esp(past));
+
+        _h.Registry.Put(key, "PageEnabled", 1);
+        _h.Registry.Put(key + @"\MDMProvider", "EndTimeInUtc", "");
+        Assert.Equal("Setup failed", PackageSheets.EspRows(_h.NewRun(), @"TEST\NoEsp")[0].State);
+        _h.Registry.Put(key + @"\MDMProvider", "EndTimeInUtc", DateTime.UtcNow.AddMinutes(-20).ToString("o", CultureInfo.InvariantCulture));
+        var now = PackageSheets.EspRows(_h.NewRun(), @"TEST\NoEsp");
+        Assert.Equal("Failed", now[0].State);
+        Assert.True(PackageSheets.EspSheet(now).Attention(now[0]));
+        // Where the Enrollment Status Page tracks items, those decide.
+        _h.Registry.Put(@"TEST\Esp\Device\Setup\Apps\Tracking\Sidecar\Win32App_Contoso", "InstallationState", 3);
+        var tracked = PackageSheets.EspRows(_h.NewRun(), @"TEST\Esp");
+        Assert.DoesNotContain(tracked, r => PackageSheets.EspSheet(tracked).Attention(r));
+
+        _h.Registry.Put(key, "PageStatus", 3);
+        Assert.All(PackageSheets.EspRows(_h.NewRun(), @"TEST\NoEsp"), r => Assert.Equal("Present", r.State));
+    }
+
+    [Fact]
+    public void Marks_the_device_preparation_page_status_as_harmless_also_with_device_preparation()
+    {
+        var now = DateTime.UtcNow;
+        _h.MdmEvents.LevelEvents = _ => new[] { Event(454, 2, "10", now, "./Device/Vendor/MSFT/DevicePreparation/PageStatus") };
+        Assert.Equal("Known harmless: Windows reports this on every device", PackageSheets.ProfileErrorRows(_h.NewRun()).Single().Note);
+        _h.Registry.Put(@"SOFTWARE\Microsoft\Provisioning\AutopilotSettings\DevicePreparation", "PageStatus", 4);
+        Assert.Equal("Known harmless: Windows reports this on every device", PackageSheets.ProfileErrorRows(_h.NewRun()).Single().Note);
+    }
 }
 
 /// <summary>The check-ins and the IME log summary tab.</summary>

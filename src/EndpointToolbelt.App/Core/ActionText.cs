@@ -16,7 +16,7 @@ public static class ActionText
         ToolbeltAction.SyncClock => "Sync clock",
         ToolbeltAction.UpdateDefender => "Update Defender definitions",
         ToolbeltAction.FreeDiskSpace => "Free up disk space",
-        ToolbeltAction.DiagnoseApps => "App diagnosis",
+        ToolbeltAction.DiagnoseApps => "Check my apps",
         ToolbeltAction.RenewIpAddress => IpRenewal.Name,
         ToolbeltAction.CheckWindowsUpdate => WuCheck.Name,
         ToolbeltAction.CheckDefenderBlocks => DefenderCheck.Name,

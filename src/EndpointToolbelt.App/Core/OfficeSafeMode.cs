@@ -145,7 +145,7 @@ public sealed class SafeModeOutcome
 public static class OfficeSafeMode
 {
     public const string ProblemTitle = "An Office app closes right after it opens";
-    public const string ProblemSubtitle = "Word, Excel, Outlook (classic), PowerPoint";
+    public const string ProblemSubtitle = "Word, Excel, PowerPoint and Outlook (classic), not the new Outlook";
     public const string Argument = "/safe";
 
     /// <summary>The apps in the order the path and For IT list them.</summary>

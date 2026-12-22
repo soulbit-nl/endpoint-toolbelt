@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using EndpointToolbelt.Engine.Ime;
 using EndpointToolbelt.Engine.Support;
 using EndpointToolbelt.Protocol;
+using EndpointToolbelt.Platform;
 
 namespace EndpointToolbelt.Engine.Diagnosis;
 
@@ -90,18 +91,24 @@ internal static class PackageIssues
         foreach (var row in state?.Rows ?? new List<RemediationRow>())
         {
             if (!FailedRemediation.Contains(row.Verdict) || !Guid.TryParse(row.PolicyId, out var policy)) continue;
-            var (phase, exit, title) = row.Verdict switch
+            // The exit code is the script's that decided the verdict. When the detection ran again after
+            // the remediation, the IME's remediation exit code repeats that second detection's, so it
+            // is never presented as the remediation script's own.
+            var (phase, exit, title, next) = row.Verdict switch
             {
-                "DETECT-ERROR" => ("detect", row.DetectExit, "The remediation's detection script failed."),
-                "REMEDIATION-FAILED" => ("remediate", row.RemediationExit, "The remediation script failed."),
-                _ => ("postDetect", row.PostDetectExit, "The remediation ran, and detection still finds the issue."),
+                "DETECT-ERROR" => ("detect", row.DetectExit, "The remediation's detection script failed.",
+                    "Check the remediation's detection script in Intune; the exit code is the detection script's."),
+                "REMEDIATION-FAILED" => ("remediate", row.RemediationExit, "The remediation script failed.",
+                    "Check the remediation script in Intune; the exit code is the remediation script's."),
+                _ => ("postDetect", row.PostDetectExit, "The remediation ran, and detection still finds the issue.",
+                    "Check in Intune that the remediation script fixes what the detection script checks; the exit code is the detection script's, run again after the remediation."),
             };
             DateTime? at = DateTime.TryParse(RemediationRow.LastRunUtc(row.LastRun, null), Invariant, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var utc) ? utc : null;
             var id = policy.ToString("D");
             var issue = Issue("remediation:" + id, DiagnosisIssueTypes.Remediation, title, id, "failing", at, phase, row.ErrorCode);
             issue.Revision = row.Version >= 0 ? row.Version : null;
             issue.ExitCode = exit;
-            issue.Next = new DiagnosisNext { Kind = DiagnosisNextKinds.Support, Text = "Check the remediation's scripts in Intune; the exit code says which script failed." };
+            issue.Next = new DiagnosisNext { Kind = DiagnosisNextKinds.Support, Text = next };
             yield return issue;
         }
     }

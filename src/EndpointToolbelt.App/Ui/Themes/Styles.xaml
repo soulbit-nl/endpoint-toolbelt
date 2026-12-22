@@ -117,6 +117,11 @@
     <GeometryGroup x:Key="IconDocument">
         <PathGeometry Figures="M6,3 H14 L19,8 V21 H6 Z M14,3 V8 H19 M9,12 H16 M9,16 H16" />
     </GeometryGroup>
+    <!-- The lines of a log with a magnifier. -->
+    <GeometryGroup x:Key="IconLog">
+        <PathGeometry Figures="M4,5 H20 M4,10 H11 M4,15 H9 M4,20 H10 M18.2,17.2 L21,20" />
+        <EllipseGeometry Center="15.5,14.5" RadiusX="3.8" RadiusY="3.8" />
+    </GeometryGroup>
     <GeometryGroup x:Key="IconCloud">
         <PathGeometry Figures="M7,18 H17.5 A3.5,3.5 0 0 0 17.5,11 A5.5,5.5 0 0 0 7,10 A4,4 0 0 0 7,18 Z" />
     </GeometryGroup>
@@ -297,6 +302,14 @@
         <Setter Property="MinHeight" Value="48" />
     </Style>
 
+    <!-- For IT's group tiles: less air than a tile elsewhere, so seven groups with a long outcome each fit the
+         default window with the status of a run below them. -->
+    <Style x:Key="GroupTileButton" TargetType="Button" BasedOn="{StaticResource TileButton}">
+        <Setter Property="Margin" Value="0,0,8,4" />
+        <Setter Property="Padding" Value="12,2" />
+        <Setter Property="MinHeight" Value="40" />
+    </Style>
+
     <!-- Home's problem rows: the same card as every row, sized for Home: a short label on one line
          (the full title is the row's name and tooltip), so Home in its worst real state (a problem, the health
          count, a two-line support contact) fits 540 x 640 at 100, 125 and 150 %. -->
@@ -469,9 +482,23 @@
          button; the two heavy tools keep their red outline. -->
     <Style x:Key="RunButton" TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
         <Setter Property="MinWidth" Value="72" />
+        <Setter Property="ContentTemplate">
+            <Setter.Value>
+                <DataTemplate>
+                    <AccessText Text="{Binding}" TextWrapping="Wrap" TextAlignment="Center" />
+                </DataTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
     <Style x:Key="DangerRunButton" TargetType="Button" BasedOn="{StaticResource DangerOutlineButton}">
         <Setter Property="MinWidth" Value="72" />
+        <Setter Property="ContentTemplate">
+            <Setter.Value>
+                <DataTemplate>
+                    <AccessText Text="{Binding}" TextWrapping="Wrap" TextAlignment="Center" />
+                </DataTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
     <!-- The Run (or Open) button on a tool's detail page is the page's one primary button (dark);
          the two heavy tools add a red outline around it. -->
@@ -598,6 +625,8 @@
                                 </ControlTemplate>
                             </TextBox.Template>
                         </TextBox>
+                        <ContentPresenter x:Name="Chosen" Visibility="Collapsed" IsHitTestVisible="False" Margin="8,0,26,0" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                          Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" />
                         <Popup x:Name="PART_Popup" IsOpen="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
                                Placement="Bottom" AllowsTransparency="True" Focusable="False" PopupAnimation="{DynamicResource {x:Static SystemParameters.ComboBoxPopupAnimationKey}}">
                             <Border Margin="0,2,0,0" MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="{TemplateBinding MaxDropDownHeight}"
@@ -609,6 +638,10 @@
                         </Popup>
                     </Grid>
                     <ControlTemplate.Triggers>
+                        <Trigger Property="IsEditable" Value="False">
+                            <Setter TargetName="PART_EditableTextBox" Property="Visibility" Value="Collapsed" />
+                            <Setter TargetName="Chosen" Property="Visibility" Value="Visible" />
+                        </Trigger>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource AccentBackground}" />
                         </Trigger>
@@ -619,11 +652,17 @@
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Chrome" Property="Opacity" Value="{DynamicResource DisabledOpacity}" />
                             <Setter TargetName="PART_EditableTextBox" Property="Foreground" Value="{DynamicResource DisabledText}" />
+                            <Setter Property="Foreground" Value="{DynamicResource DisabledText}" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+    </Style>
+    <!-- The same box to choose from a list only. -->
+    <Style x:Key="ThemedComboBox" TargetType="ComboBox" BasedOn="{StaticResource EditableComboBox}">
+        <Setter Property="IsEditable" Value="False" />
+        <Setter Property="MinHeight" Value="28" />
     </Style>
 
     <!-- A check box in the theme's colours: a box that fills with the accent colour and a tick when it is on. -->

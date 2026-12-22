@@ -50,6 +50,7 @@
     <SolidColorBrush x:Key="TileIconWindows" Color="{x:Static SystemColors.WindowTextColor}" />
     <SolidColorBrush x:Key="TileIconDefender" Color="{x:Static SystemColors.WindowTextColor}" />
     <SolidColorBrush x:Key="TileIconNetwork" Color="{x:Static SystemColors.WindowTextColor}" />
+    <SolidColorBrush x:Key="TileIconLogs" Color="{x:Static SystemColors.WindowTextColor}" />
     <!-- The treemap draws borders only in high contrast; the system text colour in case a colour is asked for. -->
     <SolidColorBrush x:Key="DiskMap1" Color="{x:Static SystemColors.WindowTextColor}" />
     <SolidColorBrush x:Key="DiskMap2" Color="{x:Static SystemColors.WindowTextColor}" />

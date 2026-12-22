@@ -52,7 +52,7 @@ public class ComplianceCheckTests
         Assert.All(path.Tools, b => Assert.NotNull(ToolCatalog.ByButton(b)));
         Assert.Equal(CompliancePath.RowNames, path.Rows);
         // The intro says plainly what cannot be known, and where the verdict is.
-        Assert.Contains("cannot see the compliance verdict or why sign-in was blocked", path.Intro);
+        Assert.Contains("Only Company Portal knows whether this PC meets the rules and why it is blocked", path.Intro);
         Assert.Contains("Company Portal", path.Intro);
         Assert.Contains("Check status", path.Intro);
         // The check is a tool of For IT that runs in the app, read-only.
@@ -126,7 +126,7 @@ public class ComplianceCheckTests
         var (text, tone) = CompliancePath.Verdict(rows);
         Assert.Equal(Tone.Warning, tone);
         // One line on the path at every scale: a count, the rows show which.
-        Assert.Equal("To look at: 4 of 5 items.", text);
+        Assert.Equal("4 warnings, 1 OK.", text);
         Assert.DoesNotContain("not compliant", text, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -234,7 +234,7 @@ public class ComplianceCheckTests
         Assert.DoesNotContain(@":\", all);
         // The history line, and how the device report reads it back.
         Assert.Equal("2|local-0a1b2c3d|to-look-at", CompliancePath.HistoryResult(outcome, "local-0a1b2c3d"));
-        Assert.Equal("2026-11-13 11:00 +01:00  Check compliance settings: settings to look at (2, reference local-0a1b2c3d)",
+        Assert.Equal("2026-11-13 11:00 +01:00  Check compliance settings: settings to look at (exit code 2, run ID local-0a1b2c3d)",
             RunWords.HistoryLine("2026-11-13 11:00:00 +01:00;user;ComplianceCheck;2|local-0a1b2c3d|to-look-at"));
 
         // All fine: OK in the run's own words, still pointing to Company Portal.
@@ -269,8 +269,8 @@ public class ComplianceCheckTests
             Assert.Equal(CompliancePath.Title, MainWindowPagesTests.Get<TextBlock>(window, "ProblemTitle").Text);
             Assert.Equal(CompliancePath.NotKnown, MainWindowPagesTests.Get<TextBlock>(window, "ProblemIntro").Text);
             var checks = ((IEnumerable<HealthRow>)MainWindowPagesTests.Get<ItemsControl>(window, "ProblemChecks").ItemsSource).ToList();
-            Assert.Equal(CompliancePath.RowNames, checks.Select(r => r.Name));
-            Assert.Equal("To look at: 1 of 5 items.", MainWindowPagesTests.Get<TextBlock>(window, "ProblemVerdict").Text);
+            Assert.Equal(CompliancePath.RowNames.Select(HealthView.PlainName), checks.Select(r => r.Name));
+            Assert.Equal("1 warning, 4 OK.", MainWindowPagesTests.Get<TextBlock>(window, "ProblemVerdict").Text);
             var tools = ((IEnumerable<ToolRowView>)MainWindowPagesTests.Get<ItemsControl>(window, "ProblemTools").ItemsSource).ToList();
             Assert.Equal(new[] { "ComplianceButton", "UpdateDefenderButton" }, tools.Select(t => t.Tool.Button));
             // The heavy repair in its own group: with IT support.
@@ -300,7 +300,7 @@ public class ComplianceCheckTests
             var lines = text.Split(new[] { Environment.NewLine }, StringSplitOptions.RemoveEmptyEntries);
             Assert.Equal("Endpoint Toolbelt · " + CompliancePath.Title + " · Reference none", lines[0]);
             Assert.Contains(lines, l => l.StartsWith("Evidence · ", StringComparison.Ordinal) && l.EndsWith("WARNING: Defender and firewall: Firewall off for private networks; Defender up to date", StringComparison.Ordinal));
-            Assert.Contains(lines, l => l.StartsWith("Outcome · To look at: 1 of 5 items.", StringComparison.Ordinal));
+            Assert.Contains(lines, l => l.StartsWith("Outcome · 1 warning, 4 OK.", StringComparison.Ordinal));
             Assert.Equal("Next · IT support: turn Windows Firewall back on for these networks; it is set by your organization's policy.", lines.Last());
             Assert.DoesNotContain(Environment.MachineName, text, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain(@"C:\", text);
@@ -414,7 +414,7 @@ public class ComplianceCheckTests
             AssertFitsAtEveryScale(window, "Choose a problem with five paths");
             MainWindowPagesTests.Call(window, "ShowProblem", Problem.DeviceBlocked, false);
             Assert.Equal(5, ((IEnumerable<HealthRow>)MainWindowPagesTests.Get<ItemsControl>(window, "ProblemChecks").ItemsSource).Count());
-            Assert.Equal("To look at: 4 of 5 items.", MainWindowPagesTests.Get<TextBlock>(window, "ProblemVerdict").Text);
+            Assert.Equal("1 problem, 3 warnings, 1 OK.", MainWindowPagesTests.Get<TextBlock>(window, "ProblemVerdict").Text);
             AssertFitsAtEveryScale(window, CompliancePath.Title + " as in the Sandbox");
 
             // The worst case: every row not OK, two with a fix link, the longest details, and a support
@@ -435,7 +435,7 @@ public class ComplianceCheckTests
             MainWindowPagesTests.Call(window, "ShowProblem", Problem.DeviceBlocked, false);
             var rows = ((IEnumerable<HealthRow>)MainWindowPagesTests.Get<ItemsControl>(window, "ProblemChecks").ItemsSource).ToList();
             Assert.All(rows, r => Assert.NotEqual("OK", r.StatusWord));
-            Assert.Equal("To look at: 5 of 5 items.", MainWindowPagesTests.Get<TextBlock>(window, "ProblemVerdict").Text);
+            Assert.Equal("1 problem, 4 warnings.", MainWindowPagesTests.Get<TextBlock>(window, "ProblemVerdict").Text);
             AssertFitsAtEveryScale(window, CompliancePath.Title + ", every row not OK");
             Assert.True(MainWindowPagesTests.Get<TextBlock>(window, "ProblemIntro").ActualHeight > 20, "the intro wraps to two lines");
             // A result below the page may make it scroll, as on the other paths; the page itself fits.
@@ -455,7 +455,7 @@ public class ComplianceCheckTests
             MainWindowPagesTests.Call(window, "OnComplianceCheck", window, new RoutedEventArgs());
             Assert.Equal("WARNING", MainWindowPagesTests.Get<TextBlock>(window, "StatusWord").Text);
             // The verdict above the rows already says what to look at; the answer line does not repeat it.
-            Assert.Equal("To look at: 1 of 5 items.", MainWindowPagesTests.Get<TextBlock>(window, "ProblemVerdict").Text);
+            Assert.Equal("1 warning, 4 OK.", MainWindowPagesTests.Get<TextBlock>(window, "ProblemVerdict").Text);
             Assert.Equal(Visibility.Collapsed, MainWindowPagesTests.Get<TextBlock>(window, "StatusAnswerText").Visibility);
             AssertFitsAtEveryScale(window, CompliancePath.Title + " with the check's result");
         });

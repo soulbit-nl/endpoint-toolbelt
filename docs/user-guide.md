@@ -28,17 +28,18 @@ The window has three tabs at the top:
 
 - **Home**: how your PC is doing, and the one thing to do next.
 - **Choose a problem**: pick what goes wrong, and the app checks that.
-- **For IT support**: every tool in one place. The few that are for IT support only say "Use it
-  when IT support asks." on their line.
+- **For IT support**: every tool in one place. The few that are for IT support only have an
+  **IT** mark; their page says "Use it when IT support asks."
 
 At the bottom of the window you find the version and **About** (with the publisher's logo). To close the window, use the
 close button at the top right. If your organization set one, **Home** shows how to reach your IT support, as a text or a link, under
 **Need a person?**.
 
 When a newer version of Endpoint Toolbelt exists, a small notice at start-up says it once per new
-version, with a link to its **Release notes** on the product's page; **✕** closes it. **About**
+version, with a link to the **Product page** with the download and the release notes; your IT department usually brings
+the new version to your PC. **✕** closes it. **About**
 names the newer version too, and **Check now** there looks at once: it names the newer version,
-with a link to its **Release notes**, or says you have the newest one. The check box **Check for new versions at start-up** in **About**
+with a link to the **Product page**, or says you have the newest one. About also names your IT support, where the app keeps its run logs, and what the version check asks. The check box **Check for new versions at start-up** in **About**
 switches the look at start-up off and on; off, the app does not look by itself. The installer's
 first screen has the same check box for the whole PC.
 
@@ -117,7 +118,7 @@ file takes on the drive, as File Explorer's "Size on disk".
 To scan one folder instead of the whole drive, choose one of your own folders in the same list
 (your profile, OneDrive, Documents, Desktop, Downloads and the folders you scanned before), or
 type its path: as you type, the list offers the folders in the folder you typed, as File
-Explorer's address bar does. After a scan, select a folder in **Folders** or **Treemap** and choose
+Explorer's address bar does. After a scan, select a folder in **Folders** or **Map** and choose
 **Scan this folder only** to read it again on its own, for instance after cleaning it up. A
 folder scan is quicker, and its shares are of the folder's own size. A folder that belongs to
 another person, and anything in it, cannot be scanned this way, also not through a link; such
@@ -135,7 +136,7 @@ that list.
   largest first as they are at that moment. A folder whose size still grows is marked
   *counting…*. You can open folders and select one while it scans; they stay open and selected
   when the scan ends and the tree shows the final sizes. **Largest files**, **File types** and
-  **Treemap** fill in while the scan runs too: the view you look at shows what is counted so far
+  **Map** fill in while the scan runs too: the view you look at shows what is counted so far
   (the lists about once a second, the treemap about every 1.5 seconds), and at the end the same
   rows show the final result. Until a view has something to show, the card says the scan is
   counting. While the pointer is on the treemap it is not redrawn, so a block does not move from
@@ -155,12 +156,12 @@ that list.
   others a thin one. Selecting no type, going to Folders or Largest files, or selecting a file's
   block on the treemap brings back the normal colours (a selected file's block is then the one outlined, and
   File types lets go of its type, so you can select it again).
-- **Treemap** shows each folder as a block in proportion to its size; select a block (or press
+- **Map** shows each folder as a block in proportion to its size; select a block (or press
   Tab to reach it and Enter) to go into that folder and **Up** to go back. The folders shown
   take the map's colours from the largest down, in every folder you go into, so the folders next
   to each other always differ. Each file of a folder that is among the 1,000 largest files is a
   grey block of its own with its name and size; the folder's other files are one grey block,
-  such as **120 smaller files**. Select a file's block and it is outlined, and **Open in File
+  such as **120 smaller files**. Select a file's block and it is outlined, and **Show in File
   Explorer** shows that file, as in Largest files; while Largest files is shown beside the map,
   the list selects the same file. Going to another folder on the map, or to Folders, removes the
   outline. While the scan runs, a folder's files are one block (**N files**): the largest files
@@ -170,12 +171,12 @@ that list.
   scan could not put in a folder (Windows' own space, and folders not measured yet) are grey
   stripes; while the scan runs, the drive's used space not counted yet is one striped tile,
   **Not counted yet**, that shrinks as the folders' blocks grow. Sizes the service measures
-  appear in the tree and the map as they come in. **Folders** and **Treemap** show one folder:
+  appear in the tree and the map as they come in. **Folders** and **Map** show one folder:
   the treemap opens at the folder you chose in Folders, and a folder you go into on the treemap is
   the one chosen in Folders.
 
 The scan reads as fast as the drive allows, which can make the PC slow while it runs. Turn on
-**Light scan: slower, keeps the PC responsive** before or during a scan: the scan then reads at
+**Light scan: takes longer, keeps your PC quick to use** before or during a scan: the scan then reads at
 a low priority with fewer readers and takes longer, and the PC stays usable. The service also
 measures the folders you cannot open at a lower priority, from the next few folders on. The choice holds
 until you close the app.
@@ -192,7 +193,13 @@ shares and the file counts are worked out again as the sizes come in; a folder's
 files read apart from the files the service only counted. Links (junctions and symbolic links) are not followed, so
 nothing is counted twice; OneDrive files count at the space they take on this device.
 
-Select a folder or file and choose **Open in File Explorer** to look at it there; any cleanup
+The percentages are shares of the used space, or of the folder you opened. Select a column header
+to sort a list by name, folder, date or size. Each file shows when it last changed and what kind of
+file it is; files that belong to Windows itself, such as the page file, say so: do not delete them.
+The map's striped part is space that was not measured yet or that Windows uses itself; its legend
+says which. On the types list, **Show the files of this type** lists only those files.
+
+Select a folder or file and choose **Open in File Explorer** (or **Show in File Explorer** for a file) to look at it there; any cleanup
 is yours to do in File Explorer. **Export HTML** saves a page to your Downloads folder. It opens
 with an overview on one screen: free, used and total space, one bar of the largest folders at the
 top of the drive, the ten folders that hold the most space and the ten largest files. Below it,
@@ -225,7 +232,7 @@ support."
 
 ### When the app says a restart is waiting
 
-Below the checks, Home says when your PC last started, for example "Restarted 12 days ago". After
+Below the checks, Home says when your PC last started, for example "This PC: restarted 12 days ago". After
 a week or longer it adds "no restart for over a week", and while Windows waits for a restart it
 adds "a restart is waiting".
 
@@ -252,7 +259,8 @@ Each problem first **checks** and **changes nothing** until you choose a step. T
 | Windows Update keeps failing | Finds out why Windows does not update, and names one next step. |
 | A window is off the screen | Brings back a window you cannot see. See [Bring a window back onto your screen](#bring-a-window-back-onto-your-screen). |
 
-Each problem page shows its checks, says when everything looks fine, and lists **Try these**. A
+A problem page with checks shows them and says when everything looks fine. What to do is under
+**Try this** or **Try these, in this order**; for an Office app that closes, choose that app. A
 long repair, such as Repair Windows Update, has a group of its own, **With IT support**: use it
 when IT support asks.
 Each tool's button says what it does, for example **Check connections** or **Reset OneDrive**.
@@ -283,7 +291,11 @@ The next step depends on what happened. For example:
   every failed app again. Select **Why?** first if you want to know more. This affects more than
   one app.
 - **Copy details for IT**: the problem needs your IT support, for example because the app
-  installs but is not found afterwards.
+  installs but is not found afterwards. When Windows PowerShell refused to run one of the app's
+  scripts, for example because the script is not signed, the app says "the detection script was
+  blocked" or "the requirement script was blocked" ("a script of this app was blocked" when the
+  Intune logs no longer say which), and the copied details tell IT what to change. An app whose
+  requirement script was blocked is not "not meant for this device": Intune only counts it so.
 - A restart, free disk space or another app that must come first: the app says so.
 
 Office is in this list too, as **Microsoft 365 Apps**. When its installation could not finish
@@ -296,8 +308,9 @@ so and asks you to copy the details for IT: nothing on your PC fixes that.
 
 After you took a step, the app shows the app as "awaiting evidence". Wait a few minutes, then
 select **Check this app again**. An app that installs but is not found afterwards stays as it was:
-no step on your PC fixes it, only a fix of the app in Intune by your IT support. The app only says "App detected" when there is new proof that
-the app is installed. It never takes "no error" as success.
+no step on your PC fixes it, only a fix of the app in Intune by your IT support. The app only says "App installed" when there is new proof that
+the app is installed, and "App removed" when there is new proof that an app your IT support
+assigned for removal is gone. It never takes "no error" as success.
 
 Under the title the page says when it checked and how free disk space and a pending restart are
 ("Checked at 14:06 · Free disk space OK · Restart OK"; select it to see those checks). Below that
@@ -328,10 +341,15 @@ An app that reads **No longer assigned to you** or **No longer assigned to this 
 your organization no longer sends to this PC. The app may still be installed, and nothing needs to
 be done. If you still need it, use **Copy details for IT** and send it to your IT support.
 
+Such apps are not counted among your work apps. In the full list they wait at the bottom, in a
+group called **No longer assigned** with their number, which stays closed until you open it
+(click it, or press **Space** when it has the focus). The search finds them too and lists them
+with the other matches.
+
 ### Start an Office app in safe mode
 
 1. Select **An Office app closes right after it opens**.
-2. Next to your app, for example **Start Word in safe mode**, select **Start in safe mode**.
+2. Next to your app, for example **Start Word in safe mode**, select **Start Word**.
 3. If the app is already open, the Toolbelt asks you to save your work and close it yourself. It
    never closes it for you.
 4. The app starts without add-ins and with default settings, for this start only.
@@ -374,7 +392,7 @@ You do not have to wait to use another tool. Start it, and the repair that was r
 in the background. The bottom line of the window, next to **About**, then shows how many of your
 runs go on and how many results wait, for example "● 2 running · 1 result". Select it (or press
 Enter or Space on it) to open the list of your runs above it. Each line there names the tool and
-how it stands ("running, 3 min", then OK, WARNING or PROBLEM when it ended). Select **Show** to
+how it stands ("running, 3 min", then "ended: OK", "ended: needs a look" or "ended: it did not work"). Select **Show** to
 follow it in the status again, or **Show result** to read its result and details; the line then
 goes away. **Esc** or a click elsewhere closes the list. You can have up to three of these runs at once. A tool that is running
 already cannot start a second time, and a tool that would clash with a running action (yours,
@@ -383,7 +401,9 @@ while; pointing at it says why. While a tool that works in the window itself (su
 connection check or the compliance check) is busy, the checks and repairs that need nothing else
 of the window can still start; they go straight into that list. Analyze disk space's scan
 never stops you from using another tool. If a run ends while the window is closed, the next time
-you open it (within a day) the list offers its result.
+you open it (within a day) the list offers its result, with when the run started: only the newest
+run of each tool, and only when it needs a look or did not work. A run that ended OK goes to
+**All runs** instead, and a result you have shown is not offered again.
 
 ### 3. Read the result
 
@@ -396,7 +416,17 @@ again by itself, so nothing is needed. The app then checks your PC again and say
 
 - Select **View details** for the whole result, the steps the repair took and what it changed.
   A repair that changed nothing says so in one line: "Nothing on this device was changed."
-  **✕** at the top of the details closes them; the app stays open.
+  **✕** at the top of the details closes them; the app stays open. A long explanation on a result
+  shows one sentence per line.
+- **Technical log** in the details is a log reader for IT support: one row per entry with its time,
+  its type (STEP, INFO, WARNING, ERROR, PROBLEM, OK, FINDING, CHANGE, APP) and its first line;
+  warnings, errors and changes have a tinted row. **All**, **Warnings and errors**, **Findings** and
+  **Changes** show those entries with their count, the search box finds a word in every line of an
+  entry (Esc empties it), and the entry you select is shown in full below the list, with a
+  finding's next step and the text for IT support. **Open in a window** shows the log in a larger
+  window of its own beside the app, which follows the run while it goes on. **Open log as text file** still
+  opens the whole log as text, in the program that opens `.log` files on the device (the log
+  viewer when there is no other).
 - A check that only reads (Check Defender blocks, Check Windows Update, Check Microsoft
   connections, Check compliance settings) says its answer in a sentence below the result, for
   example what Microsoft Defender blocked. **View details** shows it in full.
@@ -477,13 +507,13 @@ that fits. A window that is already fully on your screen is not moved, only brou
 If Windows does not let it come to the front, the result says so: the window may still be behind
 other windows, and its button on the taskbar brings it forward.
 
-If the list is out of date, select **Refresh the window list** above the list. Select **Cancel**
-to go back without moving anything.
+If the list is out of date, select **Refresh the window list** above the list. Go back to leave
+without moving anything.
 
 ## When your problem is not listed
 
-When none of the problems fits, select the link **My problem is not listed** under the list on
-**Choose a problem** ("Contact IT support with this device's details and a support package").
+When none of the problems fits, select **My problem is not listed**, the last row on
+**Choose a problem** ("Contact IT support with this PC's details, or a zip file with technical logs").
 
 The page says: "Contact your IT support and tell them in your own words what goes wrong." It
 shows **Contact IT** when your organization set a support link, or how to reach them otherwise.
@@ -502,10 +532,10 @@ Contact IT support first in these cases too:
 
 ## Use For IT support
 
-**For IT support** holds every tool of the app, in six groups: Apps, Sign-in, Microsoft 365,
-Windows, Defender & security, and Network & storage. It also has **View report** (the device
-report), **Export HTML**, **Support package** and your three most recent runs (**All runs** opens
-the folder with every run). **Export HTML** first runs the checks that only read (your apps,
+**For IT support** holds every tool of the app, in seven groups: Apps, Sign-in, Microsoft 365,
+Windows, Defender & security, Network & storage, and Logs. It also has **View device report**, **Support package**,
+**Report as text** and your three most recent runs (**All runs** opens the folder with every run).
+**View device report** first runs the checks that only read (your apps,
 Windows Update, Microsoft Defender, the Microsoft connections and the compliance settings), then
 saves the device report with their results and all your work apps as one web page in your
 Downloads folder, to send to your IT support when they ask for it. The page looks like the disk
@@ -517,8 +547,8 @@ example "2 of 14 work apps need attention (Contoso Agent, Contoso VPN), read tod
 09:12.", and **Show the apps** opens the full list with each app's next step.
 
 Most tools are also offered on **Choose a problem**, for the problem they help with. A few are
-for IT support only; their line ends in "Use it when IT support asks.", for example during a
-phone call. A tool you open from a problem page says "Suggested for:" and that problem. To find a tool, type a word in **Search tools**, such as "clock" or
+for IT support only: they have an **IT** mark, and their page says "Use it when IT support asks.",
+for example during a phone call. A tool you open from a problem page says "Suggested for:" and that problem. To find a tool, type a word in **Search tools**, such as "clock" or
 "BitLocker", and press **Enter** to open the first one found.
 
 Each tool shows how its last run ended on the line below its name when it ran in the last 24
@@ -613,7 +643,7 @@ No. The repairs remove caches and temporary files that Windows or an app creates
 Your documents stay where they are. **Reset OneDrive** makes OneDrive sync again from the start;
 your files stay where they are. When the reset is still running after two minutes, the app does not
 start OneDrive a second time and does not say that OneDrive started again: look for its icon in
-the notification area a few minutes later.
+the icons next to the clock a few minutes later.
 
 **Can I use the app without a network connection?**
 Partly. The checks and some tools work offline. Repairs that need Microsoft services, such as a

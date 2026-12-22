@@ -107,7 +107,7 @@ WiX elements only):
   `O:BAG:SYD:(A;;0x7;;;SY)(A;;0x7;;;BA)(A;;0x1;;;S-1-5-32-573)` (Event Log Readers may read).
   The service never creates a source (it uses `RegisterEventSource`, never
   `EventLog.WriteEntry`): it writes events only while that key exists, checked every
-  10 minutes, and otherwise skips them (the CMTrace service log still has every line).
+  10 minutes, and otherwise skips them (the service log file still has every line).
   Windows requires
   the first eight characters of a classic event log name to be unique, so the log cannot
   be registered on a device that already has another custom log whose name starts with

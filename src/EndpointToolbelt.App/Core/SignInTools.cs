@@ -19,6 +19,26 @@ public sealed class ToolOutcome
 
     internal static ToolOutcome Of(FindingSeverity severity, Tone tone, int code, string status, string title, string detail, string next = "")
         => new() { Status = status, Tone = tone, Code = code, Card = ResultCard.From(severity, title, detail, next) };
+
+    /// <summary>The status without the step it ends with ("Clear Teams cache: done."), for where the card with that step stands below it.</summary>
+    public string StatusWithoutStep
+    {
+        get
+        {
+            const string done = ": done.";
+            var at = (Status ?? "").IndexOf(done + " ", StringComparison.Ordinal);
+            return at < 0 || string.IsNullOrWhiteSpace(Card?.NextStep) ? Status : Status.Substring(0, at + done.Length);
+        }
+    }
+
+    /// <summary>The tool changed something on the device (it removed files): its log line is a change, as the engine's are.</summary>
+    public bool Changed { get; set; }
+
+    internal ToolOutcome Changing(bool changed)
+    {
+        Changed = changed;
+        return this;
+    }
 }
 
 /// <summary>
@@ -67,7 +87,7 @@ public static class SignInRefresh
                 ? "Valid until " + TimeText.InLocalTime(after.PrtExpiresUtc.Value) + "."
                 : "Renewed at " + TimeText.InLocalTime(after.PrtUpdatedUtc.Value) + ".";
             return ToolOutcome.Of(FindingSeverity.Ok, Tone.Success, 0, name + ": the sign-in is renewed.",
-                "Your work account sign-in is renewed", detail, "Nothing else to do.");
+                "Your work account sign-in is renewed", detail);
         }
         return ToolOutcome.Of(FindingSeverity.Warning, Tone.Warning, 2, name + ": requested, but not confirmed within a minute.",
             "The renewal was requested, but not confirmed",
@@ -265,7 +285,7 @@ public static class UserCaches
                 who + " did not close",
                 (closed.Count > 0 ? Words.List(closed) + " closed. " : "") + who + (one ? " is" : " are") + " still open after " + seconds
                     + " seconds, for example because " + (one ? "it asks" : "one asks") + " whether to save your work. Nothing was changed, and no app was closed by force.",
-                "Switch to " + who + ", save your work and close " + (one ? "it" : "them") + " (also from its icon in the notification area, if it has one), then run Reset sign-in cache again.");
+                "Switch to " + who + ", save your work and close " + (one ? "it" : "them") + " (also from its icon next to the clock, if it has one), then run Reset sign-in cache again.");
         }
         return ResetSignInCacheFolders(localAppData, profile, nowUtc, Words.List(closed) + (closed.Count == 1 ? " was" : " were") + " closed. ");
     }
@@ -290,7 +310,7 @@ public static class UserCaches
         {
             // After apps were closed something did change, so the status does not say otherwise.
             return ToolOutcome.Of(FindingSeverity.Info, Tone.Neutral, 3, name + ": there was no cached sign-in to remove." + (note.Length == 0 ? " Nothing was changed." : ""),
-                "There was no cached sign-in to remove", note + "The token broker's account folders are empty or missing.", "If sign-in problems stay, contact your IT support.");
+                "There was no cached sign-in to remove", note + "The token broker's account folders are empty or missing.", "If sign-in problems stay, contact your IT support.").Changing(removed > 0);
         }
         // Items in use are normal (Windows' own sign-in keeps some open); only when most stayed is it a point to check.
         if (CleanupRule.MostLeft(removed, skipped))
@@ -298,12 +318,12 @@ public static class UserCaches
             return ToolOutcome.Of(FindingSeverity.Warning, Tone.Warning, 2, name + ": most of the cached sign-in is still in use.",
                 "Most of the cached sign-in could not be removed",
                 note + Words.Count(removed, "cached account file") + " removed; " + CleanupRule.InUse(skipped, "Windows sign-in") + ".",
-                "Restart the device, then run Reset sign-in cache again before you open any app.");
+                "Restart the device, then run Reset sign-in cache again before you open any app.").Changing(removed > 0);
         }
         var detail = note + Words.Count(removed, "cached account file") + " removed." + (skipped > 0 ? " " + CleanupRule.InUse(skipped, "Windows sign-in") + "; that is normal." : "");
         return ToolOutcome.Of(FindingSeverity.Ok, Tone.Success, 0,
             name + ": done. Sign out of Windows and sign in again.", "The sign-in cache was reset", detail,
-            "Sign out of Windows and sign in again (or restart). Your Microsoft 365 apps then sign in again; on a device joined to Microsoft Entra ID that normally happens without asking you.");
+            "Sign out of Windows and sign in again (or restart). Your Microsoft 365 apps then sign in again; on a device joined to Microsoft Entra ID that normally happens without asking you.").Changing(removed > 0);
     }
 
     /// <summary>The new Teams' process name.</summary>
@@ -341,10 +361,10 @@ public static class UserCaches
                 case TeamsChoice.Continue:
                     if (apps.Open(TeamsProcess).Count == 0)
                     {
-                        line("You quit Teams.");
+                        line("Teams was closed.");
                         return TeamsClose.QuitByUser;
                     }
-                    line("Teams was still running after Continue.");
+                    line("Teams was still running when you continued.");
                     again = true;
                     break;
                 case TeamsChoice.EndForMe:
@@ -384,7 +404,7 @@ public static class UserCaches
             return ToolOutcome.Of(FindingSeverity.Info, Tone.Neutral, TeamsCancelledCode, name + ": cancelled. Nothing was changed.",
                 "Nothing was changed",
                 "Teams is still running and you chose Cancel, so its cache was not cleared.",
-                "Quit Teams first: right-click its icon in the notification area and choose Quit. Then run Clear Teams cache again.");
+                "Quit Teams first: right-click its icon next to the clock and choose Quit. Then run Clear Teams cache again.");
         }
         var note = TeamsNote(how);
         if (!Directory.Exists(folder))
@@ -404,7 +424,7 @@ public static class UserCaches
     /// <summary>What the result card says first about closing Teams.</summary>
     private static string TeamsNote(TeamsClose how) => how switch
     {
-        TeamsClose.QuitByUser => "You quit Teams. ",
+        TeamsClose.QuitByUser => "Teams was closed. ",
         TeamsClose.Ended => "Teams was ended because you chose End Teams for me. ",
         _ => "",
     };
@@ -425,7 +445,7 @@ public static class UserCaches
             return ToolOutcome.Of(FindingSeverity.Warning, Tone.Warning, 2, name + ": Teams did not close, so part of its cache stayed.",
                 "Teams could not be closed",
                 "Teams was still running after it was ended. " + removedText + (inUse > 0 ? "; " + CleanupRule.InUse(inUse, "Teams") : "") + ".",
-                "Quit Teams yourself (right-click its icon in the notification area and choose Quit), then run Clear Teams cache again.");
+                "Quit Teams yourself (right-click its icon next to the clock and choose Quit), then run Clear Teams cache again.").Changing(removed > 0);
         }
         var note = TeamsNote(how);
         if (CleanupRule.MostLeft(removed, inUse))
@@ -433,12 +453,12 @@ public static class UserCaches
             return ToolOutcome.Of(FindingSeverity.Warning, Tone.Warning, 2, name + ": most of the cache is still in use.",
                 "Most of the Teams cache could not be removed",
                 note + removedText + "; " + CleanupRule.InUse(inUse, usedBy) + ".",
-                "Close Outlook too, or restart the device, then run Clear Teams cache again.");
+                "Close Outlook too, or restart the device, then run Clear Teams cache again.").Changing(removed > 0);
         }
         var detail = note + removedText + "."
             + (inUse > 0 ? " " + CleanupRule.InUse(inUse, usedBy) + "; that is normal." : "");
         return ToolOutcome.Of(FindingSeverity.Ok, Tone.Success, 0,
-            name + ": done. Start Teams again.", "The Teams cache was cleared", detail, "Start Teams again; the first start takes a little longer.");
+            name + ": done. Start Teams again.", "The Teams cache was cleared", detail, "Start Teams again; the first start takes a little longer.").Changing(removed > 0);
     }
 
     /// <summary>The running processes with these names in the given session.</summary>

@@ -119,8 +119,8 @@ public class CompactLayoutTests
             MainWindowPagesTests.Call(window, "SetDiagnosis", AppDecisions.From(outcome, now), outcome);
             MainWindowPagesTests.Call(window, "ShowPage", MainWindowPagesTests.PageValue("Apps"), false);
             MainWindowPagesTests.Call(window, "ShowAppChecks");
-            MainWindowPagesTests.Call(window, "StartCheck", "App diagnosis");
-            MainWindowPagesTests.Call(window, "SetStatus", "App diagnosis: 6 apps need attention.", Tone.Warning, true, true);
+            MainWindowPagesTests.Call(window, "StartCheck", "Check my apps");
+            MainWindowPagesTests.Call(window, "SetStatus", "Check my apps: 6 apps need attention.", Tone.Warning, true, true);
 
             // The checks are one status line while they are OK; the action bar sits above the list.
             Assert.Equal(Visibility.Collapsed, MainWindowPagesTests.Get<Border>(window, "AppChecksBox").Visibility);
@@ -165,7 +165,7 @@ public class CompactLayoutTests
             // Five runs in the history; For IT lists the newest three, All runs has the rest.
             Assert.Equal(MainWindow.RecentRunsShown, ((System.Collections.IEnumerable)MainWindowPagesTests.Get<ItemsControl>(window, "RecentRuns").ItemsSource).Cast<object>().Count());
             AssertFits(window, "For IT, three recent runs");
-            // Also with the status of a run shown below the page (the six tiles were sized for it).
+            // Also with the status of a run shown below the page (the seven tiles were sized for it).
             MainWindowPagesTests.Call(window, "SetStatus", "Microsoft Defender logged 20 rule blocks in the last 14 days.", Tone.Warning, true, true);
             AssertFits(window, "For IT, three recent runs and a status");
             // Check Defender blocks with blocks and detections: its short status and the line that names IT support.
@@ -183,9 +183,9 @@ public class CompactLayoutTests
         {
             var window = NewWindowWithLongTileOutcomes();
             MainWindowPagesTests.Call(window, "ShowPage", MainWindowPagesTests.PageValue("It"), false);
-            Assert.Equal("5 tools · last run not confirmed", MainWindowPagesTests.Get<TextBlock>(window, "MicrosoftTileSummary").Text);
-            Assert.Equal("5 tools · last run skipped: cooldown active", MainWindowPagesTests.Get<TextBlock>(window, "NetworkTileSummary").Text);
-            Assert.Equal("5 tools · last run blocked: restart pending", MainWindowPagesTests.Get<TextBlock>(window, "AppsTileSummary").Text);
+            Assert.Equal("6 tools · last run not confirmed", MainWindowPagesTests.Get<TextBlock>(window, "MicrosoftTileSummary").Text);
+            Assert.Equal("4 tools · last run skipped: cooldown active", MainWindowPagesTests.Get<TextBlock>(window, "NetworkTileSummary").Text);
+            Assert.Equal("4 tools · last run blocked: restart pending", MainWindowPagesTests.Get<TextBlock>(window, "AppsTileSummary").Text);
             Assert.Equal("4 tools · last run nothing to repair", MainWindowPagesTests.Get<TextBlock>(window, "WindowsTileSummary").Text);
             AssertFits(window, "For IT, every tile with a long outcome");
         });
@@ -277,6 +277,144 @@ public class CompactLayoutTests
             MainWindowPagesTests.Call(window, "ShowAppChecks");
             MainWindowPagesTests.Call(window, "ShowPage", MainWindowPagesTests.PageValue("Apps"), false);
             AssertFits(window, "An app won't install with the install blockers");
+        });
+    }
+
+    /// <summary>A next step under the status, as a run's result shows it.</summary>
+    private const string NextStep = "Next step: Restart this device, then run the check again.";
+
+    /// <summary>A status and its next step below the page, as a finished run leaves them.</summary>
+    private static void StatusWithNextStep(MainWindow window)
+    {
+        MainWindowPagesTests.Call(window, "SetStatus", "Create support package: done.", Tone.Success, true, true);
+        MainWindowPagesTests.Call(window, "ShowNextStep", NextStep);
+        Assert.Equal(Visibility.Visible, MainWindowPagesTests.Get<TextBlock>(window, "StatusAnswerText").Visibility);
+    }
+
+    /// <summary>One recent run of every tool that leaves one, so every row shows how its last run ended.</summary>
+    private static void OneRunPerTool(MainWindow window)
+    {
+        var start = DateTime.UtcNow.AddHours(-1);
+        var i = 0;
+        foreach (var tool in ToolCatalog.All.Where(t => t.LogKey.Length > 0))
+        {
+            var name = RunLogStore.TimePart(start.AddMinutes(i)) + "_" + tool.LogKey + "_ab12cd" + (i % 100).ToString("D2", System.Globalization.CultureInfo.InvariantCulture) + ".log";
+            MainWindowPagesTests.WriteRun(Path.Combine(window.RunsFolderOverride, name), true, "[OK] Done", "    It worked.");
+            i++;
+        }
+    }
+
+    /// <summary>A window with every supported Office app and OneDrive installed, or none of them.</summary>
+    private static MainWindow WindowWithOffice(bool installed)
+    {
+        var window = MainWindowPagesTests.NewWindow();
+        window.OfficeApps = installed ? OfficeSafeModeTests.FakeOffice.All() : OfficeSafeModeTests.FakeOffice.With(word: false, excel: false);
+        window.OneDrive = installed ? OneDriveResetTests.FakeOneDrive.Installed() : new OneDriveResetTests.FakeOneDrive();
+        MainWindowPagesTests.Call(window, "UpdateButtons");
+        MainWindowPagesTests.Invoke(window, "ApplyHealth", new Protocol.StatusInfo(), false, Health(), new DsregInfo(), false);
+        return window;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Every_For_IT_group_fits_without_a_status_with_one_and_with_its_next_step(bool officeInstalled)
+    {
+        MainWindowPagesTests.OnSta(() =>
+        {
+            var window = WindowWithOffice(officeInstalled);
+            foreach (var runs in new[] { false, true })
+            {
+                if (runs) { OneRunPerTool(window); }
+                MainWindowPagesTests.Call(window, "ShowPage", MainWindowPagesTests.PageValue("It"), false);
+                foreach (var group in new[] { "AppsTile", "SignInTile", "MicrosoftTile", "WindowsTile", "DefenderTile", "NetworkTile", "LogsTile" })
+                {
+                    var what = group.Replace("Tile", "") + (officeInstalled ? ", Office installed" : ", no Office") + (runs ? ", a run per tool" : "");
+                    // No status: the one of the group before is gone.
+                    MainWindowPagesTests.Call(window, "ClearResult");
+                    MainWindowPagesTests.SetField(window, "_statusWanted", false);
+                    MainWindowPagesTests.Call(window, "OnCategoryTile", MainWindowPagesTests.Get<Button>(window, group), new RoutedEventArgs());
+                    Assert.Equal("List", MainWindowPagesTests.ItViewOf(window));
+                    Assert.Equal(Visibility.Collapsed, MainWindowPagesTests.Get<StackPanel>(window, "StatusPanel").Visibility);
+                    AssertFits(window, what);
+                    MainWindowPagesTests.Call(window, "SetStatus", "Create support package: done.", Tone.Success, true, true);
+                    AssertFits(window, what + ", with a status");
+                    StatusWithNextStep(window);
+                    AssertFits(window, what + ", with a status and its next step");
+                    MainWindowPagesTests.Call(window, "ItBack");
+                }
+            }
+        });
+    }
+
+    [Fact]
+    public void A_row_says_not_available_once_and_a_ran_tool_says_its_result_in_place_of_its_line()
+    {
+        MainWindowPagesTests.OnSta(() =>
+        {
+            var window = WindowWithOffice(false);
+            MainWindowPagesTests.Call(window, "ShowPage", MainWindowPagesTests.PageValue("It"), false);
+            MainWindowPagesTests.Call(window, "OnCategoryTile", MainWindowPagesTests.Get<Button>(window, "MicrosoftTile"), new RoutedEventArgs());
+            var rows = ((IEnumerable<ToolRowView>)MainWindowPagesTests.Get<ItemsControl>(window, "ToolList").ItemsSource).ToList();
+            var excel = rows.Single(r => r.Tool.Button == "ExcelSafeButton");
+            // In the list the short line says it; the tooltip and the name keep the whole reason.
+            Assert.Equal(ToolRowView.NotInstalledRowLine, excel.ShortLine);
+            Assert.Equal(Visibility.Visible, excel.ShortLineVisibility);
+            Assert.Equal(Visibility.Collapsed, excel.ResultVisibility);
+            Assert.StartsWith("Not available: Excel is not installed on this PC", excel.Line);
+            Assert.Contains("Not available: Excel is not installed on this PC", excel.AccessibleName);
+            // On a problem path the line is hidden, so the status line says it.
+            MainWindowPagesTests.Call(window, "ShowPage", MainWindowPagesTests.PageValue("Problems"), false);
+            MainWindowPagesTests.Call(window, "ShowProblem", Problem.OneDriveSync, false);
+            var reset = Assert.Single((IEnumerable<ToolRowView>)MainWindowPagesTests.Get<ItemsControl>(window, "ProblemTools").ItemsSource);
+            Assert.Equal(Visibility.Collapsed, reset.ShortLineVisibility);
+            Assert.Equal(Visibility.Visible, reset.ResultVisibility);
+
+            // The short lines of Microsoft 365 fit one line; the detail page and the confirmation say the rest.
+            var oneDrive = ToolCatalog.ByButton("ResetOneDriveButton");
+            Assert.Equal("Every account syncs again; files stay.", oneDrive.RowLine);
+            Assert.Contains("work and personal", oneDrive.Line);
+            Assert.Contains("work and personal, connects again and syncs from the start. Your files stay where they are.", OneDriveReset.ConfirmText);
+            Assert.All(ToolCatalog.InGroup(ToolGroup.Microsoft365), t => Assert.True(t.RowLine.Length <= 40, t.Name + ": " + t.RowLine));
+
+            // A tool that ran in the last day says how it ended in place of what it does.
+            OneRunPerTool(window);
+            MainWindowPagesTests.Call(window, "ShowPage", MainWindowPagesTests.PageValue("It"), false);
+            MainWindowPagesTests.Call(window, "OnCategoryTile", MainWindowPagesTests.Get<Button>(window, "SignInTile"), new RoutedEventArgs());
+            Assert.All((IEnumerable<ToolRowView>)MainWindowPagesTests.Get<ItemsControl>(window, "ToolList").ItemsSource, r =>
+            {
+                Assert.NotEqual("", r.ResultText);
+                Assert.Equal(Visibility.Visible, r.ResultVisibility);
+                Assert.Equal(Visibility.Collapsed, r.ShortLineVisibility);
+            });
+        });
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Choose_a_problem_and_every_problem_path_fit_with_a_status_and_its_next_step(bool officeInstalled)
+    {
+        MainWindowPagesTests.OnSta(() =>
+        {
+            var window = WindowWithOffice(officeInstalled);
+            OneRunPerTool(window);
+            // A result stays on the page it ran on, so Choose a problem shows a status only while a run goes on.
+            MainWindowPagesTests.Call(window, "ShowPage", MainWindowPagesTests.PageValue("Problems"), false);
+            MainWindowPagesTests.SetField(window, "_busy", true);
+            MainWindowPagesTests.Call(window, "ShowBusy", true);
+            MainWindowPagesTests.Call(window, "SetStatus", "Creating a support package...", Tone.Neutral, true, true);
+            Assert.Equal(Visibility.Visible, MainWindowPagesTests.Get<StackPanel>(window, "StatusPanel").Visibility);
+            Assert.Equal(Visibility.Visible, MainWindowPagesTests.Get<ProgressBar>(window, "Progress").Visibility);
+            AssertFits(window, "Choose a problem while a run goes on");
+            MainWindowPagesTests.SetField(window, "_busy", false);
+            MainWindowPagesTests.Call(window, "ShowBusy", false);
+            foreach (var problem in new[] { Problem.CantSignIn, Problem.WindowsWontUpdate, Problem.CantConnect, Problem.OfficeCloses, Problem.OneDriveSync, Problem.DeviceBlocked })
+            {
+                MainWindowPagesTests.Call(window, "ShowProblem", problem, false);
+                StatusWithNextStep(window);
+                AssertFits(window, ProblemPaths.Get(problem).Title + (officeInstalled ? ", Office installed" : ", no Office") + ", with a status and its next step");
+            }
         });
     }
 
@@ -406,7 +544,10 @@ public class CompactLayoutTests
             Assert.Equal("Work app installer", row.Name);
             Assert.StartsWith("App installer (IME): ", row.Detail);
             Assert.Equal("WARNING", row.BadgeWord);
-            Assert.False(row.IsOpen);
+            // In the list of every check a row that is not OK opens with its detail; an OK row stays one line.
+            Assert.True(row.IsOpen);
+            Assert.Equal(Visibility.Visible, row.DetailsVisibility);
+            row.Toggle();
             Assert.Equal(Visibility.Collapsed, row.DetailsVisibility);
             Assert.Contains("Last attempt failed", row.Detail);
             row.Toggle();
@@ -508,6 +649,8 @@ public class CompactLayoutTests
             var container = (ContentPresenter)list.ItemContainerGenerator.ContainerFromIndex(index);
             var row = (AccessibleRow)System.Windows.Media.VisualTreeHelper.GetChild(container, 0);
             var item = (HealthRow)row.DataContext;
+            // In the list of every check a row that is not OK opens with its detail: close it first.
+            if (item.IsOpen) { item.Toggle(); }
             var peer = System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(row);
             var pattern = (System.Windows.Automation.Provider.IExpandCollapseProvider)peer.GetPattern(System.Windows.Automation.Peers.PatternInterface.ExpandCollapse);
             Assert.NotNull(pattern);

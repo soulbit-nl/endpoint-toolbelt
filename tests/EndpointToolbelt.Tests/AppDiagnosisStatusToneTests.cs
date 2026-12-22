@@ -51,7 +51,7 @@ public class AppDiagnosisStatusToneTests
 
         var retry = AppDecisions.From(Diagnosis(now, ("Contoso Agent", "PACKAGING", "0x87D1041C"), ("Contoso Viewer", "RETRY-HELPS", "0x80070643")), now);
         Assert.True(HomeSummary.AnyUserMustAct(retry));
-        Assert.Equal(("App diagnosis finished: 2 apps need attention. Nothing was changed.", Tone.Warning), AppDecisions.Status(retry));
+        Assert.Equal(("Check my apps finished: 2 apps need attention. Nothing was changed.", Tone.Warning), AppDecisions.Status(retry));
         Assert.Equal(Words.WarningBadge, Words.ResultWord(ResultPresenter.Final(Diagnosis(now, ("Contoso Viewer", "RETRY-HELPS", "0x80070643"))).Tone));
 
         // A diagnosis that could not run keeps its warning.
@@ -102,7 +102,7 @@ public class AppDiagnosisStatusToneTests
         var (text, tone) = AppDecisions.Status(diagnosis, off);
         if (calm == null)
         {
-            Assert.Equal(("App diagnosis finished: 1 app needs attention. Nothing was changed.", Tone.Warning), (text, tone));
+            Assert.Equal(("Check my apps finished: 1 app needs attention. Nothing was changed.", Tone.Warning), (text, tone));
         }
         else { Assert.Equal((calm, Tone.Neutral), (text, tone)); }
     }
@@ -173,7 +173,7 @@ public class AppDiagnosisStatusToneTests
             Call(window, "SetDiagnosis", AppDecisions.From(retry, now), retry);
             Invoke(window, "ShowFinal", retry, false);
             Assert.Equal(Words.WarningBadge, Get<TextBlock>(window, "StatusWord").Text);
-            Assert.Equal("App diagnosis", Get<TextBlock>(window, "StatusLabel").Text);
+            Assert.Equal("Check my apps", Get<TextBlock>(window, "StatusLabel").Text);
         });
     }
 }

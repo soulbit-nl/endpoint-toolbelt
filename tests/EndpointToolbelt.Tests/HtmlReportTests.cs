@@ -94,9 +94,9 @@ public class HtmlReportTests
         Assert.Contains("<p class=\"sub\">PC1 &#183; made 2026-11-19 16:20 (local time, UTC+00:00) &#183; Endpoint Toolbelt 1.2.3</p></header>", page);
         Assert.Contains("<tr><th>Generated</th><td>2026-11-19 16:20:38 +00:00 (Endpoint Toolbelt 1.2.3)</td></tr>", page);
         Assert.Contains("<tr><th>Device</th><td>PC1  |  Serial: Unknown  |  Model: Unknown</td></tr>", page);
-        Assert.Contains("<tr><th>Service</th><td>not available</td></tr>", page);
+        Assert.Contains("<tr><th>Service</th><td>Endpoint Toolbelt service not available</td></tr>", page);
         Assert.Contains("<p class=\"note\">1 OK &#183; 0 warnings &#183; 1 problem</p>", page);
-        Assert.Contains("<tr><td class=\"st\"><span class=\"pill bad\">Problem</span></td><td>" + HealthChecks.ReportName("Clock") + "</td><td>10 minutes off</td></tr>", page);
+        Assert.Contains("<tr><td class=\"st\"><span class=\"pill bad\">Problem</span></td><td>" + HealthChecks.ReportName("Clock") + "<span class=\"sup\">In the app: Clock</span></td><td>10 minutes off</td></tr>", page);
         Assert.Contains("<tr><td class=\"st\"><span class=\"pill ok\">OK</span></td><td>" + HealthChecks.ReportName("Disk space") + "</td><td>40 GB free</td></tr>", page);
         // Without the service there is no Intune connection section; the history says when it is empty.
         Assert.DoesNotContain("Intune connection</h2>", page);
@@ -115,10 +115,10 @@ public class HtmlReportTests
         var page = Page(apps: diagnosis);
         Assert.Contains("<p>2 apps listed, 1 needs attention. Apps of 2 other users of this device are not shown.</p>", page);
         Assert.Contains("<tr><td class=\"st\"><span class=\"pill bad\">Failed</span></td><td>Contoso Reader</td><td>this device</td><td>Hand this over to IT support</td></tr>", page);
-        Assert.Contains("<tr><td class=\"st\"><span class=\"pill ok\">Detected</span></td><td>Adatum Viewer</td><td>this user</td><td></td></tr>", page);
+        Assert.Contains("<tr><td class=\"st\"><span class=\"pill ok\">Installed</span></td><td>Adatum Viewer</td><td>this user</td><td></td></tr>", page);
         Assert.True(page.IndexOf("<td>Contoso Reader</td>", StringComparison.Ordinal) < page.IndexOf("<td>Adatum Viewer</td>", StringComparison.Ordinal));
         Assert.Contains("<details open><summary>Contoso Reader <span class=\"pill bad\">Failed</span></summary>", page);
-        Assert.Contains("<details><summary>Adatum Viewer <span class=\"pill ok\">Detected</span></summary>", page);
+        Assert.Contains("<details><summary>Adatum Viewer <span class=\"pill ok\">Installed</span></summary>", page);
         Assert.Contains("<p>Contoso Reader text</p>", page);
         Assert.Contains("<p>Next step: Hand this over to IT support</p>", page);
         Assert.Contains("<p>For IT support: Check the install command</p>", page);
@@ -172,16 +172,15 @@ public class HtmlReportTests
         var xaml = XDocument.Load(Path.Combine(dir.FullName, "src", "EndpointToolbelt.App", "Ui", "MainWindow.xaml"));
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
         var button = xaml.Descendants().Single(e => (string)e.Attribute(x + "Name") == "HtmlReportButton");
-        Assert.Equal("Export HTML", (string)button.Attribute("Content"));
-        Assert.StartsWith("Export report as HTML: ", (string)button.Attributes().Single(a => a.Name.LocalName == "AutomationProperties.HelpText"));
+        Assert.Equal("_View device report", (string)button.Attribute("Content"));
+        Assert.StartsWith("View device report: ", (string)button.Attributes().Single(a => a.Name.LocalName == "AutomationProperties.HelpText"));
         Assert.Equal("OnHtmlReport", (string)button.Attribute("Click"));
         Assert.Contains("Downloads", (string)button.Attributes().Single(a => a.Name.LocalName == "AutomationProperties.HelpText"));
-        Assert.Equal("ReportButton", (string)button.ElementsBeforeSelf().Last().Attribute(x + "Name"));
         // The three report actions side by side in one row of equal widths (a uniform grid of three).
         var row = button.Parent;
         Assert.Equal("UniformGrid", row.Name.LocalName);
         Assert.Equal("3", (string)row.Attribute("Columns"));
-        Assert.Equal(new[] { "ReportButton", "HtmlReportButton", "PackageButton" }, row.Elements().Select(e => (string)e.Attribute(x + "Name")));
+        Assert.Equal(new[] { "HtmlReportButton", "PackageButton", "ReportButton" }, row.Elements().Select(e => (string)e.Attribute(x + "Name")));
         // A text wraps inside its button when the window is narrow; the row never breaks.
         Assert.All(row.Elements(), b => Assert.Equal("{StaticResource RowButton}", (string)b.Attribute("Style")));
     }
@@ -207,8 +206,7 @@ public class HtmlReportTests
         var health = new List<HealthResult> { new() { Name = "Clock", Status = HealthStatus.Fail, Detail = "off" }, new() { Name = "Disk space", Status = HealthStatus.Pass, Detail = "ok" } };
         var page = HtmlReport.Build(new DeviceFacts { ComputerName = "PC1" }, null, health, Array.Empty<string>(), Generated, "1.2.3", null, TimeZoneInfo.Utc, null, Diagnosis(failed), Checks());
         // The side bar is the overview and the tabs; only the block about the page follows them.
-        Assert.Contains("<span>Endpoint Toolbelt<span class=\"kind\">Device report</span></span></p><nav aria-label=\"Sections\"><ul><li><a href=\"#summary\">Overview</a></li><li><a href=\"#health\">Health checks</a></li>"
-            + "<li><a href=\"#checks\">Checks</a></li><li><a href=\"#apps\">Work apps</a></li><li><a href=\"#device\">Device</a></li><li><a href=\"#recent\">Recent actions</a></li></ul></nav>\r\n<div class=\"made\">", page);
+        Assert.Contains("<span>Endpoint Toolbelt<span class=\"kind\">Device report</span></span></p><nav aria-label=\"Sections\"><ul><li><a href=\"#summary\">Overview</a></li><li><a href=\"#health\">Details</a></li></ul></nav>\r\n<div class=\"made\">", page);
         foreach (var id in new[] { "summary", "health", "checks", "apps", "device", "recent" }) { Assert.Contains("id=\"" + id + "\"", page); }
         Assert.DoesNotContain("href=\"#office\"", page);
         Assert.DoesNotContain("href=\"#intune\"", page);
@@ -236,6 +234,20 @@ public class HtmlReportTests
     /// The summary starts with what needs attention: Defender's blocks first, then each health check
     /// that is not OK and each work app that needs attention, each linking to its section.
     /// </summary>
+    [Fact]
+    public void A_remediation_that_still_fails_is_named_in_what_needs_attention()
+    {
+        var ok = App("11111111-2222-3333-4444-555555555555", "Contoso Reader", "OK", AppObservation.Detected);
+        var diagnosis = Diagnosis(ok);
+        diagnosis.RemediationsFailing = 1;
+        var page = HtmlReport.Build(new DeviceFacts { ComputerName = "PC1" }, null, new List<HealthResult>(), Array.Empty<string>(), Generated, "1.2.3", null, TimeZoneInfo.Utc, null, diagnosis);
+        Assert.Contains(">Remediations</a>: 1 remediation fails or still finds its issue; a support package names it and the script that failed</li>", page);
+        Assert.DoesNotContain("Nothing needs attention in these checks.", page);
+        diagnosis.RemediationsFailing = 0;
+        page = HtmlReport.Build(new DeviceFacts { ComputerName = "PC1" }, null, new List<HealthResult>(), Array.Empty<string>(), Generated, "1.2.3", null, TimeZoneInfo.Utc, null, diagnosis);
+        Assert.DoesNotContain(">Remediations</a>", page);
+    }
+
     [Fact]
     public void The_summary_starts_with_what_needs_attention_Defender_blocks_first()
     {

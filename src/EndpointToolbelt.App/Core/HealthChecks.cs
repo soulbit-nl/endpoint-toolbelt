@@ -694,6 +694,9 @@ public static class HealthChecks
     /// (<see cref="NextStep"/>): Retry work apps and settings only for the Intune and IME rows it can help,
     /// another row's own fix or step, or none ("See the list above.").
     /// </summary>
+    /// <summary>The verdict while a repair waits for a restart: the checks are fine, the repair is not finished.</summary>
+    public const string HealthyButRestart = "The checks look fine. Restart the device to finish the repair.";
+
     public static (string Text, Tone Tone) Summary(IEnumerable<HealthResult> results)
     {
         var list = results.ToList();

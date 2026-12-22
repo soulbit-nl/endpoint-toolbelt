@@ -114,8 +114,13 @@ public class AccessibilityTests
         {
             Assert.Equal("Polite", (string)xaml.Descendants().Single(e => (string)e.Attribute(x + "Name") == live).Attribute("AutomationProperties.LiveSetting"));
         }
-        // The app list's rows are buttons named by their text (Enter or Space chooses one).
-        var row = xaml.Descendants().Single(e => (string)e.Attribute(x + "Name") == "AppList").Descendants().Single(e => e.Name.LocalName == "Button");
+        // The app list's rows are buttons named by their text (Enter or Space chooses one); the group of
+        // apps no longer assigned has the same rows.
+        foreach (var list in new[] { "AppList", "AppGoneList" })
+        {
+            Assert.Equal("{StaticResource AppRowTemplate}", (string)xaml.Descendants().Single(e => (string)e.Attribute(x + "Name") == list).Attribute("ItemTemplate"));
+        }
+        var row = xaml.Descendants().Single(e => (string)e.Attribute(x + "Key") == "AppRowTemplate").Descendants().Single(e => e.Name.LocalName == "Button");
         Assert.Equal("{Binding AccessibleName}", (string)row.Attribute("AutomationProperties.Name"));
         Assert.Equal("{Binding SelectedTag}", (string)row.Attribute("AutomationProperties.ItemStatus"));
     }
@@ -130,7 +135,8 @@ public class AccessibilityTests
                 System.Array.Empty<EndpointToolbelt.App.Core.AppEvidence>(), new DateTime(2026, 11, 10, 14, 0, 0, DateTimeKind.Utc));
             var row = new AppRowView(finding, selected: true);
             Assert.Equal("Failed", row.ObservationWord);
-            Assert.StartsWith("Contoso Agent: Failed. assigned to you", row.AccessibleName);
+            Assert.StartsWith("Contoso Agent: Failed, ", row.AccessibleName);
+            Assert.Contains(". assigned to you", row.AccessibleName);
             Assert.Equal("Selected", row.SelectedTag);
             Assert.Equal("", new AppRowView(finding, selected: false).SelectedTag);
         });
@@ -266,7 +272,7 @@ public class AccessibilityTests
                 MainWindowPagesTests.Call(window, "ShowPage", MainWindowPagesTests.PageValue("Apps"), false);
                 var detected = MainWindowPagesTests.Diagnosis("diag0012", now.AddMinutes(3), "OK", now.AddMinutes(2));
                 MainWindowPagesTests.Invoke(window, "ApplyDiagnosis", detected);
-                Assert.StartsWith("Post-check: App detected", MainWindowPagesTests.Get<TextBlock>(window, "AppDetailPostCheck").Text);
+                Assert.StartsWith("Post-check: App installed", MainWindowPagesTests.Get<TextBlock>(window, "AppDetailPostCheck").Text);
                 AssertAxeRules(window, "app path with App detected");
                 var gone = MainWindowPagesTests.Diagnosis("diag0013", now.AddMinutes(4));
                 MainWindowPagesTests.Invoke(window, "ApplyDiagnosis", gone);

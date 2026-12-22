@@ -81,7 +81,7 @@ public static class Words
     public static string FixText(HealthFix fix) => FixLink(fix);
 
     /// <summary>The help text of a button that says <see cref="RetryStep"/>: what it does.</summary>
-    public const string RetryStepHelp = "Intune is asked to check this device again, and the app installer tries every failed work app again. Nothing is removed.";
+    public const string RetryStepHelp = "For all your work apps: the app installer (Intune Management Extension) restarts and tries every failed app again, and Intune is asked to send all settings again. It starts at once. Nothing is removed, except an app your IT support assigned for removal whose removal failed: that is tried again too.";
 }
 
 /// <summary>
@@ -205,8 +205,8 @@ public static class RunWords
                 : action == OneDriveReset.HistoryName ? OneDriveReset.ResultWords(fields[2])
                 : null;
             // An exit 2 whose findings were only OK or INFO: completed, not "with warnings".
-            if (words == null && (first == EngineExitCode.Warnings || first == EngineExitCode.Success) && fields[2] == ResultPresenter.HistoryInfo) { words = "completed (INFO)"; }
-            if (words != null) { return words + " (" + first.ToString(CultureInfo.InvariantCulture) + ", reference " + fields[1] + ")"; }
+            if (words == null && (first == EngineExitCode.Warnings || first == EngineExitCode.Success) && fields[2] == ResultPresenter.HistoryInfo) { words = "completed, with notes only"; }
+            if (words != null) { return words + " (exit code " + first.ToString(CultureInfo.InvariantCulture) + ", run ID " + fields[1] + ")"; }
         }
         // The tools that run in the app (ToolOutcome codes).
         if (action is "RefreshSignIn" or "ResetSignInCache" or "ClearTeamsCache" && isNumber && code is >= 0 and <= 5)

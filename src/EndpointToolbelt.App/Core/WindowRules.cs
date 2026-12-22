@@ -283,6 +283,7 @@ public sealed class ButtonState
         ButtonBlock.AlreadyRunning => ButtonRules.AlreadyRunningText,
         ButtonBlock.TooMany => ButtonRules.TooManyText,
         ButtonBlock.Conflict => ButtonRules.WaitingText(WaitsFor(button).Value),
+        ButtonBlock.WindowBusy => ButtonRules.WindowBusyText,
         _ => null,
     };
 

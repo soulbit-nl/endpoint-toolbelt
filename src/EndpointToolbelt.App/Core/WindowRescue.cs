@@ -278,6 +278,23 @@ public sealed class WindowRescueOutcome
 /// </summary>
 public static class WindowRescue
 {
+    /// <summary>The app's name as people know it: Windows calls File Explorer "Windows Explorer".</summary>
+    public static string PlainAppName(string name)
+        => string.Equals((name ?? "").Trim(), "Windows Explorer", StringComparison.OrdinalIgnoreCase) ? "File Explorer" : name ?? "";
+
+    /// <summary>The window's title without the app's name at its end ("Meeting notes - Notepad"); empty when the title is only that name.</summary>
+    public static string PlainTitle(string title, string appName)
+    {
+        var text = (title ?? "").Trim();
+        foreach (var name in new[] { (appName ?? "").Trim(), PlainAppName(appName).Trim() })
+        {
+            if (name.Length == 0) { continue; }
+            if (string.Equals(text, name, StringComparison.OrdinalIgnoreCase)) { return ""; }
+            if (text.EndsWith(" - " + name, StringComparison.OrdinalIgnoreCase)) { return text.Substring(0, text.Length - name.Length - 3).TrimEnd(); }
+        }
+        return text;
+    }
+
     public const string Name = "Bring my window back";
     // The row's title and subtitle on Choose a problem and the page's title.
     public const string ProblemTitle = "A window is off the screen";

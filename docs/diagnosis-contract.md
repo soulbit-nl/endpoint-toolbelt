@@ -178,7 +178,23 @@ setting asks for; a file rule with its environment variables expanded as the ser
 a 32-bit rule on 64-bit Windows as a 32-bit process sees it: `%ProgramFiles%` is
 `%ProgramFiles(x86)%`, the Windows folder's `System32` is `SysWOW64` except the folders WOW64 does not
 redirect, and `Sysnative` is `System32`), without following a link; an MSI rule through Windows Installer's product state and version. A detection script is never
-read or run: its last run in the IME log stands for it. A rule for the user's own registry hive or
+read or run: its last run in the IME log stands for it. When Windows PowerShell refused to run the
+script from that file (it is not signed while a policy allows only signed scripts, scripts are
+disabled, or PowerShell ran it in ConstrainedLanguage mode), the script rule is `notChecked` and its
+`found` names that refusal: the script never ran, so it says nothing about the app. The IME runs an
+app's requirement script from the same file name, and only its app log says which script it saved
+before a run. That log is kept for minutes where the agent log keeps a day, so the engine pairs the
+newest runs of a file with the app log's saves (`detectkind` is `detection` for such a run) and a
+run the app log no longer covers is named as one of the app's detection or requirement script. A
+requirement run never stands for the detection script. When the app is known to have a requirement
+script (the app log saved one from that file, or the IME says its requirement script decided), a run
+the app log does not name proves nothing about the app (`detectmayreq` is `yes`, its script rule is
+`notChecked`). The agent's runs
+are taken in the order it wrote them: a run in the user's session is written in the user's own time
+zone, and a paired run gets the app log's time; a run is paired with a save in another clock only
+when its own time is out of the agent's order. When PowerShell refused the requirement script of the app's revision
+(`reqrefused`, `requtc`), an app the IME calls not applicable because of its requirement script
+says that its requirement script was blocked (or, for a refused run the logs no longer name, that a script of this app was blocked) and needs attention, also when the list of at most 150 apps is cut. A rule for the user's own registry hive or
 profile folders is `notChecked`, as is a file rule that compares anything but existence or a version.
 
 | Field | Meaning |

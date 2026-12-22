@@ -228,7 +228,10 @@ public static class UpdateCheck
     }
 
     /// <summary>The start-up notice: "Endpoint Toolbelt 1.1.2 is available." It says nothing about who updates the app.</summary>
-    public static string NoticeLine(UpdateOffer offer) => ProductInfo.DisplayName + " " + offer.Version + " is available.";
+    public static string NoticeLine(UpdateOffer offer) => ProductInfo.DisplayName + " " + offer.Version + " is available. Your IT department brings it to your PC; if you installed the app yourself, get it from the product page.";
+
+    /// <summary>About's line on what the version check asks, and that IT can switch it off for everyone.</summary>
+    public static string CheckLine => "The version check asks " + new Uri(FeedUrl).Host + " once at start-up. Your IT department can switch it off for everyone.";
 
     /// <summary>The notice's one link: the product's page on the publisher's site, which keeps the release notes; fixed in the code.</summary>
     public const string ReleaseNotesUrl = ProductInfo.ProductsUrl;

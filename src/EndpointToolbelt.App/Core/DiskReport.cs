@@ -70,7 +70,9 @@ internal static class DiskReport
         + ".more{margin-top:8px}.more summary{cursor:pointer;color:var(--link);text-decoration:underline;font-weight:600;padding:6px 0}"
         + ".map{width:100%;height:auto;display:block}.map rect{stroke:var(--card);stroke-width:2}.map text{fill:var(--map-text);font-size:13px;pointer-events:none}.map .t2{font-size:11px}"
         + ".coverage{border-left:4px solid var(--warn);background:var(--warn-soft);padding:12px 16px;margin:16px 0}"
-        + ".coverage summary{cursor:pointer;font-weight:600}.coverage ul{margin:8px 0 0;padding-left:20px}"
+        + ".coverage summary{cursor:pointer;font-weight:600}.coverage ul{margin:8px 0 0;padding-left:20px}.coverage.calm{border-left-color:var(--info);background:var(--info-soft)}"
+        // Two lists beside each other only where both have room for their names.
+        + "@media (max-width:1300px){.cols{grid-template-columns:1fr}}"
         + "@media (max-width:900px){.row{grid-template-columns:minmax(0,1fr) 80px 70px}.row .sh{display:none}}"
         // Printed, the folder colours are the light ones, as the rest of the page.
         + "@media print{:root{--c0:#c2410c;--c1:#2563eb;--c2:#0f766e;--c3:#7c3aed;--c4:#be185d;--c5:#0e7490;--c6:#6b7280;--map-text:#ffffff}.panels details>*{display:revert}.coverage{break-inside:avoid}}";
@@ -86,7 +88,8 @@ internal static class DiskReport
         var used = scan.Whole;
         var html = new StringBuilder(128 * 1024);
         ReportPage.Head(html, "Disk space report " + driveLabel, Style);
-        ReportPage.Aside(html, "Disk space report", new[] { ("overview", "Overview"), ("folders", "Folders"), ("files", "Largest files"), ("types", "File types"), ("map", "Map"), ("coverage", "Scan coverage") }, version);
+        // The side bar leads to the overview, the views as one entry (the tabs choose among them) and the coverage.
+        ReportPage.Aside(html, "Disk space report", new[] { ("overview", "Overview"), ("folders", "Details"), ("coverage", "Scan coverage") }, version);
 
         ReportPage.Header(html, "Disk space report", HeaderLine(scan, driveLabel, now, version, measuring));
 
@@ -94,7 +97,7 @@ internal static class DiskReport
         Coverage(html, scan, measuring);
 
         ReportPage.Tabs(html, new[] { ("folders", "Folders"), ("files", "Largest files"), ("types", "File types"), ("map", "Map") });
-        Folders(html, scan, used);
+        Folders(html, scan, used, new DiskKeptFiles(scan.Largest));
         Files(html, scan);
         Types(html, scan, used);
         Map(html, scan);
@@ -136,8 +139,8 @@ internal static class DiskReport
         }
         else
         {
-            html.Append("<div class=\"tile free\"><b>").Append(E(DiskSize.Text(scan.DriveFree))).Append("</b><span>free (").Append(E(DiskSize.Share(scan.DriveFree, scan.DriveTotal))).Append(")</span></div>")
-                .Append("<div class=\"tile\"><b>").Append(E(DiskSize.Text(used))).Append("</b><span>used</span></div>")
+            html.Append("<div class=\"tile free\"><b>").Append(E(DiskSize.Text(scan.DriveFree))).Append("</b><span>free (").Append(E(DiskSize.Share(scan.DriveFree, scan.DriveTotal))).Append(" of the drive)</span></div>")
+                .Append("<div class=\"tile\"><b>").Append(E(DiskSize.Text(used))).Append("</b><span>used (").Append(E(DiskSize.Share(used, scan.DriveTotal))).Append(" of the drive)</span></div>")
                 .Append("<div class=\"tile\"><b>").Append(E(DiskSize.Text(scan.DriveTotal))).Append("</b><span>capacity</span></div>");
         }
         var first = parts.FirstOrDefault();
@@ -155,17 +158,19 @@ internal static class DiskReport
                 .Append(E(coloured[i].Name + ": " + DiskSize.Text(coloured[i].Allocated))).Append("\"></i>");
         }
         var rest = Math.Max(0, used - shown);
-        html.Append("<i class=\"k6\" style=\"width:").Append(Percent(rest, whole)).Append("%\" title=\"").Append(E("Other: " + DiskSize.Text(rest))).Append("\"></i></div>");
+        var otherName = folder ? "Other folders and files" : "Other folders and files, and Windows' own space";
+        html.Append("<i class=\"k6\" style=\"width:").Append(Percent(rest, whole)).Append("%\" title=\"").Append(E(otherName + ": " + DiskSize.Text(rest))).Append("\"></i></div>");
         html.Append("<ul class=\"legend\">");
         for (var i = 0; i < coloured.Count; i++)
         {
             html.Append("<li><span class=\"sw k").Append(i).Append("\"></span>").Append(E(coloured[i].Name)).Append(" <b>").Append(E(DiskSize.Text(coloured[i].Allocated))).Append("</b></li>");
         }
-        html.Append("<li><span class=\"sw k6\"></span>Other <b>").Append(E(DiskSize.Text(rest))).Append("</b></li>");
+        html.Append("<li><span class=\"sw k6\"></span>").Append(E(otherName)).Append(" <b>").Append(E(DiskSize.Text(rest))).Append("</b></li>");
         if (!folder) { html.Append("<li><span class=\"sw kf\"></span>Free <b>").Append(E(DiskSize.Text(scan.DriveFree))).Append("</b></li>"); }
         html.Append("</ul>");
+        html.Append("<p class=\"note\" style=\"margin-top:14px\">").Append(E("The percentages in the lists below are shares of the " + (folder ? "folder's size" : "used space") + ", " + DiskSize.Text(used) + ".")).Append("</p>");
 
-        html.Append("<div class=\"cols\" style=\"margin-top:18px\"><div><h3>Largest ").Append(E(where)).Append("</h3><table>");
+        html.Append("<div class=\"cols\" style=\"margin-top:8px\"><div><h3>Largest ").Append(E(where)).Append("</h3><table>");
         var top = parts.Take(TopFolders).ToList();
         var folderScale = top.Select(n => n.Allocated).DefaultIfEmpty(0).Max();
         foreach (var part in top)
@@ -233,7 +238,7 @@ internal static class DiskReport
 
     // --- Folders ------------------------------------------------------------------------------------
 
-    private static void Folders(StringBuilder html, DiskScan scan, long used)
+    private static void Folders(StringBuilder html, DiskScan scan, long used, DiskKeptFiles kept)
     {
         html.Append("<section class=\"panel\" id=\"folders\"><h2>Where the space sits</h2><p class=\"note\">The folders that hold the most space, as deep as it is held: a folder whose space sits mostly in one of its folders makes way for that folder.</p><table>");
         var deep = LargestFolders(scan, used);
@@ -247,18 +252,18 @@ internal static class DiskReport
         html.Append("</table><h2 style=\"margin-top:20px\">Folder tree</h2><p class=\"note\">The largest first, ")
             .Append(TreeDepth.ToString(CultureInfo.InvariantCulture)).Append(" levels deep. Smaller folders are counted in each folder's \"other\" line. Share is of the used space.</p>")
             .Append("<div class=\"tree\"><div class=\"row head\"><span>Folder</span><span class=\"n\">Size</span><span class=\"sh\">Share</span><span class=\"n\">Files</span></div>\r\n");
-        Tree(html, scan.Root, 0, used);
+        Tree(html, scan.Root, 0, used, kept);
         html.Append("</div></section>\r\n");
     }
 
-    private static void Tree(StringBuilder html, DiskNode node, int depth, long used)
+    private static void Tree(StringBuilder html, DiskNode node, int depth, long used, DiskKeptFiles kept)
     {
         var minimum = (long)(used * SmallShare);
         var children = depth < TreeDepth && node.Access is DiskAccess.Open or DiskAccess.Partial
             ? node.Folders.Where(f => f.Allocated >= minimum && f.Allocated > 0 || f.Access == DiskAccess.Closed && (!f.SizeKnown || f.MeasuredInPart)).Take(ChildrenShown).ToList()
             : new List<DiskNode>();
         var css = "d" + Math.Min(depth, 3).ToString(CultureInfo.InvariantCulture);
-        if (children.Count == 0)
+        if (children.Count == 0 && (depth >= TreeDepth || node.OwnFileCount == 0 || kept.In(node).Count == 0))
         {
             Row(html, node, "row leaf " + css, used);
             return;
@@ -266,7 +271,7 @@ internal static class DiskReport
         html.Append(depth <= 1 ? "<details open>" : "<details>").Append("<summary>");
         Row(html, node, "row " + css, used);
         html.Append("</summary>");
-        foreach (var child in children) { Tree(html, child, depth + 1, used); }
+        foreach (var child in children) { Tree(html, child, depth + 1, used, kept); }
         var inner = "row leaf muted d" + Math.Min(depth + 1, 3).ToString(CultureInfo.InvariantCulture);
         var others = node.Folders.Except(children).ToList();
         if (others.Count > 0)
@@ -276,13 +281,39 @@ internal static class DiskReport
                 .Append(E(DiskSize.Text(size))).Append("</span><span class=\"sh\">").Append(Bar(size, used)).Append("</span><span class=\"n\">")
                 .Append(E(others.Sum(f => f.FileCount).ToString("N0", CultureInfo.InvariantCulture))).Append("</span></div>");
         }
-        if (node.OwnFileCount > 0)
-        {
-            html.Append("<div class=\"").Append(inner).Append("\"><span class=\"name\">Files in this folder</span><span class=\"n\">").Append(E(DiskSize.Text(node.OwnFilesAllocated)))
-                .Append("</span><span class=\"sh\">").Append(Bar(node.OwnFilesAllocated, used)).Append("</span><span class=\"n\">")
-                .Append(E(node.OwnFileCount.ToString("N0", CultureInfo.InvariantCulture))).Append("</span></div>");
-        }
+        if (node.OwnFileCount > 0) { OwnFiles(html, node, depth + 1, used, kept); }
         html.Append("</details>\r\n");
+    }
+
+    /// <summary>
+    /// A folder's own files as one line, which opens to the largest of them (the files the scan
+    /// kept for Largest files) and the rest as one line.
+    /// </summary>
+    private static void OwnFiles(StringBuilder html, DiskNode node, int depth, long used, DiskKeptFiles kept)
+    {
+        var css = "d" + Math.Min(depth, 3).ToString(CultureInfo.InvariantCulture);
+        var files = kept.In(node).Where(f => f.Allocated > 0).ToList();
+        string Line(string cls, string name, long bytes, string count, string title = "") =>
+            "<div class=\"" + cls + "\"><span class=\"name\"" + (title.Length > 0 ? " title=\"" + E(title) + "\"" : "") + ">" + name + "</span><span class=\"n\">" + E(DiskSize.Text(bytes))
+            + "</span><span class=\"sh\">" + Bar(bytes, used) + "</span><span class=\"n\">" + E(count) + "</span></div>";
+        var head = E(Words.Count(node.OwnFileCount, "file") + " in this folder");
+        var total = node.OwnFileCount.ToString("N0", CultureInfo.InvariantCulture);
+        if (files.Count == 0)
+        {
+            html.Append(Line("row leaf muted " + css, head, node.OwnFilesAllocated, total));
+            return;
+        }
+        html.Append("<details><summary>").Append(Line("row muted " + css, head, node.OwnFilesAllocated, total)).Append("</summary>");
+        var inner = "row leaf d" + Math.Min(depth + 1, 3).ToString(CultureInfo.InvariantCulture);
+        foreach (var file in files)
+        {
+            var name = E(file.Name) + (file.OfWindows ? "<span class=\"tag\">part of Windows, do not delete</span>" : "");
+            html.Append(Line(inner, name, file.Allocated, "1", file.Path));
+        }
+        var restBytes = node.OwnFilesAllocated - files.Sum(f => f.Allocated);
+        var restCount = node.OwnFileCount - files.Count;
+        if (restCount > 0 && restBytes > 0) { html.Append(Line(inner + " muted", E(Words.Count(restCount, "smaller file")), restBytes, restCount.ToString("N0", CultureInfo.InvariantCulture))); }
+        html.Append("</details>");
     }
 
     private static void Row(StringBuilder html, DiskNode node, string css, long used)
@@ -449,7 +480,9 @@ internal static class DiskReport
 
     private static void Coverage(StringBuilder html, DiskScan scan, bool measuring)
     {
-        html.Append("<details class=\"coverage\" id=\"coverage\"><summary>").Append(E(CoverageLine(scan, measuring))).Append("</summary>");
+        // Orange only when part of the space is unknown; a scan that read or measured everything is calm.
+        var calm = !measuring && scan.NotReadInFull == 0;
+        html.Append("<details class=\"coverage").Append(calm ? " calm" : "").Append("\" id=\"coverage\"><summary>").Append(E(CoverageLine(scan, measuring))).Append("</summary>");
         var lines = new List<string>
         {
             Words.Count(scan.Files, "file") + " in " + Words.Count(scan.FolderCount, "folder") + " read with your own rights.",
@@ -466,7 +499,7 @@ internal static class DiskReport
         if (scan.Links > 0) { lines.Add(Words.Count(scan.Links, "link") + " to other places were not followed, so nothing is counted twice."); }
         if (scan.PartialFolders > 0) { lines.Add(Words.Count(scan.PartialFolders, "folder") + " could be read in part only."); }
         if (scan.IsFolder) { lines.Add("Only " + scan.Root.Path + " was scanned, not the whole drive."); }
-        else { lines.Add(DiskSize.Text(scan.NotReached) + " of the used space was not reached by the scan: Windows' own records (the file table, restore points) and folders without a size."); }
+        else if (scan.NotReached > 0) { lines.Add(DiskAnalyzerView.NotReachedText(scan)); }
         lines.Add("Sizes are the space files take on the drive (size on disk); the file size column of Largest files is their length.");
         html.Append("<ul>");
         foreach (var line in lines) { html.Append("<li>").Append(E(line)).Append("</li>"); }

@@ -80,13 +80,39 @@ public class MainWindowPagesTests
         thread?.Join(TimeSpan.FromSeconds(10));
     }
 
+    [Fact]
+    public async System.Threading.Tasks.Task A_window_test_that_waits_does_not_run_another_one_inside_it()
+    {
+        var other = false;
+        System.Threading.Tasks.Task second = null;
+        OnSta(() =>
+        {
+            second = System.Threading.Tasks.Task.Run(() => OnSta(() => other = true));
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (clock.Elapsed < TimeSpan.FromMilliseconds(500)) { Drain(); Thread.Sleep(20); }
+            Assert.False(other);
+        });
+        await second;
+        Assert.True(other);
+    }
+
+    /// <summary>One window test at a time: see <see cref="OnSta"/>.</summary>
+    private static readonly object oneAtATime = new();
+
+    /// <summary>
+    /// Runs a test on the shared UI thread. A test that waits (<see cref="Drain"/>) runs that thread's
+    /// queue, so a test of another class queued meanwhile would run inside it, and the waiting test's
+    /// time would run out: the next one is queued only when this one has ended.
+    /// </summary>
     internal static void OnSta(Action action)
     {
         Exception error = null;
-        Ui.Value.Invoke(() =>
+        void Run() => Ui.Value.Invoke(() =>
         {
             try { action(); } catch (Exception ex) { error = ex; }
         });
+        if (Ui.Value.CheckAccess()) { Run(); }
+        else { lock (oneAtATime) { Run(); } }
         if (error != null) { throw new Xunit.Sdk.XunitException(error.ToString()); }
     }
 
@@ -127,6 +153,11 @@ public class MainWindowPagesTests
         window.SettingsPath = stem + "-settings.json";
         window.RunsFolderOverride = stem + "-runs";
         window.HistoryOverride = stem + "-history.log";
+        // Nor the user's Downloads folder: a run that ended with warnings copies its log there.
+        window.DownloadsOverride = stem + "-downloads";
+        // Nor the installed service of this PC: a test that wants one gives its window a fake. Without this, a test
+        // window started real runs (Check my apps) in the service of the developer's own PC, which its app then offered.
+        SetField(window, "_gateway", new ServiceGateway(stem + "-incoming", _ => throw new InvalidOperationException("No test reaches the installed service.")));
         // Nor this PC's Office apps and network adapters, nor its health checks after a tool.
         window.OfficeApps = OfficeSafeModeTests.FakeOffice.With(word: true, excel: true);
         // Nor this PC's OneDrive (not installed unless a test says so), and no pause after a safe-mode start.
@@ -333,7 +364,7 @@ public class MainWindowPagesTests
             search.Text = "BitLocker";
             // Check compliance settings reads BitLocker too; the tool whose job it is comes first.
             Assert.Equal(new[] { "Back up recovery key", "Check compliance settings" }, ToolRows(window).Select(r => r.Name));
-            Assert.Equal("2 tools found: Back up recovery key, Check compliance settings.", Get<TextBlock>(window, "ToolSearchResult").Text);
+            Assert.Equal("2 tools found, the best match first.", Get<TextBlock>(window, "ToolSearchResult").Text);
             // Narrow, the tools found take the tiles' place, each with its group.
             Assert.Equal(Visibility.Collapsed, Get<System.Windows.Controls.Primitives.UniformGrid>(window, "CategoryTiles").Visibility);
             Assert.Equal(Visibility.Visible, Get<StackPanel>(window, "ToolListPanel").Visibility);
@@ -341,10 +372,11 @@ public class MainWindowPagesTests
 
             // Word starts only, across the groups: "ime" finds the IME tools, never the clock ("time").
             search.Text = "ime";
-            Assert.Equal(new[] { "LogsButton", "FullResetButton" }, ToolRows(window).Select(r => r.Tool.Button).Take(2));
+            Assert.Equal("FullResetButton", ToolRows(window)[0].Tool.Button);
+            Assert.Contains(ToolRows(window), r => r.Tool.Button == "LogsButton");
             Assert.DoesNotContain(ToolRows(window), r => r.Tool.Button == "SyncClockButton");
             search.Text = "cache";
-            Assert.StartsWith("3 tools found: ", Get<TextBlock>(window, "ToolSearchResult").Text);
+            Assert.StartsWith("3 tools found, ", Get<TextBlock>(window, "ToolSearchResult").Text);
             Assert.Equal(new[] { ToolGroup.Apps, ToolGroup.SignIn, ToolGroup.Microsoft365 }, ToolRows(window).Select(r => r.Tool.Group).Distinct().OrderBy(g => g));
             search.Text = "Company Portal";
             Assert.Equal("PortalButton", ToolRows(window)[0].Tool.Button);
@@ -415,12 +447,13 @@ public class MainWindowPagesTests
             Call(window, "ShowPage", PageValue("It"), false);
             // Each tile: its tools and how their last runs ended, in words.
             Assert.Equal("4 tools · last run OK", Get<TextBlock>(window, "WindowsTileSummary").Text);
-            Assert.Equal("5 tools · 1 warning", Get<TextBlock>(window, "MicrosoftTileSummary").Text);
+            Assert.Equal("6 tools · 1 warning", Get<TextBlock>(window, "MicrosoftTileSummary").Text);
             Assert.Equal("2 tools", Get<TextBlock>(window, "SignInTileSummary").Text);
             Assert.Equal("4 tools", Get<TextBlock>(window, "DefenderTileSummary").Text);
-            Assert.Equal("5 tools", Get<TextBlock>(window, "AppsTileSummary").Text);
-            Assert.Equal("5 tools", Get<TextBlock>(window, "NetworkTileSummary").Text);
-            Assert.Equal("Microsoft 365, 5 tools, 1 warning", AutomationProperties.GetName(Get<Button>(window, "MicrosoftTile")));
+            Assert.Equal("4 tools", Get<TextBlock>(window, "AppsTileSummary").Text);
+            Assert.Equal("4 tools", Get<TextBlock>(window, "NetworkTileSummary").Text);
+            Assert.Equal("1 tool", Get<TextBlock>(window, "LogsTileSummary").Text);
+            Assert.Equal("Microsoft 365, 6 tools, 1 warning", AutomationProperties.GetName(Get<Button>(window, "MicrosoftTile")));
             // The recent runs say how each ended, and name a check in the app as people know it.
             var recent = ((IEnumerable<RecentRunView>)Get<ItemsControl>(window, "RecentRuns").ItemsSource).ToList();
             // "<time> · <tool> · <how it ended>", without the reference.
@@ -432,7 +465,7 @@ public class MainWindowPagesTests
             Call(window, "OnCategoryTile", Get<Button>(window, "MicrosoftTile"), new RoutedEventArgs());
             Assert.Equal("List", ItViewOf(window));
             Assert.Equal("list", Field(window, "_focusIntent"));
-            Assert.Equal(new[] { "Clear Teams cache", "Start Word in safe mode", "Start Excel in safe mode", "Start Outlook (classic) in safe mode", "Start PowerPoint in safe mode" }, ToolRows(window).Select(r => r.Name));
+            Assert.Equal(ToolCatalog.InGroup(ToolGroup.Microsoft365).Select(t => t.Name), ToolRows(window).Select(r => r.Name));
             Assert.Equal("", ToolRows(window)[1].ResultText);
             Assert.StartsWith("WARNING · ", ToolRows(window)[0].ResultText);
             Assert.Equal(Visibility.Visible, Get<DockPanel>(window, "ItBackBar").Visibility);
@@ -441,11 +474,11 @@ public class MainWindowPagesTests
             Call(window, "OnToolRow", new Button { DataContext = ToolRows(window)[0] }, new RoutedEventArgs());
             Assert.Equal("Detail", ItViewOf(window));
             Assert.Equal("Clear Teams cache", Get<TextBlock>(window, "ToolDetailTitle").Text);
-            // No admin-rights fact; it has no typical time of a minute or more, so only what it closes.
+            // No admin-rights fact; its typical time and what it closes.
             Assert.Null(window.FindName("FactRights"));
-            Assert.Contains("Closes Teams", Get<TextBlock>(window, "FactChanges").Text);
-            Assert.Equal(Visibility.Collapsed, Get<StackPanel>(window, "FactTimePanel").Visibility);
-            Assert.Equal(1, Get<System.Windows.Controls.Primitives.UniformGrid>(window, "ToolFacts").Columns);
+            Assert.Contains("Asks before Teams closes", Get<TextBlock>(window, "FactChanges").Text);
+            Assert.Equal(Visibility.Visible, Get<StackPanel>(window, "FactTimePanel").Visibility);
+            Assert.Equal(2, Get<System.Windows.Controls.Primitives.UniformGrid>(window, "ToolFacts").Columns);
             Assert.StartsWith("WARNING · ", Get<TextBlock>(window, "ToolLastRunText").Text);
             // No reference on the detail page; it stays in View details, the run log and Copy details for IT.
             Assert.DoesNotContain("local-0a1b2c3d", Get<TextBlock>(window, "ToolLastRunText").Text);
@@ -459,7 +492,7 @@ public class MainWindowPagesTests
             Assert.True((bool)Invoke(window, "ItBack"));
             Assert.Equal("List", ItViewOf(window));
             Assert.Equal("row:TeamsCacheButton", Field(window, "_focusIntent"));
-            Assert.Equal(5, ToolRows(window).Count);
+            Assert.Equal(6, ToolRows(window).Count);
             Assert.Same(Get<Border>(window, "MainStatusHost"), Get<StackPanel>(window, "StatusPanel").Parent);
             Assert.True((bool)Invoke(window, "ItBack"));
             Assert.Equal("Tiles", ItViewOf(window));
@@ -507,7 +540,7 @@ public class MainWindowPagesTests
             window.ToolInvoker = pressed.Add;
             Call(window, "ShowPage", PageValue("It"), false);
             // Every tool, through the search for all of its group's rows, narrow.
-            foreach (var group in new[] { "AppsTile", "SignInTile", "MicrosoftTile", "WindowsTile", "DefenderTile", "NetworkTile" })
+            foreach (var group in new[] { "AppsTile", "SignInTile", "MicrosoftTile", "WindowsTile", "DefenderTile", "NetworkTile", "LogsTile" })
             {
                 Call(window, "OnCategoryTile", Get<Button>(window, group), new RoutedEventArgs());
                 foreach (var row in ToolRows(window))
@@ -609,10 +642,6 @@ public class MainWindowPagesTests
             Assert.True((bool)Invoke(window, "ItBack"));
             Assert.Equal(Visibility.Visible, Get<Border>(window, "MainStatusHost").Visibility);
             Assert.Same(Get<Border>(window, "MainStatusHost"), panel.Parent);
-            // A message of Open IME logs belongs to it.
-            Call(window, "LogsMessage", "The IME Logs folder does not exist on this device.", Tone.Warning);
-            Call(window, "OpenTool", ToolCatalog.ByButton("LogsButton"), true);
-            Assert.Same(Get<Border>(window, "DetailStatusHost"), panel.Parent);
         });
     }
 
@@ -858,7 +887,7 @@ public class MainWindowPagesTests
             // Only the app that needs attention is listed at first, under its heading; the detected one behind the link.
             var rows = ((IEnumerable<AppRowView>)Get<ItemsControl>(window, "AppList").ItemsSource).ToList();
             Assert.Equal(new[] { "Contoso Agent" }, rows.Select(r => r.Label));
-            Assert.Equal("Selected", rows[0].SelectedTag);
+            Assert.Equal("", rows[0].SelectedTag);
             Assert.Equal("Apps that need attention (1)", Get<TextBlock>(window, "AppListHeading").Text);
             Assert.Equal("Show all 2 apps", Get<Button>(window, "AppListToggle").Content);
             Call(window, "ShowPage", PageValue("Apps"), false);
@@ -866,7 +895,7 @@ public class MainWindowPagesTests
             Call(window, "OnAppListToggle", window, new RoutedEventArgs());
             rows = ((IEnumerable<AppRowView>)Get<ItemsControl>(window, "AppList").ItemsSource).ToList();
             Assert.Equal(new[] { "Contoso Agent", "Contoso Viewer" }, rows.Select(r => r.Label));
-            Assert.Equal("Detected", rows[1].ObservationWord);
+            Assert.Equal("Installed", rows[1].ObservationWord);
             Assert.Equal("All apps (2)", Get<TextBlock>(window, "AppListHeading").Text);
             Assert.Equal(Visibility.Collapsed, Get<StackPanel>(window, "AppsTop").Visibility);
             Assert.Equal(Visibility.Collapsed, Get<Border>(window, "AppDetail").Visibility);
@@ -1069,11 +1098,11 @@ public class MainWindowPagesTests
             // A newer record that says detected: App detected, with its evidence.
             var later = Diagnosis("diag0003", now.AddMinutes(3), "OK", now.AddMinutes(2));
             Assert.True((bool)Invoke(window, "ApplyDiagnosis", later));
-            Assert.Equal("App detected: Contoso Agent", Get<TextBlock>(window, "AppDetailTitle").Text);
-            Assert.StartsWith("Post-check: App detected", Get<TextBlock>(window, "AppDetailPostCheck").Text);
+            Assert.Equal("App installed: Contoso Agent", Get<TextBlock>(window, "AppDetailTitle").Text);
+            Assert.StartsWith("Post-check: App installed", Get<TextBlock>(window, "AppDetailPostCheck").Text);
             Assert.Equal(Visibility.Collapsed, Get<Button>(window, "CheckAgainButton").Visibility);
             var row = Assert.Single((IEnumerable<AppRowView>)Get<ItemsControl>(window, "AppList").ItemsSource);
-            Assert.Equal("App detected", row.ObservationWord);
+            Assert.Equal("App installed", row.ObservationWord);
             Assert.Equal(PostCheckState.Detected, Assert.Single(RemedyStore.Load(folder.Combine(RemedyStore.FileName), RemedyStore.CurrentUser(), DateTime.UtcNow)).State);
         });
     }

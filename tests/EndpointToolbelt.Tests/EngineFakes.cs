@@ -48,8 +48,12 @@ internal sealed class FakeRegistry : IRegistry
         return _keys.Keys.Where(k => k.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && k.IndexOf('\\', prefix.Length) < 0).Select(k => k.Substring(prefix.Length)).ToList();
     }
 
+    /// <summary>Thrown by ValueNames for this key (a key whose values cannot be listed).</summary>
+    public HashSet<string> UnreadableValues { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     public IReadOnlyList<string> ValueNames(string subKey) =>
-        _keys.TryGetValue(subKey, out var values) ? values.Keys.ToList() : throw new ArgumentException("The key " + subKey + " does not exist.");
+        UnreadableValues.Contains(subKey) ? throw new UnauthorizedAccessException("The values of " + subKey + " cannot be read.")
+        : _keys.TryGetValue(subKey, out var values) ? values.Keys.ToList() : throw new ArgumentException("The key " + subKey + " does not exist.");
 
     public void DeleteKeyTree(string subKey)
     {

@@ -217,7 +217,7 @@ public class IpRenewalTests
     {
         var outcome = Outcome("got-usable-address");
         Assert.Equal("0|ab12cd34|got-usable-address", ResultPresenter.HistoryResult(outcome));
-        Assert.Equal("2026-11-12 11:00 +01:00  Get a new IP address: got a usable address (0, reference ab12cd34)",
+        Assert.Equal("2026-11-12 11:00 +01:00  Get a new IP address: got a usable address (exit code 0, run ID ab12cd34)",
             RunWords.HistoryLine("2026-11-12 11:00:00 +01:00;CONTOSO\\user;RenewIpAddress;0|ab12cd34|got-usable-address"));
         Assert.Equal("Get a new IP address", ActionText.Name(ToolbeltAction.RenewIpAddress));
     }
@@ -234,9 +234,9 @@ public class IpRenewalTests
     [Fact]
     public void The_page_says_each_adapters_state_and_why_it_is_not_offered_without_an_address()
     {
-        Assert.Equal("Ethernet · no usable address (169.254.x.x)", IpRenewal.StateLine(Adapter(selfAssigned: true)));
-        Assert.Equal("Wi-Fi · has a usable address", IpRenewal.StateLine(Adapter(kind: AdapterKind.WiFi, usable: true)));
-        Assert.Equal("Ethernet · fixed address", IpRenewal.StateLine(Adapter(dhcp: false)));
+        Assert.Equal("Ethernet · connected, but without a usable address", IpRenewal.StateLine(Adapter(selfAssigned: true)));
+        Assert.Equal("Wi-Fi · connected, has a usable address", IpRenewal.StateLine(Adapter(kind: AdapterKind.WiFi, usable: true)));
+        Assert.Equal("Ethernet · connected, fixed address", IpRenewal.StateLine(Adapter(dhcp: false)));
         Assert.Equal("", IpRenewal.NotOffered(Adapter()));
         Assert.StartsWith("Not offered: this adapter uses a fixed address", IpRenewal.NotOffered(Adapter(dhcp: false)));
         Assert.StartsWith("Not offered: this adapter is turned off", IpRenewal.NotOffered(Adapter(enabled: false)));

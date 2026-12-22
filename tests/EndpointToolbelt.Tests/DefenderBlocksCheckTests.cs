@@ -1039,7 +1039,7 @@ public class DefenderBlocksCheckTests
             DefenderCheck.LogLine("ab12cd34", DefenderCheck.Of(outcome)));
         Assert.Contains(ResultPresenter.Final(outcome).LogLines, l => l.Contains("DEFENDERCHECK run=ab12cd34"));
         Assert.Equal("2|ab12cd34|detections", ResultPresenter.HistoryResult(outcome));
-        Assert.Equal("2026-11-19 17:00 +01:00  Check Defender blocks: detections logged (2, reference ab12cd34)",
+        Assert.Equal("2026-11-19 17:00 +01:00  Check Defender blocks: detections logged (exit code 2, run ID ab12cd34)",
             RunWords.HistoryLine("2026-11-19 17:00:00 +01:00;CONTOSO\\user;CheckDefenderBlocks;2|ab12cd34|detections"));
         Assert.Equal("Microsoft Defender · last 14 days · detections 2 · rule blocks 47 · folder blocks 0 · network blocks 0 · audits 0 · other users' events 3 (not shown) · not read: SmartScreen in Edge, the firewall", DefenderCheck.TicketLine(outcome));
         Assert.Equal("Microsoft Defender · its operational log could not be read", DefenderCheck.TicketLine(Outcome("unreadable", 2)));

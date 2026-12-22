@@ -233,6 +233,27 @@ public class DiagnosisAreasTests : IDisposable
         Assert.Equal(DiagnosisNextKinds.Support, issue.Next.Kind);
     }
 
+    [Fact]
+    public void A_record_that_spans_several_lines_is_read_whole_and_never_counted_as_an_unknown_format()
+    {
+        var logs = _folder.Combine("imelogs-multiline");
+        Directory.CreateDirectory(logs);
+        File.WriteAllText(Path.Combine(logs, "AppWorkload.log"),
+            ImeLine("Get policies = [{\"Id\":\"x\",\r\n\"Name\":\"Contoso Agent\"}]\r\nsecond line\r\nthird line", Now.AddHours(-2)) +
+            ImeLine("[Win32App][DetectionActionHandler] Detection for policy with id: " + AppDetection + " resulted in action status: Success and detection state: NotDetected.", Now.AddHours(-1), thread: 5));
+        _h.Services.ImePaths.LogsFolder = logs;
+        var apps = new AppStateReadout { Present = true };
+        apps.Rows.Add(new AppStateRow { AppId = AppDetection, ScopeId = AppState.DeviceScopeId, Verdict = "PACKAGING", Intent = "Required", ErrorCode = "0x87D1041C", KeyWrittenUtc = Now.AddDays(-7) });
+        _h.Clock.UtcNow = Now;
+
+        var analysis = DeviceDiagnosis.Read(_h.NewRun(), apps, new string('a', 32));
+
+        var coverage = analysis.Coverage.Single(c => c.Source == "imeLog/AppWorkload");
+        Assert.Equal(2, coverage.RecordsRead);
+        Assert.False(coverage.Skipped.ContainsKey("unknownFormat"));
+        Assert.Equal("The app installed, but its detection rule does not find it.", Assert.Single(analysis.Issues).Title);
+    }
+
     // --- The device areas ------------------------------------------------------------------------
 
     [Fact]
@@ -498,6 +519,65 @@ public class DiagnosisAreasTests : IDisposable
 
         var json = Encoding.UTF8.GetString(DiagnosisJson.Serialize(new DiagnosisAnalysis { Header = new DiagnosisHeader(), Issues = issues }));
         Assert.DoesNotContain("secret script output", json);
+    }
+
+    // A sync session as Windows logs it, from record `first` on: start, optionally throttled inside, end, optionally a retry.
+    private static IEnumerable<MdmEvent> SyncSession(long first, DateTime end, string result, bool throttled = false, bool retry = false)
+    {
+        yield return FakeMdmEvents.New(208, first, end.AddMinutes(-1), ("Message1", Enrollment));
+        if (throttled) yield return FakeMdmEvents.New(201, first + 1, end.AddSeconds(-30), ("HexInt1", "x"), ("HRESULT", "0x801901AD"));
+        yield return FakeMdmEvents.New(209, first + 2, end, ("HRESULT", result));
+        if (retry) yield return FakeMdmEvents.New(287, first + 3, end.AddSeconds(5), ("Message1", Enrollment), ("UInt1", "1"));
+    }
+
+    private (DiagnosisAnalysis Analysis, DiagnosisReadNotes Notes) ReadSync(params IEnumerable<MdmEvent>[] sessions)
+    {
+        _h.Registry.Put(@"TEST\Enrollments\" + Enrollment, "ProviderID", "MS DM Server");
+        _h.Registry.Put(@"TEST\Enrollments\" + Enrollment, "EnrollmentState", 1);
+        var events = sessions.SelectMany(e => e).ToArray();
+        _h.MdmEvents.Events = (log, _) => log == Mdm.SyncLog ? events : Array.Empty<MdmEvent>();
+        _h.Clock.UtcNow = Now;
+        var notes = new DiagnosisReadNotes();
+        return (DeviceDiagnosis.Read(_h.NewRun(), null, new string('f', 32), notes: notes, forPackage: true), notes);
+    }
+
+    [Fact]
+    public void A_sync_the_service_throttled_with_a_queued_retry_is_information_within_a_day_of_a_successful_sync()
+    {
+        // Throttled in the session, Windows retries, a success 4 hours before: no issue, and the last-sync area names it.
+        var (calm, notes) = ReadSync(SyncSession(10, Now.AddHours(-5), "0x0"), SyncSession(20, Now.AddHours(-1), "0x82AC000B", throttled: true, retry: true));
+        Assert.DoesNotContain(calm.Issues, i => i.Type == DiagnosisIssueTypes.MdmSync);
+        Assert.Equal(Now.AddHours(-1), notes.ThrottledSyncUtc);
+        var area = DeviceAreas.LastSync(new DeviceAreaFacts { NowUtc = Now, Sync = notes });
+        Assert.Equal("ok", area.Verdict);
+        Assert.Contains("Intune asked this device to wait (throttled) at " + Now.AddHours(-1).ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture) + " UTC, and Windows retries by itself.", area.Summary);
+
+        // The success more than a day before: a warning that waits for Windows' retry.
+        var stale = Assert.Single(ReadSync(SyncSession(10, Now.AddHours(-30), "0x0"), SyncSession(20, Now.AddHours(-1), "0x82AC000B", throttled: true, retry: true)).Analysis.Issues, i => i.Type == DiagnosisIssueTypes.MdmSync);
+        Assert.Equal(DiagnosisIssueStates.Waiting, stale.State);
+        Assert.Contains("no sync succeeded in the 24 hours before", stale.Title);
+
+        // No success in the log: a warning that claims no more than the log shows.
+        var unknown = Assert.Single(ReadSync(SyncSession(20, Now.AddHours(-1), "0x82AC000B", throttled: true, retry: true)).Analysis.Issues, i => i.Type == DiagnosisIssueTypes.MdmSync);
+        Assert.Equal(DiagnosisIssueStates.Waiting, unknown.State);
+        Assert.Contains("the sync log shows no successful sync before it", unknown.Title);
+
+        // Without throttling in the same session, or without a retry, the failure stands.
+        foreach (var failed in new[]
+        {
+            SyncSession(20, Now.AddHours(-1), "0x82AC000B", retry: true),
+            SyncSession(20, Now.AddHours(-1), "0x82AC000B", throttled: true),
+        })
+        {
+            var issue = Assert.Single(ReadSync(SyncSession(10, Now.AddHours(-5), "0x0"), failed).Analysis.Issues, i => i.Type == DiagnosisIssueTypes.MdmSync);
+            Assert.Equal(DiagnosisIssueStates.LastFailedStateUnknown, issue.State);
+            Assert.Equal("The device management sync failed.", issue.Title);
+        }
+
+        // Throttling of an older session explains nothing about a newer failure.
+        var older = Assert.Single(ReadSync(SyncSession(10, Now.AddHours(-5), "0x0"), SyncSession(20, Now.AddHours(-3), "0x82AC000B", throttled: true, retry: true),
+            SyncSession(30, Now.AddHours(-1), "0x82AC000B")).Analysis.Issues, i => i.Type == DiagnosisIssueTypes.MdmSync);
+        Assert.Equal(DiagnosisIssueStates.LastFailedStateUnknown, older.State);
     }
 
     [Fact]

@@ -86,7 +86,7 @@ public class NextStepAndCopyForItTests
         Assert.Equal("no restart for over a week", Uptime.Signal(Now.AddDays(-7), Now, restartPending: false));
         Assert.Equal("a restart is waiting", Uptime.Signal(Now.AddHours(-1), Now, restartPending: true));
         Assert.Equal("", Uptime.Signal(null, Now, restartPending: false));
-        Assert.Equal("Restarted 12 days ago · no restart for over a week", Uptime.HomeLine(Now.AddDays(-12.4), Now, restartPending: false));
+        Assert.Equal("This PC: restarted 12 days ago · no restart for over a week", Uptime.HomeLine(Now.AddDays(-12.4), Now, restartPending: false));
         Assert.Equal("the device has not restarted for 12 days", Uptime.ItSignal(Now.AddDays(-12.4), Now, restartPending: false));
         Assert.Equal("a restart is waiting", Uptime.ItSignal(Now.AddDays(-12.4), Now, restartPending: true));
     }
@@ -281,7 +281,7 @@ public class NextStepAndCopyForItTests
             MainWindowPagesTests.Call(window, "SetDiagnosis", AppDecisions.From(run, now), run);
             MainWindowPagesTests.Call(window, "ShowPage", MainWindowPagesTests.PageValue("Apps"), false);
             var lines = Lines(window.PathTicketText());
-            Assert.Equal("Endpoint Toolbelt · App diagnosis · Reference diag0056", lines[0]);
+            Assert.Equal("Endpoint Toolbelt · Check my apps · Reference diag0056", lines[0]);
             Assert.StartsWith("App version · ", lines[1]);
             Assert.Equal("Health · all 10 checks OK", lines[6]);
             Assert.StartsWith("Evidence · ", lines[7]);
@@ -297,16 +297,16 @@ public class NextStepAndCopyForItTests
         {
             var window = Window(CompactLayoutTests.Health());
             var text = MainWindowPagesTests.Get<TextBlock>(window, "UptimeText");
-            Assert.Equal("Restarted 3 hours ago", text.Text);
+            Assert.Equal("This PC: restarted 3 hours ago", text.Text);
             Assert.Equal(Visibility.Visible, MainWindowPagesTests.Get<DockPanel>(window, "UptimeLine").Visibility);
 
             window.BootClock = () => DateTime.UtcNow.AddDays(-12).AddMinutes(-5);
             MainWindowPagesTests.Call(window, "ShowHome");
-            Assert.Equal("Restarted 12 days ago · no restart for over a week", text.Text);
+            Assert.Equal("This PC: restarted 12 days ago · no restart for over a week", text.Text);
 
             window.BootClock = () => DateTime.UtcNow.AddMinutes(-61);
             MainWindowPagesTests.Invoke(window, "ApplyHealth", new StatusInfo(), false, CompactLayoutTests.Health(warn: HealthChecks.PendingRestart), new DsregInfo(), false);
-            Assert.Equal("Restarted 1 hour ago · a restart is waiting", text.Text);
+            Assert.Equal("This PC: restarted 1 hour ago · a restart is waiting", text.Text);
 
             // The app never restarts the device; nothing in the window offers it.
             Assert.Null(window.FindName("RestartNowButton"));

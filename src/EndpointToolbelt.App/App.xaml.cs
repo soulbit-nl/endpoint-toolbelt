@@ -32,6 +32,26 @@ public partial class App : Application
         TaskScheduler.UnobservedTaskException += (_, args) => { LogError(args.Exception); args.SetObserved(); };
 
 
+        // A log file to open (Open with, or a path on the command line) or the log viewer's shortcut:
+        // the log viewer alone, in a process of its own, next to an open main window; no service, no
+        // single-instance check.
+        if (LogViewerStart.Requested(e.Args, out var logFile))
+        {
+            base.OnStartup(e);
+            ThemeManager.Apply(this);
+            SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+            if (ToolPolicy.IsOff(SwitchedOffTools.ReadPolicy(), ToolPolicy.OpenImeLogs))
+            {
+                MessageDialog.Show(null, "Log viewer", "Your organization switched the log viewer off on this PC.");
+                Shutdown(0);
+                return;
+            }
+            var viewer = new LogViewerWindow(logFile);
+            MainWindow = viewer;
+            viewer.Show();
+            return;
+        }
+
         if (!TakeInstance())
         {
             Shutdown(0);

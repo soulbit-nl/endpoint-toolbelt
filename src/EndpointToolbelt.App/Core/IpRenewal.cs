@@ -42,21 +42,27 @@ public static class IpRenewal
     /// <summary>The history's action name (the service action's name, as every service run).</summary>
     public const string HistoryName = nameof(ToolbeltAction.RenewIpAddress);
 
-    /// <summary>The adapter's state on the page (one short line; no address).</summary>
+    /// <summary>The adapter's state on the page (one short line); the kind only where the connection's name does not say it already ("Ethernet").</summary>
     public static string StateLine(NetAdapter adapter)
     {
         if (adapter == null) { return ""; }
         var kind = AdapterRules.KindWords(adapter.Kind);
-        return AdapterRules.Block(adapter) switch
+        var state = AdapterRules.Block(adapter) switch
         {
-            RenewBlock.NoDriver => kind + " · no working driver",
-            RenewBlock.Disabled => kind + " · turned off",
-            RenewBlock.NoMedia => kind + (adapter.Kind == AdapterKind.WiFi ? " · not connected to a network" : " · no cable connected"),
-            RenewBlock.FixedAddress => kind + " · fixed address",
-            RenewBlock.NotPhysical => kind,
-            _ => kind + (adapter.UsableIpv4 ? " · has a usable address" : adapter.SelfAssignedOnly ? " · no usable address (169.254.x.x)" : " · no usable address"),
+            RenewBlock.NoDriver => "no working driver",
+            RenewBlock.Disabled => "turned off",
+            RenewBlock.NoMedia => adapter.Kind == AdapterKind.WiFi ? "not connected to a network" : "no cable connected",
+            RenewBlock.FixedAddress => "connected, fixed address",
+            RenewBlock.NotPhysical => "",
+            _ => adapter.UsableIpv4 ? "connected, has a usable address" : "connected, but without a usable address",
         };
+        if (state.Length == 0) { return kind; }
+        return NameSaysKind(adapter) ? char.ToUpperInvariant(state[0]) + state.Substring(1) : kind + " · " + state;
     }
+
+    /// <summary>The connection's own name is, or starts with, the adapter's kind ("Ethernet", "Wi-Fi 2").</summary>
+    private static bool NameSaysKind(NetAdapter adapter)
+        => string.IsNullOrWhiteSpace(adapter.Name) || adapter.Name.StartsWith(AdapterRules.KindWords(adapter.Kind), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Why the chosen adapter is not offered a new address, with its next step; empty when it is offered.</summary>
     public static string NotOffered(NetAdapter adapter)
@@ -67,16 +73,20 @@ public static class IpRenewal
             RenewBlock.NoDriver => "Not offered: this adapter has no working driver. Contact your IT support.",
             RenewBlock.Disabled => "Not offered: this adapter is turned off. Turn it on in Settings > Network & internet > Advanced network settings.",
             RenewBlock.NoMedia => adapter.Kind == AdapterKind.WiFi ? "Not offered: this adapter is not connected to Wi-Fi. Connect to Wi-Fi first." : "Not offered: no network cable is connected. Plug in the cable first.",
-            RenewBlock.FixedAddress => "Not offered: this adapter uses a fixed address, so there is no lease to renew. If the address seems wrong, contact your IT support.",
+            RenewBlock.FixedAddress => "Not offered: this adapter uses a fixed address, so there is no new one to ask for. If the address seems wrong, contact your IT support.",
             RenewBlock.NotPhysical => "Not offered: this is not a physical network adapter.",
             _ => "",
         };
     }
 
+    /// <summary>The verdict on "can't connect" while an adapter has no usable address; on the page only, so it may name the connection.</summary>
+    public static string PathVerdict(NetAdapter adapter)
+        => (string.IsNullOrWhiteSpace(adapter?.Name) ? "A network adapter" : "\"" + adapter.Name + "\"") + " has no usable IP address, so it cannot reach the network. Try " + Name + " below.";
+
     /// <summary>The short confirmation before the renew: the connection on that adapter drops for a moment.</summary>
     public static string ConfirmText(NetAdapter adapter)
-        => "Windows asks the network for a new address for the " + AdapterRules.KindWords(adapter?.Kind ?? AdapterKind.Other) + " adapter"
-            + (string.IsNullOrEmpty(adapter?.Name) ? "" : " (" + adapter.Name + ")") + ". Its connection drops for a moment, also for anyone else signed in to this device.";
+        => "Windows asks the network for a new address for "
+            + (string.IsNullOrEmpty(adapter?.Name) ? "the " + AdapterRules.KindWords(adapter?.Kind ?? AdapterKind.Other) + " adapter" : "\"" + adapter.Name + "\"") + ". Its connection drops for a moment, also for anyone else signed in to this device.";
 
     /// <summary>The run's <c>ip-renew</c> record, or null.</summary>
     public static IpRenewRecord Of(RunOutcome outcome) => outcome?.Records.LastOrDefault(r => r.Type == "ip-renew" && r.Renewal != null)?.Renewal;

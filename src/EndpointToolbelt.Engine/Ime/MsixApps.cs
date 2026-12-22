@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Management;
 using System.Text.RegularExpressions;
+using EndpointToolbelt.Platform;
 
 namespace EndpointToolbelt.Engine.Ime;
 

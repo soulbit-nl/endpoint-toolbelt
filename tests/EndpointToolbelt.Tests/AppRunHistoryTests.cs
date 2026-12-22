@@ -150,12 +150,12 @@ public class AppRecentRunsTests
         var zone = TimeZoneInfo.FindSystemTimeZoneById("W. Europe Standard Time");
         var now = new DateTime(2026, 11, 10, 15, 0, 0, DateTimeKind.Utc);
         var diagnosis = new EndpointToolbelt.App.Ui.RecentRunView(RunLogStore.Describe(@"C:\runs\20261110-130000Z_DiagnoseApps_ab12cd34.log"), zone, nowUtc: now);
-        Assert.Equal("14:00 · App diagnosis", diagnosis.Text);
+        Assert.Equal("14:00 · Check my apps", diagnosis.Text);
         Assert.Equal(@"C:\runs\20261110-130000Z_DiagnoseApps_ab12cd34.log", diagnosis.Path);
         var check = new EndpointToolbelt.App.Ui.RecentRunView(RunLogStore.Describe(@"C:\runs\20260715-080000Z_Connectivitytest_local-0a1b2c3d.log"), zone, RunVerdict.Ok, nowUtc: now);
         // A check in the app is named as its tool is, and a run says how it ended; another day has its date.
         Assert.Equal("15 Jul 10:00 · Check Microsoft connections · OK", check.Text);
-        Assert.StartsWith("Open the log of App diagnosis", diagnosis.AccessibleName);
+        Assert.StartsWith("Open the log of Check my apps", diagnosis.AccessibleName);
         Assert.Equal("Open the log of Check Microsoft connections, OK, 2026-07-15 10:00:00 (UTC+02:00)", check.AccessibleName);
         // A safe-mode start by its app, with its outcome in words; never "ENDED" and never the reference.
         var word = new EndpointToolbelt.App.Ui.RecentRunView(RunLogStore.Describe(@"C:\runs\20261110-094200Z_StartWordinsafemode_local-b7e05a66.log"), zone, RunVerdict.Requested, "Start requested", now);
@@ -253,24 +253,24 @@ public class AppToolRunsTests
         string SignIn(ToolRun run) => ToolRuns.GroupSummary(ToolGroup.Microsoft365, new Dictionary<string, ToolRun> { ["WordSafeButton"] = run });
         string Network(ToolRun run) => ToolRuns.GroupSummary(ToolGroup.NetworkStorage, new Dictionary<string, ToolRun> { ["FreeSpaceButton"] = run });
         // A real case: a safe-mode start that answered Not confirmed.
-        Assert.Equal("5 tools · last run not confirmed", SignIn(Run(RunVerdict.Ended, "Not confirmed")));
-        Assert.Equal("5 tools · last run not installed", SignIn(Run(RunVerdict.Ended, "Not installed")));
+        Assert.Equal("6 tools · last run not confirmed", SignIn(Run(RunVerdict.Ended, "Not confirmed")));
+        Assert.Equal("6 tools · last run not installed", SignIn(Run(RunVerdict.Ended, "Not installed")));
         // An engine run with only information, by its exit code.
-        Assert.Equal("5 tools · last run nothing to repair", Network(Run(RunVerdict.Ended, "Nothing to repair")));
-        Assert.Equal("5 tools · last run skipped: cooldown active", Network(Run(RunVerdict.Ended, "Skipped: cooldown active")));
-        Assert.Equal("5 tools · last run blocked: restart pending", Network(Run(RunVerdict.Ended, "Blocked: restart pending")));
-        Assert.Equal("5 tools · last run completed", Network(Run(RunVerdict.Ended, "Completed")));
+        Assert.Equal("4 tools · last run nothing to repair", Network(Run(RunVerdict.Ended, "Nothing to repair")));
+        Assert.Equal("4 tools · last run skipped: cooldown active", Network(Run(RunVerdict.Ended, "Skipped: cooldown active")));
+        Assert.Equal("4 tools · last run blocked: restart pending", Network(Run(RunVerdict.Ended, "Blocked: restart pending")));
+        Assert.Equal("4 tools · last run completed", Network(Run(RunVerdict.Ended, "Completed")));
         // Nothing to say: the line is left out.
-        Assert.Equal("5 tools", Network(Run(RunVerdict.Ended)));
+        Assert.Equal("4 tools", Network(Run(RunVerdict.Ended)));
         // The other verdicts keep their words; a requested start or reset adds nothing, with its outcome too.
-        Assert.Equal("5 tools · last run OK", SignIn(Run(RunVerdict.Ok)));
-        Assert.Equal("5 tools · one running", SignIn(Run(RunVerdict.Running)));
-        Assert.Equal("5 tools · last run not finished", SignIn(Run(RunVerdict.NotFinished)));
-        Assert.Equal("5 tools · 1 warning", SignIn(Run(RunVerdict.Check, "Works in safe mode")));
-        Assert.Equal("5 tools · 1 problem", SignIn(Run(RunVerdict.Problem, "Could not start")));
-        Assert.Equal("5 tools", SignIn(Run(RunVerdict.Requested, "Start requested")));
-        Assert.Equal("5 tools", ToolRuns.GroupSummary(ToolGroup.NetworkStorage, new Dictionary<string, ToolRun> { ["ResetOneDriveButton"] = Run(RunVerdict.Requested, "Reset requested") }));
-        Assert.Equal("5 tools", SignIn(Run(RunVerdict.None)));
+        Assert.Equal("6 tools · last run OK", SignIn(Run(RunVerdict.Ok)));
+        Assert.Equal("6 tools · one running", SignIn(Run(RunVerdict.Running)));
+        Assert.Equal("6 tools · last run not finished", SignIn(Run(RunVerdict.NotFinished)));
+        Assert.Equal("6 tools · 1 warning", SignIn(Run(RunVerdict.Check, "Works in safe mode")));
+        Assert.Equal("6 tools · 1 problem", SignIn(Run(RunVerdict.Problem, "Could not start")));
+        Assert.Equal("6 tools", SignIn(Run(RunVerdict.Requested, "Start requested")));
+        Assert.Equal("6 tools", ToolRuns.GroupSummary(ToolGroup.Microsoft365, new Dictionary<string, ToolRun> { ["ResetOneDriveButton"] = Run(RunVerdict.Requested, "Reset requested") }));
+        Assert.Equal("6 tools", SignIn(Run(RunVerdict.None)));
         foreach (var result in Enum.GetValues(typeof(RunVerdict)).Cast<RunVerdict>())
         {
             Assert.DoesNotContain("ended", SignIn(Run(result)), StringComparison.OrdinalIgnoreCase);
@@ -308,7 +308,7 @@ public class AppToolRunsTests
         Assert.Equal(RunVerdict.Ok, latest["SyncClockButton"].Result);
         Assert.Equal("local-0a1b2c3d", latest["ConnectivityButton"].Log.RunId);
         Assert.Equal("local-1a2b3c4d", latest["ResetSignInButton"].Log.RunId);
-        // The app diagnosis is not one of the tools; Open IME logs leaves no run.
+        // The app diagnosis is not one of the tools; the log viewer leaves no run.
         Assert.Equal(3, latest.Count);
         Assert.Equal("", ToolCatalog.ByButton("LogsButton").LogKey);
         // Every other tool's log name is its action or its check's name.
@@ -328,23 +328,23 @@ public class AppToolRunsTests
     public void A_groups_summary_counts_its_tools_and_says_how_their_last_runs_ended_in_words()
     {
         ToolRun Run(string time, RunVerdict result) => new() { Log = new StoredRunLog { StartedUtc = DateTime.Parse(time, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal) }, Result = result };
-        Assert.Equal("5 tools", ToolRuns.GroupSummary(ToolGroup.Apps, new Dictionary<string, ToolRun>()));
+        Assert.Equal("4 tools", ToolRuns.GroupSummary(ToolGroup.Apps, new Dictionary<string, ToolRun>()));
         Assert.Equal("4 tools · last run OK", ToolRuns.GroupSummary(ToolGroup.Windows, new Dictionary<string, ToolRun> { ["SyncClockButton"] = Run("2026-11-12T09:00:00Z", RunVerdict.Ok) }));
-        Assert.Equal("5 tools · 1 warning", ToolRuns.GroupSummary(ToolGroup.Microsoft365, new Dictionary<string, ToolRun>
+        Assert.Equal("6 tools · 1 warning", ToolRuns.GroupSummary(ToolGroup.Microsoft365, new Dictionary<string, ToolRun>
         {
             ["TeamsCacheButton"] = Run("2026-11-12T09:00:00Z", RunVerdict.Check),
             ["WordSafeButton"] = Run("2026-11-12T10:00:00Z", RunVerdict.Ok),
         }));
-        Assert.Equal("5 tools · 1 problem · 1 warning", ToolRuns.GroupSummary(ToolGroup.Apps, new Dictionary<string, ToolRun>
+        Assert.Equal("4 tools · 1 problem · 1 warning", ToolRuns.GroupSummary(ToolGroup.Apps, new Dictionary<string, ToolRun>
         {
             ["FullResetButton"] = Run("2026-11-12T09:00:00Z", RunVerdict.Problem),
             ["PortalButton"] = Run("2026-11-12T08:00:00Z", RunVerdict.Check),
         }));
-        Assert.Equal("5 tools · last run not finished", ToolRuns.GroupSummary(ToolGroup.NetworkStorage, new Dictionary<string, ToolRun> { ["FreeSpaceButton"] = Run("2026-11-12T09:00:00Z", RunVerdict.NotFinished) }));
+        Assert.Equal("4 tools · last run not finished", ToolRuns.GroupSummary(ToolGroup.NetworkStorage, new Dictionary<string, ToolRun> { ["FreeSpaceButton"] = Run("2026-11-12T09:00:00Z", RunVerdict.NotFinished) }));
         // A tool of another group does not count.
-        Assert.Equal("5 tools", ToolRuns.GroupSummary(ToolGroup.NetworkStorage, new Dictionary<string, ToolRun> { ["SyncClockButton"] = Run("2026-11-12T09:00:00Z", RunVerdict.Problem) }));
+        Assert.Equal("4 tools", ToolRuns.GroupSummary(ToolGroup.NetworkStorage, new Dictionary<string, ToolRun> { ["SyncClockButton"] = Run("2026-11-12T09:00:00Z", RunVerdict.Problem) }));
         // A requested start adds no badge to its tile.
-        Assert.Equal("5 tools", ToolRuns.GroupSummary(ToolGroup.Microsoft365, new Dictionary<string, ToolRun> { ["WordSafeButton"] = Run("2026-11-12T09:00:00Z", RunVerdict.Requested) }));
+        Assert.Equal("6 tools", ToolRuns.GroupSummary(ToolGroup.Microsoft365, new Dictionary<string, ToolRun> { ["WordSafeButton"] = Run("2026-11-12T09:00:00Z", RunVerdict.Requested) }));
     }
 
     [Fact]
@@ -383,7 +383,7 @@ public class AppToolRunsTests
         var started = new ToolRun { Log = run.Log, Result = RunVerdict.Requested, Outcome = "Start requested" };
         Assert.Equal("Start requested · today 11:31", ToolRuns.RowText(ToolCatalog.ByButton("WordSafeButton"), started, zone, now));
         Assert.Equal("", ToolRuns.RowText(ToolCatalog.ByButton("TeamsCacheButton"), null, zone, now));
-        Assert.Equal("Opens a folder", ToolRuns.RowText(ToolCatalog.ByButton("LogsButton"), null, zone, now));
+        Assert.Equal("Opens a window", ToolRuns.RowText(ToolCatalog.ByButton("LogsButton"), null, zone, now));
         // The row's name for assistive technology says it all, so it never equals the Run button's name (the tool's name).
         EndpointToolbelt.Tests.MainWindowPagesTests.OnSta(() =>
         {
@@ -391,7 +391,7 @@ public class AppToolRunsTests
             // The short time on screen; the full date and time in the name and on the status's tooltip.
             Assert.Equal("WARNING · today 11:31", row.ResultText);
             Assert.Equal("2026-11-12 11:31", row.ResultToolTip);
-            Assert.Equal("Clear Teams cache, Microsoft 365. Closes Teams and clears its cache in your profile. Last run: WARNING, 2026-11-12 11:31.", row.AccessibleName);
+            Assert.Equal("Clear Teams cache, Microsoft 365. " + ToolCatalog.ByButton("TeamsCacheButton").PlainLine + " Last run: WARNING, 2026-11-12 11:31.", row.AccessibleName);
             Assert.NotEqual(row.Name, row.AccessibleName);
             Assert.Equal("Selected", row.SelectedTag);
             Assert.Equal("ToolRow_TeamsCache", row.RowId);

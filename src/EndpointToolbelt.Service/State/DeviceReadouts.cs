@@ -216,14 +216,10 @@ internal static class MachineProbe
     }
 
     /// <summary>Hyper-V (and Azure) guests report the manufacturer "Microsoft Corporation" and the model "Virtual Machine".</summary>
-    internal static bool IsVirtualMachine(string manufacturer, string model)
-        => string.Equals((manufacturer ?? "").Trim(), "Microsoft Corporation", StringComparison.OrdinalIgnoreCase)
-            && string.Equals((model ?? "").Trim(), "Virtual Machine", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsVirtualMachine(string manufacturer, string model) => MdmSettingEvidence.IsVirtualMachine(manufacturer, model);
 
     /// <summary>Windows Enterprise multi-session: the edition "ServerRdsh", or a product name that says multi-session.</summary>
-    internal static bool IsMultiSession(string editionId, string productName)
-        => string.Equals((editionId ?? "").Trim(), "ServerRdsh", StringComparison.OrdinalIgnoreCase)
-            || (productName ?? "").IndexOf("multi-session", StringComparison.OrdinalIgnoreCase) >= 0;
+    internal static bool IsMultiSession(string editionId, string productName) => MdmSettingEvidence.IsMultiSession(editionId, productName);
 
     /// <summary>A machine on which Windows Hello for Business cannot apply: a virtual machine or a multi-session host.</summary>
     internal static bool NoWindowsHello(MachineReadout machine) => machine?.VirtualMachine == true || machine?.MultiSession == true;
@@ -534,11 +530,7 @@ internal static class ProfileErrorsProbe
     }
 
     /// <summary>A command on a Microsoft 365 Apps installation (./Vendor/MSFT/Office/Installation/&lt;id&gt;/...).</summary>
-    internal static bool OfficeInstallation(string path)
-        => path != null && OfficeInstallationPath.IsMatch(path);
-
-    private static readonly System.Text.RegularExpressions.Regex OfficeInstallationPath =
-        new(@"^\./(?:Device/|User/)?Vendor/MSFT/Office/Installation(?:/|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
+    internal static bool OfficeInstallation(string path) => MdmSettingEvidence.OfficeInstallation(path);
 
     /// <summary>The counts and the failed settings, from events without a time (tests and older callers).</summary>
     internal static ProfileErrorsReadout Summarize(IEnumerable<(int Level, int? ProcessId, IEnumerable<object> Values)> events, Func<int?, bool> trusted, bool noWindowsHello = false)
@@ -592,13 +584,10 @@ internal static class ProfileErrorsProbe
     /// Replace or Add".
     /// </summary>
     internal static bool IsRemoval(IEnumerable<object> values)
-        => values.OfType<string>().Select(v => v.Trim(' ', '(', ')')).Any(v =>
-            (v.StartsWith("Clear", StringComparison.OrdinalIgnoreCase) || v.StartsWith("Delete", StringComparison.OrdinalIgnoreCase))
-            && v.IndexOf("Delete", StringComparison.OrdinalIgnoreCase) >= 0);
+        => values.OfType<string>().Any(MdmSettingEvidence.IsRemovalText);
 
     /// <summary>A Windows Hello for Business setting (the PassportForWork CSP, device or user).</summary>
-    internal static bool WindowsHelloSetting(string path)
-        => path != null && path.IndexOf("/Vendor/MSFT/PassportForWork/", StringComparison.OrdinalIgnoreCase) >= 0;
+    internal static bool WindowsHelloSetting(string path) => MdmSettingEvidence.WindowsHelloSetting(path);
 
     internal static bool KnownHarmless(string path) => MdmSettingEvidence.KnownHarmless(path);
 

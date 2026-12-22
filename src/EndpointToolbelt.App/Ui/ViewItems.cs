@@ -45,6 +45,7 @@ public sealed class HealthRow : IExpandableRow, INotifyPropertyChanged
         Key = result.Name;
         // The plain name on screen; the technical one starts the detail.
         Name = HealthView.PlainName(result.Name);
+        About = HealthView.About(result.Name) is { Length: > 0 } about ? "  " + about : "";
         StatusWord = result.StatusWord;
         Detail = HealthView.PlainDetail(result.Name, result.Detail);
         Hint = result.Hint;
@@ -66,6 +67,10 @@ public sealed class HealthRow : IExpandableRow, INotifyPropertyChanged
     public event PropertyChangedEventHandler PropertyChanged;
 
     public string Name { get; }
+
+    /// <summary>What the check is about, after a name that does not say it by itself; empty for the others.</summary>
+    public string About { get; }
+
     /// <summary>The row's technical name (<see cref="HealthResult.Name"/>), by which the window finds it; <see cref="Name"/> is the plain one on screen.</summary>
     public string Key { get; }
 
@@ -139,7 +144,8 @@ public sealed class CardRow
         Section = card.Section ?? "";
         Word = card.Word;
         Title = card.Title;
-        Detail = card.Detail;
+        // One sentence per line on screen; the card's own text (Copy details, the logs) stays as written.
+        Detail = ReadableText.Sentences(card.Detail);
         NextStepText = card.NextStepLine;
         SupportText = card.SupportLine;
         AccessibleName = card.AccessibleName;
@@ -242,21 +248,26 @@ public sealed class StepView : INotifyPropertyChanged
 /// <summary>One app of the app diagnosis as the list shows it: its name, its observed state and its next step.</summary>
 public sealed class AppRowView
 {
-    public AppRowView(AppFinding finding, bool selected)
+    /// <param name="showId">False where no other row of the same list has this app's name (the other one waits in
+    /// the group of apps no longer assigned): the row then shows the name alone.</param>
+    public AppRowView(AppFinding finding, bool selected, bool showId = true)
     {
         Finding = finding;
         Label = finding.App.Label;
         // Two apps of one name are told apart by the start of their ID, also on the one-line row.
-        RowLabel = finding.SameNameAsAnother && !string.IsNullOrEmpty(finding.App.AppId) ? Label + " (ID " + (finding.App.AppId.Length >= 8 ? finding.App.AppId.Substring(0, 8) : finding.App.AppId) + ")" : Label;
+        ShowId = showId;
+        var withId = finding.SameNameAsAnother && showId;
+        RowLabel = withId && !string.IsNullOrEmpty(finding.App.AppId) ? Label + " (ID " + (finding.App.AppId.Length >= 8 ? finding.App.AppId.Substring(0, 8) : finding.App.AppId) + ")" : Label;
         // After a remedy the post-check's state is the one shown: "App detected" only on new evidence.
         ObservationWord = PostCheck.Word(finding);
         var where = finding.ForBothScopes ? "for this device and assigned to you" : finding.App.Scope == "user" ? "assigned to you" : "for this device";
         // An MSI or Store app says its kind first ("MSI, for this device"); a Win32 app, the usual kind, does not.
         if (finding.App.KindWord.Length > 0) { where = finding.App.KindWord + ", " + where; }
-        if (finding.SameNameAsAnother) { where += ", ID " + (finding.App.AppId.Length >= 8 ? finding.App.AppId.Substring(0, 8) : finding.App.AppId); }
+        if (withId) { where += ", ID " + (finding.App.AppId.Length >= 8 ? finding.App.AppId.Substring(0, 8) : finding.App.AppId); }
         Summary = where + (string.IsNullOrEmpty(finding.NextText) ? "" : ". " + finding.NextText);
         SelectedTag = selected ? "Selected" : "";
-        AccessibleName = Label + ": " + ObservationWord + ". " + Summary;
+        Reason = AppDecisions.ShortReason(finding);
+        AccessibleName = Label + ": " + ObservationWord + (Reason.Length == 0 ? "" : ", " + Reason) + ". " + Summary;
         ObservationBrush = ThemeBrush.Get(finding.Observation switch
         {
             AppObservation.Detected => "ToneSuccess",
@@ -269,11 +280,19 @@ public sealed class AppRowView
     public AppFinding Finding { get; }
     public string Label { get; }
 
+    /// <summary>Whether the row may show the start of the app's ID when another app has its name.</summary>
+    public bool ShowId { get; }
+
     /// <summary>The row's one line: the name, with the start of the ID when another app has the same name.</summary>
     public string RowLabel { get; }
 
     public string ObservationWord { get; }
     public string Summary { get; }
+
+    /// <summary>Why the app failed, with its code, on the row itself; empty for an app that did not fail.</summary>
+    public string Reason { get; }
+
+    public Visibility ReasonVisibility => Reason.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
 
     /// <summary>"Selected" for the app whose details are shown (the button's Tag and item status), else empty.</summary>
     public string SelectedTag { get; }
@@ -337,20 +356,31 @@ public sealed class RecentRunView
 public sealed class ToolRowView
 {
     /// <param name="unavailable">why the tool cannot run on this PC ("Not available: Word is not installed on this PC"); null when it can.</param>
-    public ToolRowView(ToolInfo tool, ToolRun run, bool showGroup, bool selected, TimeZoneInfo zone, DateTime nowUtc, Button runTarget = null, string unavailable = null)
+    public ToolRowView(ToolInfo tool, ToolRun run, bool showGroup, bool selected, TimeZoneInfo zone, DateTime nowUtc, Button runTarget = null, string unavailable = null, string foundBy = "")
     {
         Tool = tool;
         Name = tool.Name;
         Line = unavailable == null ? tool.Line : unavailable + ".";
+        // The row marks a tool for IT support beside its name; the sentence stays in the tooltip and the automation name.
+        // An app that is not installed: the row's name names it, so its line stays one line; the full reason is the tooltip and the name.
+        ShortLine = unavailable == null ? tool.RowLine : tool.Office.HasValue || tool.NeedsOneDrive ? NotInstalledRowLine : Line;
+        ItOnly = ToolCatalog.ForItOnly(tool);
+        FoundBy = foundBy ?? "";
+        // A search result says why it was found instead of what it does, so more of them fit; the line stays in the tooltip and the name.
+        if (FoundBy.Length > 0 && unavailable == null) { ShortLineVisibility = Visibility.Collapsed; }
         GroupLine = showGroup ? ToolCatalog.GroupName(tool.Group) : "";
+        Unavailable = unavailable != null;
         ResultText = unavailable == null ? ToolRuns.RowText(tool, run, zone, nowUtc) : "Not available";
+        // A tool that ran in the last day says how that run ended in place of what it does, so a group whose
+        // tools all ran still fits with a status below it; the line stays in the tooltip and the name.
+        if (unavailable == null && !tool.OpensOnly && ResultText.Length > 0) { ShortLineVisibility = Visibility.Collapsed; }
         // The short time on screen; the full date and time on the status's own tooltip and in the row's name.
         ResultToolTip = unavailable == null ? ToolRuns.RowFullWhen(tool, run, zone) : null;
         var spoken = unavailable == null ? ToolRuns.RowTextFull(tool, run, zone) : ResultText;
         ResultBrush = run == null || unavailable != null ? ThemeBrush.Get("TextMuted") : ThemeBrush.For(ToolRuns.ToneOf(run.Result));
         SelectedTag = selected ? "Selected" : "";
         RowId = "ToolRow_" + tool.Button.Replace("Button", "");
-        AccessibleName = Name + (showGroup ? ", " + GroupLine : "") + ". " + Line + " Last run: " + spoken.Replace(" · ", ", ") + ".";
+        AccessibleName = Name + (showGroup ? ", " + GroupLine : "") + ". " + Line + (FoundBy.Length == 0 ? "" : " " + FoundBy + ".") + " Last run: " + spoken.Replace(" · ", ", ") + ".";
         RunTarget = runTarget;
         // The button names its action, from the tool catalog.
         RunText = tool.ButtonText;
@@ -359,6 +389,9 @@ public sealed class ToolRowView
         // The two heavy tools keep their red outline on the row too; the others a plain button.
         RunStyle = Application.Current?.TryFindResource(tool.Heavy ? "DangerRunButton" : "RunButton") as Style;
     }
+
+    /// <summary>The row's line for an app that is not installed on this PC (Office, OneDrive).</summary>
+    public const string NotInstalledRowLine = "Not available: not installed.";
 
     /// <summary>The tool's own button on its detail page, which the row's Run button presses (its enabled state and help text follow it).</summary>
     public Button RunTarget { get; }
@@ -377,6 +410,33 @@ public sealed class ToolRowView
     public ToolInfo Tool { get; }
     public string Name { get; }
     public string Line { get; }
+
+    /// <summary>What the tool does, in the row itself (without the sentence about IT support, which the mark says).</summary>
+    public string ShortLine { get; }
+
+    /// <summary>The line shows in For IT's list; on a problem path, short on room, it is the row's tooltip only.</summary>
+    public Visibility ShortLineVisibility { get; set; } = Visibility.Visible;
+
+    /// <summary>The tool is for when IT support asks; the row marks it "IT".</summary>
+    public bool ItOnly { get; }
+
+    public Visibility ItOnlyVisibility => ItOnly ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>Why a search found the tool when its name does not say it ("Found by: proxy"); empty otherwise.</summary>
+    public string FoundBy { get; }
+
+    public Visibility FoundByVisibility => FoundBy.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+
+    /// <summary>
+    /// A tool that has not run shows no line about it. A tool that cannot run says "Not available" once: its
+    /// short line says it where that line shows, the status line only where the line is hidden (a problem path).
+    /// </summary>
+    public Visibility ResultVisibility => string.IsNullOrWhiteSpace(ResultText) || (Unavailable && ShortLineVisibility == Visibility.Visible)
+        ? Visibility.Collapsed : Visibility.Visible;
+
+    /// <summary>The tool cannot run on this PC; its short line and its line say why.</summary>
+    public bool Unavailable { get; }
+
     public string GroupLine { get; }
     public Visibility GroupLineVisibility => GroupLine.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     public string ResultText { get; }
@@ -403,18 +463,18 @@ public sealed class WindowRowView
     public WindowRowView(AppWindow window, bool selected)
     {
         Window = window;
-        AppName = window.AppName;
-        // A title that only repeats the name ("Company Portal" / "Company Portal") is shown once.
-        var sameAsName = string.Equals((window.Title ?? "").Trim(), (window.AppName ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
-        Title = sameAsName ? "" : window.Title;
-        TitleSuffix = sameAsName || string.IsNullOrWhiteSpace(window.Title) ? "" : "   " + window.Title;
-        TitleVisibility = sameAsName || string.IsNullOrWhiteSpace(window.Title) ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
+        AppName = WindowRescue.PlainAppName(window.AppName);
+        // The app's name at the end of the title ("Meeting notes - Notepad"), or a title that is only the name, is shown once.
+        Title = WindowRescue.PlainTitle(window.Title, window.AppName);
+        var sameAsName = Title.Length == 0;
+        TitleSuffix = sameAsName ? "" : "   " + Title;
+        TitleVisibility = sameAsName ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
         OffScreenWord = window.OffScreen ? "Off screen" : "";
         OffScreenVisibility = window.OffScreen ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
         SelectedTag = selected ? "Selected" : "";
-        AccessibleName = window.AppName + (sameAsName ? "" : ": " + window.Title) + (window.OffScreen ? ". Off screen" : "") + (window.CannotMove ? ". Can't move" : "");
+        AccessibleName = AppName + (sameAsName ? "" : ": " + Title) + (window.OffScreen ? ". Off screen" : "") + (window.CannotMove ? ". Can't move" : "");
         // The row's action: Bring back, or why it cannot be done for this window.
-        ActionWord = window.CannotMove ? "Can't move" : "Bring back";
+        ActionWord = window.CannotMove ? "Can't move" : window.OffScreen ? "Bring back" : "Bring to front";
         ActionBrush = ThemeBrush.Get(window.CannotMove ? "TextMuted" : "LinkText");
         ToolTipText = window.CannotMove ? AccessibleName + ". " + CannotMoveText : AccessibleName;
         RowId = "WindowRow_" + window.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture) + "_" + window.Handle.ToInt64().ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -434,7 +494,7 @@ public sealed class WindowRowView
     /// <summary>Collapsed for a window on the screen: an empty text would be an element without a size.</summary>
     public System.Windows.Visibility OffScreenVisibility { get; }
 
-    /// <summary>"Bring back", or "Can't move" for a window of an app with higher rights.</summary>
+    /// <summary>"Bring back" for a window off the screen, "Bring to front" for one on it, or "Can't move" for a window of an app with higher rights.</summary>
     public string ActionWord { get; }
 
     public System.Windows.Media.Brush ActionBrush { get; }
@@ -455,17 +515,18 @@ public sealed class WindowRowView
 
 /// <summary>
 /// One network adapter in the list of Get a new IP address: its connection name and its state in
-/// a few words. The name is shown here only, never logged; no address is shown at all.
+/// a few words, with its IPv4 address. The name and the address are shown here only, never logged or copied.
 /// </summary>
 public sealed class AdapterRowView
 {
     public AdapterRowView(EndpointToolbelt.Platform.NetAdapter adapter, string state, bool selected)
     {
         Adapter = adapter;
+        Address = string.IsNullOrEmpty(adapter.ShownIpv4) ? "" : "IP address " + adapter.ShownIpv4;
         Name = string.IsNullOrWhiteSpace(adapter.Name) ? EndpointToolbelt.Platform.AdapterRules.KindWords(adapter.Kind) : adapter.Name;
         State = state ?? "";
         SelectedTag = selected ? "Selected" : "";
-        AccessibleName = Name + ": " + State.Replace(" · ", ", ");
+        AccessibleName = Name + ": " + State.Replace(" · ", ", ") + (Address.Length == 0 ? "" : ", " + Address);
         RowId = "AdapterRow_" + adapter.InterfaceIndex.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
@@ -473,10 +534,227 @@ public sealed class AdapterRowView
     public string Name { get; }
     public string State { get; }
 
+    /// <summary>"IP address 192.0.2.10", or empty without one.</summary>
+    public string Address { get; }
+
+    public Visibility AddressVisibility => Address.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+
+    /// <summary>The word Selected on the chosen adapter's row, so the border is not the only sign.</summary>
+    public Visibility SelectedVisibility => SelectedTag.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+
     /// <summary>"Selected" for the adapter chosen, else empty.</summary>
     public string SelectedTag { get; }
     public string AccessibleName { get; }
 
     /// <summary>A stable automation ID per row ("AdapterRow_12"), for UI tests.</summary>
     public string RowId { get; }
+}
+
+/// <summary>A file the user opened before, in the log viewer's list.</summary>
+public sealed class RecentLogItem
+{
+    public const string Heading = "Recent files";
+
+    public RecentLogItem(string path) => Path = path;
+
+    public string Path { get; }
+    public string ListName => ToString();
+    public string Section { get; } = Heading;
+
+    /// <summary>The file's name and its folder, so two files of one name differ.</summary>
+    public override string ToString() => System.IO.Path.GetFileName(Path) + "  (" + System.IO.Path.GetDirectoryName(Path) + ")";
+}
+
+/// <summary>The choice at the end of the recent files that clears them.</summary>
+public sealed class ClearRecentItem
+{
+    public string ListName { get; } = "Clear recent files";
+    public string Section { get; } = RecentLogItem.Heading;
+
+    // It starts with a sign, so a path typed in the box is never completed to it.
+    public override string ToString() => "\u2715  " + ListName;
+}
+
+/// <summary>A tab of the log viewer: an open log, by its file name.</summary>
+public sealed class LogTabItem
+{
+    private static int _lastId;
+
+    public LogTabItem(LogTabState state)
+    {
+        State = state ?? throw new ArgumentNullException(nameof(state));
+        Id = System.Threading.Interlocked.Increment(ref _lastId);
+    }
+
+    public LogTabState State { get; }
+
+    /// <summary>The tab's own number while the window is open: it stays when other tabs close.</summary>
+    public int Id { get; }
+
+    /// <summary>
+    /// A tab of the last session the user has not opened yet: a package in it is not unpacked until
+    /// the user opens it (F5, or opening the file again).
+    /// </summary>
+    public bool WaitsForUser { get; set; }
+
+    public string Name
+    {
+        get
+        {
+            try { return System.IO.Path.GetFileName(State.Path.TrimEnd('\\', '/')); }
+            catch (ArgumentException) { return State.Path; }
+        }
+    }
+
+    public string CloseName => "Close " + Name;
+
+    public override string ToString() => Name;
+}
+
+/// <summary>
+/// The rows of the log viewer. A large change (a whole list, or many rows at the end) is made in
+/// one step with one notice to the list, instead of one notice per row.
+/// </summary>
+public sealed class LogRowList : System.Collections.ObjectModel.ObservableCollection<LogRow>
+{
+    /// <summary>Up to this many rows are added or removed one by one, so the list keeps its place.</summary>
+    public const int OneByOne = 500;
+
+    /// <summary>Keeps the first <paramref name="keep"/> rows and puts <paramref name="rows"/> after them.</summary>
+    public void ReplaceFrom(int keep, System.Collections.Generic.IReadOnlyList<LogRow> rows)
+    {
+        keep = Math.Max(0, Math.Min(keep, Count));
+        if (Count - keep + rows.Count <= OneByOne)
+        {
+            while (Count > keep) { RemoveAt(Count - 1); }
+            foreach (var row in rows) { Add(row); }
+            return;
+        }
+        CheckReentrancy();
+        while (Items.Count > keep) { Items.RemoveAt(Items.Count - 1); }
+        foreach (var row in rows) { Items.Add(row); }
+        OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
+        OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
+        OnCollectionChanged(new System.Collections.Specialized.NotifyCollectionChangedEventArgs(System.Collections.Specialized.NotifyCollectionChangedAction.Reset));
+    }
+}
+
+/// <summary>
+/// One row of the technical log reader: the entry's time, its type word in its tone, its first
+/// line, and a light tint of that tone for a warning, an error or a change (none in high contrast,
+/// where the word alone carries it).
+/// </summary>
+public sealed class LogRow : INotifyPropertyChanged
+{
+    public LogRow(LogEntry entry, int index = 0, HighlightRule highlight = null)
+    {
+        Entry = entry;
+        Index = index;
+        var tone = entry.Kind switch
+        {
+            LogKind.Error => "ToneError",
+            LogKind.Warning => "ToneWarning",
+            LogKind.Ok => "ToneSuccess",
+            LogKind.Change => "ToneChange",
+            LogKind.Finding or LogKind.App => "ToneInfo",
+            _ => "ToneNeutral",
+        };
+        WordBrush = ThemeBrush.Get(tone);
+        RowBrush = Brushes.Transparent;
+        if (!SystemParameters.HighContrast && entry.Kind is LogKind.Error or LogKind.Warning or LogKind.Change && WordBrush is SolidColorBrush solid)
+        {
+            var tint = new SolidColorBrush(solid.Color) { Opacity = 0.12 };
+            tint.Freeze();
+            RowBrush = tint;
+        }
+        Highlight = highlight;
+        if (highlight != null && !SystemParameters.HighContrast && ThemeBrush.Get(HighlightBrush(highlight.Tone)) is SolidColorBrush mark)
+        {
+            // A highlight rule's colour is stronger than the tint of a warning or an error, so it stands out.
+            var tint = new SolidColorBrush(mark.Color) { Opacity = 0.28 };
+            tint.Freeze();
+            RowBrush = tint;
+        }
+        var message = entry.Message ?? "";
+        Message = message.Length > MaxMessage ? message.Substring(0, MaxMessage) + "\u2026" : message;
+    }
+
+    /// <summary>The highlight rule that matched the entry, or null.</summary>
+    public HighlightRule Highlight { get; }
+
+    /// <summary>The theme colour of a highlight tone.</summary>
+    public static string HighlightBrush(HighlightTone tone) => tone switch
+    {
+        HighlightTone.Red => "ToneError",
+        HighlightTone.Orange => "ToneWarning",
+        HighlightTone.Green => "ToneSuccess",
+        HighlightTone.Blue => "ToneInfo",
+        _ => "ToneChange",
+    };
+
+    /// <summary>The most characters a row shows; the entry below the list shows the whole text.</summary>
+    internal const int MaxMessage = 2000;
+
+    private static int StableHash(string text)
+    {
+        unchecked
+        {
+            var hash = (int)2166136261;
+            foreach (var c in text) { hash = (hash ^ c) * 16777619; }
+            return hash;
+        }
+    }
+
+    public LogEntry Entry { get; }
+
+    /// <summary>The whole component, with its log's name in a merged timeline, for the tooltip of the column that may cut it; null for none.</summary>
+    public string ComponentToolTip => string.IsNullOrEmpty(Entry.Component) ? null : Entry.Component;
+
+    /// <summary>The entry's place in its log, for the log viewer, which adds rows as a file grows.</summary>
+    public int Index { get; }
+
+    /// <summary>What makes two rows the same, so a row on screen stays while the log grows; made only when asked.</summary>
+    public string Key => _key ??= MakeKey(Entry);
+
+    private string _key;
+
+    // The whole text names the row through its length and hash, so a key stays short even for an
+    // entry of megabytes (a log without line ends).
+    private static string MakeKey(LogEntry entry)
+    {
+        var text = entry.FullText ?? "";
+        return entry.Origin + "|" + entry.Line.ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + entry.Date + "|" + entry.Time + "|" + entry.Kind + "|" + entry.Component + "|"
+            + text.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + "|" + StableHash(text).ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private string _mark = "";
+
+    public event PropertyChangedEventHandler PropertyChanged;
+
+    /// <summary>A sign before the row: a star for a bookmark, an arrow for a match of Find; '' for none.</summary>
+    public string Mark
+    {
+        get => _mark;
+        set
+        {
+            if (_mark == value) { return; }
+            _mark = value ?? "";
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Mark)));
+        }
+    }
+
+    public string Time => Entry.Time;
+    public string Word => Entry.Word;
+    public string Message { get; }
+    public string Component => Entry.Component;
+    public Brush WordBrush { get; }
+    public Brush RowBrush { get; }
+
+    /// <summary>The time, the type and the whole entry, for a screen reader.</summary>
+    public string AccessibleName => (Highlight != null ? "Highlighted " + Highlight.Tone.ToString().ToLowerInvariant() + ", " : "")
+        + (Entry.Time.Length > 0 ? Entry.Time + ", " : "") + Entry.Word + (Entry.Id.Length > 0 ? " " + Entry.Id : "")
+        + (Entry.Component.Length > 0 ? ", " + Entry.Component : "") + ": " + Short(Entry.FullText);
+
+    private static string Short(string text)
+        => text == null || text.Length <= MaxMessage ? text : text.Substring(0, MaxMessage) + "\u2026";
 }

@@ -33,8 +33,8 @@ diagnosis as one page (see [Read the package without tools](#read-the-package-wi
 | Copy details for IT | A link or button on Home, on every problem page, on "My problem is not listed" and in the details drawer of a result | A short ticket text: a reference, the device facts, the evidence, what ran and the next step; for a support package also the zip's name and SHA-256 |
 | Support package | "Create support package" on Home and on "My problem is not listed", "Support package" on For IT support | `Toolbelt_yyyyMMdd.zip` in Downloads, with logs, app state and an index |
 | Run log | Saved by the app after a run that did not end well | `EndpointToolbelt_<Action>_<run ID>.log` in Downloads |
-| Device report | For IT support, "View report" | `HealthReport.txt`: every detailed check with its technical name |
-| Device report as a web page | For IT support, "Export HTML" | `EndpointToolbelt-Report-yyyyMMdd-HHmmss.html` in Downloads: the device report plus every work app and the read-only checks, run first |
+| Device report | For IT support, "Report as text" | `HealthReport.txt`: every detailed check with its technical name |
+| Device report as a web page | For IT support, "View device report" | `EndpointToolbelt-Report-yyyyMMdd-HHmmss.html` in Downloads: the device report plus every work app and the read-only checks, run first |
 
 ![The For IT support tab](images/for-it.png)
 
@@ -134,7 +134,7 @@ or none. A row without a fix whose hint names IT support ends with "Contact your
 
 ### The device report
 
-**View report** (For IT support) runs the checks again and opens `HealthReport.txt`
+**Report as text** (For IT support) runs the checks again and opens `HealthReport.txt`
 (`%LOCALAPPDATA%\EndpointToolbelt\`). It is also in every support package. Its parts, in order:
 
 1. The time it was generated, the user's time zone, and the device clock's zone when it differs.
@@ -182,7 +182,7 @@ short (below). The file on the device does not have it.
 
 ### The device report as a web page
 
-**Export HTML** (For IT support; its help text says "Export report as HTML") runs the health checks again, then the read-only checks (the app
+**View device report** (For IT support) runs the health checks again, then the read-only checks (the app
 diagnosis, Check Windows Update, Check Defender blocks, Check Microsoft connections and Check
 compliance settings, one after the other, the status saying which), saves
 `EndpointToolbelt-Report-yyyyMMdd-HHmmss.html` in the user's Downloads folder (a new file each
@@ -281,12 +281,12 @@ the last diagnosis and links to them.
 | Check Windows Update | None | 30 per hour, shared with the other read-only checks | No |
 | Check Defender blocks | None | 30 per hour, shared with the other read-only checks | No |
 | Repair Windows Update | Yes, plus other sessions | Cooldown, default 4 hours | Yes |
-| Back up recovery key | None | None | Yes |
+| Back up recovery key | Yes | None | Yes |
 | Sync clock | None | None | Yes |
 | Update Defender definitions | None | None | Yes |
 | Free up disk space | Yes, plus other sessions | None | Yes |
 | Get a new IP address | Yes, plus other sessions | None | Yes |
-| App diagnosis | None | 30 per hour, shared with the other read-only checks | No |
+| Check my apps | None | 30 per hour, shared with the other read-only checks | No |
 | Create support package | None | 4 per hour on a shared device | No |
 
 "Plus other sessions" means: when other users are signed in, the confirmation names how many,
@@ -315,7 +315,7 @@ one app."
   (IME-REFRESH-SKIPPED); the result then estimates when the IME retries each failed app by itself
   (24 hours after the failure). The exit code stays 0 when the sync was verified; the log says that
   only the sync ran, and the status says "Sync requested", not "Retry requested".
-- **Next:** the status says "Retry requested" until the retried apps are detected again. The app
+- **Next:** the status says "Retry requested" until every retried app is proven installed or removed, as assigned. The app
   checks the retried apps once by itself after a successful run.
 
 ### Clear downloaded app content
@@ -554,13 +554,225 @@ another user's profile. An organization can hide them, but a user could do the s
 | Check Microsoft connections | Nothing. Per connection (device management, sign-in, device registration, Delivery Optimization, Outlook on the web) a TCP connection, then one unauthenticated HTTPS request, directly or through the user's proxy and the machine proxy | Sends credentials to the service, follows redirects, logs URLs, headers or bodies | None | "Answered" means a certificate valid for that name and any HTTP answer; for sign-in, the public OpenID document |
 | Refresh work account sign-in | Asks Windows to renew the sign-in token (`dsregcmd /refreshprt`) | Signs anyone out | None | The token's update or expiry time moves within 60 seconds |
 | Reset sign-in cache | Empties the user's cached work account sign-in (the token broker's accounts). Word, Excel, PowerPoint, Outlook, OneNote, Access and Teams are asked to close first and get 20 seconds | Ends an app by force | Yes, then "Close open apps first" | Done; most files still in use; nothing there; apps still open or cancelled |
-| Clear Teams cache | Empties the new Teams' local cache. The app never closes Teams on its own: while Teams runs, the user quits it and chooses Continue, or chooses End Teams for me | Other Teams folders | Yes; a call or meeting ends | Done; still open or most files in use; not installed or no cache; cancelled |
+| Clear Teams cache | Empties the new Teams' local cache. The app never closes Teams on its own: while Teams runs, the user quits it and chooses **I quit Teams, continue**, or chooses End Teams for me | Other Teams folders | Yes; a call or meeting ends | Done; still open or most files in use; not installed or no cache; cancelled |
 | Reset Company Portal data | Resets the Company Portal app's data, which signs the user out of Company Portal | Removes installed apps; closes it by force | Yes, then the close question | The in-box reset command's result |
 | Reset OneDrive | Runs OneDrive's own `/reset`, then starts OneDrive again if it did not | Deletes files; claims that files sync or that the reset worked (OneDrive starts again also after a reset it could not do, and says so only in its own window); starts a second OneDrive while the reset still runs | Yes | OneDrive runs again; whether it syncs shows later. A reset still running after 2 minutes stays "Reset requested" without a restart claim (`restart=not-observed`, history code 5). Only a OneDrive that started after the reset counts as restarted; when the OneDrive from before the reset still runs, the reset did not take place: "Not reset" (`restart=old-running`, history code 6) |
 | Start Word, Excel, Outlook (classic) or PowerPoint in safe mode | Starts the app with the documented `/safe` switch | Closes an open app; starts it a second time | None | From the problem page, the user's answer: "works in safe mode" (points to an add-in or a setting, not proven) or "also fails in safe mode" (points to an Office repair). From For IT: "Start requested" |
 | Bring my window back | Moves the one window the user picks onto a screen that is connected now, or brings a visible one to the front | Moves other windows; logs window titles | None | The window lies wholly on a current screen. When Windows refuses to bring a visible one to the front, the result says it may still be behind other windows (`front=refused`, history code 7) |
 | Check compliance settings | Nothing. Shows the enrollment and last sync, BitLocker, Defender with the firewall, Secure Boot and the TPM, and the Windows version with a pending restart | Gives a compliance verdict | None | The device cannot see the compliance verdict or a Conditional Access reason; it points to Company Portal's Check status |
-| Open IME logs | Opens the IME Logs folder in File Explorer | Anything else | None | None |
+| Log viewer | Nothing. Opens the log viewer in a window of its own (below) | Writes, moves or deletes a log file | None | None |
+
+### The log viewer
+
+**Log viewer** in For IT support (group Logs) opens a log reader in a window of its own, beside
+the main window. It reads a log file, so a separate log tool is not needed on the device, and it
+changes nothing. The shortcut **Endpoint Toolbelt Log Viewer** in Start, and **Log Viewer** in the
+install folder, open it alone, without the main window (`EndpointToolbelt.exe /logviewer`).
+
+- **Which logs.** The list at the top holds the logs of the Intune Management Extension
+  (`%ProgramData%\Microsoft\IntuneManagementExtension\Logs`), of app installations
+  (`%WINDIR%\Logs\Software`, where many install scripts write), of the Configuration Manager client
+  (`%WINDIR%\CCM\Logs`) and Endpoint Toolbelt's own run logs, newest first. Above them, **Recent files** holds the last 10 files you opened with **Open a
+  file**, a drop or Open with, newest first; only files on a fixed local drive are kept there, a file
+  that is gone is left out, and **Clear recent files** empties it. **Open a file**
+  (Ctrl+O) opens any other file, a saved event log (`.evtx`) or a package, a path typed in the
+  list and Enter opens that file, and a file dropped on the window opens too. **Show in folder**
+  opens its folder in File Explorer with the file selected (the package, for a file inside one); it is
+  off until a file is open, and for a merged timeline.
+- **Which layouts.** Configuration Manager's layout (the Intune Management Extension and many
+  installers write it too): the time, the component and the type of every entry, also an entry
+  whose text runs over several lines. Fields in brackets followed by `::` (`[date time] [section]
+  [component] [type] :: text`, as written by many install scripts). Endpoint Toolbelt's run logs,
+  with their findings and changes. Any other text: a date and time at the start of a line are
+  read when there are, a line that starts with a space (a stack trace) belongs to the entry above
+  it, and a line is marked as an error when a word in it starts with error, fail or fatal, or it
+  names an exception, and as a warning when a word starts with warn. The status line says which
+  layout was read.
+- **Formats of their own.** Logs with a documented line layout are read by their own rules, with
+  their own time, type and component: Windows Installer verbose logs (Return value 3, Error
+  numbers and the engine's exit code), CBS and DISM, `setupact` and `setuperr`, the converted
+  WindowsUpdate.log, `setupapi.dev.log` (its `!!!` failures and `!` warnings), FSLogix, the new
+  Teams, WinGet, Defender's MPLog, the Edge and WebView2 installer, Microsoft 365 Apps
+  Click-to-Run, IIS and other W3C logs, JSON lines, CSV and tab-separated tables, and registry
+  exports, also the dump `mdmdiagnosticstool` writes without a header (one entry per value, its
+  key as the component). A table takes each row's time from a
+  column named for it (such as `Time`, `Timestamp`, `TimeGenerated` or a name ending in `Utc`, or a
+  `Date` and a `Time` column together), only when the cell holds a year-first date and a clock time,
+  so a row of a table can be merged with other logs on one timeline. Every time says what it is measured in:
+  UTC, an offset, or local time (where the date comes from the file's name or time, the entry says
+  so). A log of another vendor whose layout is not published is shown as written, with its codes
+  explained, and the status line says so. A file that is not text (a trace, an encrypted or
+  binary vendor log, a cabinet) is named with what opens it, never shown as text.
+- **Saved event logs.** An `.evtx` file shows one entry per event, in this PC's time zone, with
+  its ID, its provider and its own fields under it. The fields are the evidence: the text Event
+  Viewer renders needs the writer's message files, which another PC may not have. At most 200 MB
+  and 50,000 events are read.
+- **Packages.** A Toolbelt support package or an MDM diagnostics package (`mdmdiagnosticstool
+  -zip`) opens with four checks first, each with the lines that prove it and a line that names
+  the evidence it read and the evidence the package lacks: **Enrollment** (dsregcmd's join state,
+  the signed-in user's registration and sign-in token from `dsregcmd_status_user.txt`, the Intune
+  enrollment key, the second key Windows makes beside it for declared configuration (the same
+  management, so it is not counted as a second Intune enrollment), the number of other enrollment
+  keys, enrollment errors, a failed device authentication in dsregcmd, errors of
+  the device's own sign-in (a Problem only while dsregcmd does not show device authentication
+  working with a sign-in token; errors from before dsregcmd ran are then named as earlier), the other sign-in errors grouped by their AADSTS code as
+  information, and the MDM certificate the package's own
+  diagnosis measured), **Autopilot and ESP** (the Enrollment Status Page's tracked items, the
+  profile, the Autopilot and provisioning event logs, and the settings key of Windows Autopilot
+  device preparation), **Policies** (settings that failed to apply
+  in the 7 days before the package was made, without the ones Windows fails on every device (among
+  them the page status of device preparation, `DevicePreparation/PageStatus`, which Windows tries to
+  report at every sync, long after the setup);
+  Microsoft 365 Apps installs and Windows Hello settings on a device that cannot use it are
+  counted apart; a failed setting on a policy path counts as failed also when its name is not in
+  the event, a failed command of a type the check does not know is a WARNING, the warnings of those
+  days are listed by kind, and app installs
+  are judged by the app diagnosis, not as policy activity or failure) and **Sync** (in each event
+  log file the newest sync session whose end can be paired with its start, for the device's own
+  Intune enrollment, and of those the newest by time, with the result its end event reports,
+  throttling or a queued retry after it, and a newer session that did not finish or overlaps
+  another; throttling before a later successful sync is over and only named; a newest session
+  that the service throttled (`0x801901AD` in that same session, often ending with `0x82AC000B`,
+  a code Microsoft does not describe) with a retry Windows queued after it is OK as information
+  when a session of the same enrollment succeeded in the 24 hours before, with that time, and a
+  WARNING without one; a failure without throttling in the same session stays a PROBLEM, and the
+  live diagnosis and the App check follow the same rule; the sessions of the
+  declared configuration enrollment are judged beside it, a WARNING when the newest failed; when the
+  times cannot tell which session is newest, Sync is NOT PROVEN). A check
+  says OK only on positive evidence: a cached Autopilot profile or a log without errors is not
+  enough. Policies needs dated activity on a named setting in those 7 days; Autopilot and ESP
+  needs every tracked item completed and no skipped phase, and is NOT PRESENT when the device
+  tracks no setup and its logs have no errors, as on a device that has been in use for a while. A
+  device set up with Windows Autopilot device preparation, which has no Enrollment Status Page, is
+  named as such and stays NOT PROVEN: required apps outside its setup list install after the
+  desktop appears and Company Portal shows their progress, so each app's own result is in the app
+  list. When its key says so, the check adds that Company Portal has not opened the setup status
+  by itself yet. When the key keeps a failed setup, the check says so, with the error code and
+  the day when those can be read with certainty: as information, and as a PROBLEM only when the setup
+  ended less than a day before and its page is still shown. Known limit: device preparation is recognised only by values on the key
+  `HKLM\SOFTWARE\Microsoft\Provisioning\AutopilotSettings\DevicePreparation`, which Microsoft
+  does not document. When that key is empty or missing (for example after its values were cleaned
+  up, or with device preparation without desktop onboarding), the device is treated as one without
+  device preparation, as before. The log viewer sees the key only in a package that holds it, such as
+  the registry dump of the MDM diagnostics. A failed tracked item or an error in the logs is still a PROBLEM. It says WARNING when the area works
+  but needs a look (several active Intune enrollments, no sign-in token, ESP items still in progress,
+  throttling after the newest sync), NOT PROVEN without the evidence or when part of it could not be read (an event log
+  cut at its limit or refused part way, unreadable events, a cut or unreadable registry export or
+  dsregcmd output, a refused copy of one of those files, a file with a card's name that is not of
+  the format the card reads, a package with more files than are
+  listed, an MDM diagnostics package that is not readable), NOT PRESENT for an area the device
+  does not use, and LEFT OUT when the package left that part out. A problem the package's own diagnosis measured
+  is never hidden. Only WARNING and PROBLEM show as a warning and an error in the list; the other
+  states are information. What could not be read is written out on the first check it concerns, and
+  the next checks point to it. Who wrote the events cannot be checked in a package. A Toolbelt support package
+  then shows **Apps and items judged on the device**: one entry per app or item the package's own
+  diagnosis (`diagnosis/analysis.json`) judged, those that need attention first, each with its
+  state (such as FAILING or RESOLVED), the error codes with their meaning, the attempts, the
+  detection rules of an app that installed but is not detected as checked on the device (what each
+  looks for, what the device holds, and keys or paths that differ by a typo or sit in the other
+  registry view) and the next step. These are the verdicts Endpoint Toolbelt made on the device;
+  the viewer adds none of its own. For a Win32 app, Enter opens the package's `AppWorkload.log`
+  (else `IntuneManagementExtension.log`) with the app's ID searched. A package without that
+  diagnosis, such as an MDM diagnostics package, says so in one line. Below that are the
+  package's files with their formats, and a note when `NotAdded.txt` names what the package could
+  not add: Enter or a double-click opens one in the viewer (a file the package refused is listed
+  but not opened), and Back to package (Alt+B) or Backspace comes back to the file's row in the
+  package. The package is read in memory within limits (500 files and 400 MB together with the
+  MDM diagnostics package inside it, 100 MB a file, 200 MB a saved event log, no file that unpacks
+  to more than 100 times its size, no package that declares more than 2,000 files); a file whose
+  name climbs out of the package, names a stream, is a link or clashes with another file's name
+  is listed but not read. Only an event log is written to disk, under a generated name in a new
+  folder in the user's temp folder that only this user can open, and deleted as soon as it is
+  read. If the app stops while a package is read, a folder named `EndpointToolbelt-` and a random
+  name can stay in the temp folder; it holds only copies of that package's event logs and can be
+  deleted.
+- **Reading.** One row per entry with its time, its type in a word and a colour (INFO, WARNING,
+  ERROR, OK), its component and its first line. **All**, **Warnings and errors** and **Errors**
+  show those entries with their count. The search (Ctrl+F) keeps the entries with all its words
+  (in any line, the component or the ID); `OR` between words keeps either, `-word` leaves entries
+  with it out, quotes keep a phrase, `component:`, `type:`, `id:` and `line:` look in one field,
+  and `/pattern/` is a regular expression; Esc empties it. **Hide known noise** (on by default)
+  hides lines the Intune Management Extension writes as errors or warnings on healthy devices too,
+  with their count; the entry says why such a line is noise. **First error** chooses the first
+  error the list shows, F8 the next one and Shift+F8 the one before. The entry you select is shown
+  whole below the list, with its date, time, type, component and line number, and what each error
+  code in it means; drag the bar between them for more room. Ctrl+C copies the selected entry,
+  **Copy shown entries** copies the rows as the viewer shows them, and **Copy proof for IT** copies the
+  errors and warnings the list shows (Shift: the selected entry alone), at most 200, each as its
+  original lines in the file with the line number (an event or a package check as read from its
+  fields, and it says so), under the file's name, the time the entries cover, the clock the times
+  are in, and what the view leaves out (filter, search, hidden noise, the part of the file not
+  read). The status line says when another program held the clipboard and nothing was copied.
+  Nothing is masked: the proof stays in the organization, and IT needs the IDs in it. The search
+  runs in the background and a new one replaces it; it reads at most 1,000 characters, 32 words
+  and patterns of 300 characters, and stops with the reason when a pattern takes too long on one
+  entry or the search takes more than 3 seconds; the status line and the proof then say the
+  result is incomplete. A search that ran while new lines came in is matched again for them.
+- **Finding and moving.** With **Find, keep all rows** on, the search marks the entries it finds
+  with an arrow and keeps the others in view; F3 goes to the next match and Shift+F3 to the one
+  before, and the status line says which match of how many. Without it, F3 steps through the rows
+  the search keeps. **Go to** (Ctrl+G) takes a line number, a time (`HH:mm:ss`) or a date and time
+  (`yyyy-MM-dd HH:mm:ss`) and chooses the first entry shown at or after it. Ctrl+B puts a bookmark
+  (a star) on the chosen entry or takes it off; F2 and Shift+F2 go to the next and the earlier
+  bookmark. The chosen entry says how long before or after the
+  entry above it and the nearest bookmark above it it was written, in the log's own clock; entries
+  in different clocks are not compared.
+- **Highlights.** **Highlight** keeps rules of a search (in the search's own words) and a colour
+  (red, orange, green, blue or purple), at most 50; an entry the first matching rule finds gets
+  its colour (each colour shows a swatch; **Move up** and **Move down** set the order), also in the technical log of a run, and a screen reader hears the colour first.
+  Each rule gets its own time limit; when one runs out, the rows after it are not coloured and the
+  status line says so. The rules stay for this user.
+- **Tabs and a timeline.** Every file opens in a tab of its own, at most 16, with a close button
+  (Close this tab) from the first file on; closing the last one shows "No log is open". Ctrl+Tab and
+  Ctrl+Shift+Tab move between them, Ctrl+W closes one, **Merge tabs** shows from two files, and several files dropped on the window at
+  once open as tabs. A tab keeps its part, encoding, filter, search, Find mode and bookmarks.
+  **Merge tabs** puts the open logs and saved event logs on one timeline, ordered by their moment
+  in UTC (a time in local time is taken as this PC's time, an entry without a time stays after the
+  entry above it); a bar above the list
+  says how many logs it holds, with **Back to tab**; **Copy proof for IT** then names the log of each entry and gives that log's own lines; each entry names its log before its component, the newest 32 MB of each log is
+  read, two logs with the same name are numbered, the timeline follows new lines while **Follow
+  new lines** is on, and F5 puts it together again. Ctrl+W goes back to the tab, and closing a tab
+  puts the timeline together without it, its bookmarks still on their entries (with one tab left, that tab comes back as it was). Packages and `.gz` logs are not merged; the status line
+  names them and what each log brought in. When the viewer is opened without a file, it opens the
+  tabs of the last time again in the background, with their bookmarks, as far as the files still
+  exist on a fixed local drive and are not reached through a link; a file opened meanwhile goes
+  first. A package is not unpacked by itself, also when its tab comes to the front later: the middle
+  of the window says so, and F5, **Open this package** or opening the file opens it. The tabs, the
+  recent files and the rules are kept in `logviewer.txt` in
+  `%LOCALAPPDATA%\EndpointToolbelt`.
+- **More files.** A `.gz` log (a rolled-over log kept compressed) opens unpacked, up to 32 MB, and
+  is not followed. A structured log's last record is shown also when the file does not end with a line
+  break. The status line names the text encoding; **Encoding** reads the file again as UTF-8,
+  UTF-16 LE, UTF-16 BE or the system's code page when the text looks wrong.
+- **Following.** With **Follow new lines** on, the viewer reads the lines a program adds while the
+  file is open, once a second, and stays at the end when it was there. A log that is emptied or
+  replaced, also by a longer one (a log that rolls over), is read again from its start. Each read
+  takes at most 32 MB: when a log grows faster, the middle is passed over and the status line says
+  how much. A line without an end is shown in parts of 1 MB, and at most a million lines and 64
+  million characters are kept, the oldest let go first; bookmarks stay on their entries. F5 reads the file again.
+- **Limits.** The file is opened for reading and shared, so a log in use opens. A file larger than
+  32 MB is read from its last 32 MB and followed; **Part** reads any earlier part of 32 MB, which
+  is not followed. A part starts at a whole line, and in a table at a whole record, with the
+  table's header from the file's start; a table record that starts in a part is read to its end
+  there, also past the part's end, and a line or record cut at the part's end is named. Line numbers are
+  the file's own in every part. A
+  log this account may not read (some logs can be read only by an administrator) says so. The
+  text's encoding comes from its byte order mark; without one UTF-8, or the system's code page
+  for text that is no UTF-8.
+- **Open with.** The installation adds the log viewer to **Open with** for `.log` and `.lo_`
+  files in File Explorer. It does not take the place of the program that opens `.log` files
+  (usually Notepad): a user chooses it as the default in Open with, or an organization sets it
+  in its default app associations (the program ID is `EndpointToolbelt.LogFile`). On a device
+  where no other program opens `.log` files, Windows opens them in the log viewer, and so does
+  **Open log as text file**. Opened this way, the log viewer starts alone, in a
+  process of its own, as the signed-in user.
+- **The technical log of a run.** **Open in a window** next to **Open log as text file** in View details
+  shows the technical log of the result in this viewer, larger and beside the main window, with
+  the filters of a run (**Findings** and **Changes** too), and says on top when the run ran in
+  local time, that it still runs, or that its end is not known. It follows the result shown, also a run
+  that is still going on.
+- **Switched off.** The policy name `OpenImeLogs` in `DisabledTools` switches the log viewer off:
+  For IT support hides it and Open with says that the organization switched it off.
 
 ## Read the app diagnosis
 
@@ -628,7 +840,8 @@ Each app has one observed state and at most one next step.
 |---|---|
 | Awaiting evidence | The IME is still on it, a restart is needed, or a step was taken and no newer record exists yet (never for an app installed but not detected: a step on the device does not change that) |
 | Not installed (available) | Assigned as available (Intune's term) and not installed: it installs when the user chooses Install in Company Portal |
-| Detected | Installed and detected |
+| Installed | Installed and detected |
+| Removed | Assigned for removal and proven absent |
 | Failed | The newest attempt failed, with its code |
 | Unknown | The record cannot be trusted or matched; handed to IT |
 | Not applicable | The IME says the app is not meant for this device |
@@ -740,6 +953,13 @@ assignments never are. Anything short of that proof leaves the record as it read
 Copy details for IT name the first and the last of those check-ins. The app gets no step, and
 nothing is changed or removed: a removed assignment also leaves the app itself installed.
 
+On the app page these apps are not counted among the user's work apps ("Your 4 work apps"). Where
+the page lists every app (while no app needs attention, and in All apps) they are in a group at
+the bottom, "No longer assigned (3)", collapsed until opened; a search lists them with the other
+matches. When an app in use and an old record share a name, the app in use shows its name alone
+among the work apps and the old record keeps the start of its ID in the group; where both show in
+one list, as in a search, each keeps the start of its ID. The device report, the support package and Copy details for IT list every app as before.
+
 In a support package the Apps tab and `Win32AppState.csv` show `NOT-ASSIGNED` in the Verdict
 column. The engine log has one line per diagnosis with the number of check-ins found per scope
 and the number of records marked (`EndpointToolbelt:APP-ASSIGNMENTS`). If that line shows no
@@ -754,8 +974,8 @@ advice to restart, the app's Company Portal page, Copy details for IT), the app 
 
 | A later diagnosis finds | Result |
 |---|---|
-| A newer record of the same app (ID, scope, revision) that says installed and detected | App detected, with the diagnosis and the record time. For an uninstall assignment: a newer record that says the app is not on the device, "App removed" |
-| A record that now says installed and detected though its time did not move | App detected ("though its record still carries the time ...") |
+| A newer record of the same app (ID, scope, revision) that says installed and detected | App installed, with the diagnosis and the record time. For an uninstall assignment: a newer record that says the app is not on the device, "App removed" |
+| A record that now says installed and detected though its time did not move | App installed ("though its record still carries the time ...") |
 | An unchanged record | Still awaiting evidence; an app installed but not detected keeps its own finding instead ("Still not detected": its package needs fixing in Intune). Before a later diagnosis it awaits evidence like any app |
 | A newer failure | Failed, with the new code; the same code after Retry goes to IT |
 | The app gone, listed for another scope, a new revision, two matching records, a record older than the step's failure, or an assignment whose intent changed | Unknown, with Copy details for IT. On a shared device the device's and the user's records of one app are compared each with its own scope |
@@ -765,7 +985,7 @@ The absence of an error is never taken as success. Steps are kept per user in
 older than seven days is history and no longer shown.
 
 After Retry work apps and settings the status stays "Retry requested" until every retried app is
-detected again; "Done" only then and with clean health checks. A run whose IME restart and timer
+proven installed or removed, as assigned; "Done" only then and with clean health checks. A run whose IME restart and timer
 clear were skipped for other signed-in users (IME-REFRESH-SKIPPED) says "Sync requested" and
 records no step for the apps, because none was retried.
 
@@ -835,7 +1055,7 @@ what was not added.
 | Remediations | Each remediation: verdict, state, context, last run, exit codes, whether there was error output (yes or empty, never the output), status in words |
 | IME log summary | Per app the newest attempt's phase, exit code, downloaded bytes and the estimated next retry; the last check-in, a failed one after it and the last IME start; per IME log and component the errors and warnings of the last 7 days. No log text, command lines or scripts |
 | Configuration profiles | Errors and warnings of the MDM admin log, last 7 days: time, level, event ID, CSP path, result code; a row on the Microsoft 365 Apps installation is noted as judged with the work apps |
-| Enrollment Status Page | The tracking state per app and policy, the expected items and whether the device or user page is skipped |
+| Enrollment Status Page | The tracking state per app and policy, the expected items and whether the device or user page is skipped; for Windows Autopilot device preparation the value names of its settings key, without their data, and a failed setup with its error code and day when known |
 | MSI apps | MSI line-of-business apps: status, error code, version, scope, product code, download host |
 | MSIX apps | MSIX line-of-business apps: package family, status, error code, installed version, scope |
 
@@ -864,9 +1084,9 @@ UTC (`2026-11-14T09:42:00Z`).
 | What | Where | Holds |
 |---|---|---|
 | Run log for support | `Downloads\EndpointToolbelt_<Action>_<run ID>.log` | Saved after a service run that failed, ended with warnings (not when the only point is a queued sync), left a problem, ran out of time or was interrupted. A header (app version, device, user, time zone, action, run ID, result, exit code, start, and "Ended" only when confirmed, else "Captured at"), the result cards and the timeline |
-| Recent runs | `%LOCALAPPDATA%\EndpointToolbelt\runs\` | Every run and check, newest 50, at most 20 MB together; "Open full log" in the app opens them |
+| Recent runs | `%LOCALAPPDATA%\EndpointToolbelt\runs\` | Every run and check, newest 50, at most 20 MB together; "Open log as text file" in the app opens them |
 | History | `%LOCALAPPDATA%\EndpointToolbelt\history.log` | One line per action: time, user name, action, result with its run ID |
-| Engine and service logs | `%ProgramData%\Microsoft\IntuneManagementExtension\Logs\EndpointToolbelt.log` and `EndpointToolbeltService.log` | CMTrace format, 4 MB each with one rolled-over `.lo_` copy; SYSTEM and Administrators only. Intune's Collect diagnostics collects them |
+| Engine and service logs | `%ProgramData%\Microsoft\IntuneManagementExtension\Logs\EndpointToolbelt.log` and `EndpointToolbeltService.log` | CMTrace format, 4 MB each with one rolled-over `.lo_` copy; SYSTEM and Administrators only. Intune's Collect diagnostics collects them. Several runs can write at the same time: every line starts with its run ID in brackets, a run starts with "engine started" and ends with "Run ended", followed by its `EndpointToolbelt:SUMMARY` line |
 | Event log | Applications and Services Logs, `Endpoint Toolbelt` | One event per run start and end, and every refusal |
 
 The engine and service logs name the user who started a run (by SID) and the apps and results

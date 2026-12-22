@@ -97,6 +97,26 @@ public static class Mdm
     }
 
     /// <summary>
+    /// A machine on which Windows Hello for Business cannot apply: a virtual machine (the firmware's
+    /// manufacturer and product, as the system information shows them) or a multi-session host. An
+    /// unreadable value counts as a physical, single-session machine, so a failure is never hidden on a guess.
+    /// </summary>
+    public static bool NoWindowsHello(RunContext run)
+    {
+        try
+        {
+            var registry = run.Services.Registry;
+            const string bios = @"HARDWARE\DESCRIPTION\System\BIOS";
+            const string version = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+            return MdmSettingEvidence.IsVirtualMachine(MachineRegistry.AsText(registry.GetValue(bios, "SystemManufacturer")),
+                    MachineRegistry.AsText(registry.GetValue(bios, "SystemProductName")))
+                || MdmSettingEvidence.IsMultiSession(MachineRegistry.AsText(registry.GetValue(version, "EditionID")),
+                    MachineRegistry.AsText(registry.GetValue(version, "ProductName")));
+        }
+        catch (Exception) { return false; }
+    }
+
+    /// <summary>
     /// The Intune enrollment: exactly one key under HKLM\SOFTWARE\Microsoft\Enrollments with
     /// ProviderID "MS DM Server" and EnrollmentState 1. Never guess between several.
     /// </summary>

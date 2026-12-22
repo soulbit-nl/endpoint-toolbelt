@@ -21,6 +21,9 @@ internal static class AppStateEvidence
         var phase = removing ? "remove" : "install";
         string outcome;
         if (row.Verdict == "RETRY-HELPS") outcome = "failed";
+        // The IME marks the app as failed with a code that does not say whether a retry helps (such as a
+        // Store package that is not found): still a failure, with its code, never dropped.
+        else if (row.Verdict == "UNKNOWN" && row.ComplianceState == "Error" && HasCode(row)) outcome = "failed";
         else if (row.Verdict == "IN-PROGRESS") outcome = "started";
         else if (row.DesiredState == "Present" && row.ComplianceState == "Detected" ||
                  row.DesiredState == "Absent" && row.ComplianceState == "Not detected")
@@ -51,6 +54,13 @@ internal static class AppStateEvidence
         }
         if (outcome == "failed") AddCode(item, row);
         return item;
+    }
+
+    private static bool HasCode(AppStateRow row)
+    {
+        var probe = new DiagnosisEvent();
+        AddCode(probe, row);
+        return probe.Parts.Count > 0 && probe.Parts[0].Value != "0x00000000";
     }
 
     /// <summary>The record's error code, when it is a well-formed 32-bit hex code, as a part of the event.</summary>

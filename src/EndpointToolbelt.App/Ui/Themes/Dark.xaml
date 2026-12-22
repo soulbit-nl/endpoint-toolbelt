@@ -43,13 +43,14 @@
     <SolidColorBrush x:Key="HelperSoft" Color="#6E6E6E" />
     <SolidColorBrush x:Key="HelperMark" Color="#1A1A1A" />
     <SolidColorBrush x:Key="HelperGlass" Color="#FFFFFF" />
-    <!-- The For IT tiles' icons, one colour each (blue, violet, pink, cyan, indigo, orchid): never green, amber or red, which stay for results; each at least 3:1 against SurfaceBackground (a test measures it). -->
+    <!-- The For IT tiles' icons, one colour each (blue, violet, pink, cyan, indigo, orchid, magenta): never green, amber or red, which stay for results; each at least 3:1 against SurfaceBackground (a test measures it). -->
     <SolidColorBrush x:Key="TileIconApps" Color="#6CA8FF" />
     <SolidColorBrush x:Key="TileIconSignIn" Color="#B39DFF" />
     <SolidColorBrush x:Key="TileIconMicrosoft365" Color="#F28FC6" />
     <SolidColorBrush x:Key="TileIconWindows" Color="#5CC8E0" />
     <SolidColorBrush x:Key="TileIconDefender" Color="#8C9EFF" />
     <SolidColorBrush x:Key="TileIconNetwork" Color="#D9A6FF" />
+    <SolidColorBrush x:Key="TileIconLogs" Color="#F08AE6" />
     <!-- The treemap of Analyze disk space: one colour per folder below the top (blue, orange, green, violet, pink, cyan, amber, orchid), mixed into the card so the text on a tile stays readable (a test measures it). -->
     <SolidColorBrush x:Key="DiskMap1" Color="#6CA8FF" />
     <SolidColorBrush x:Key="DiskMap2" Color="#FF914D" />

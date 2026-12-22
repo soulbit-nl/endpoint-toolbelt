@@ -161,9 +161,9 @@ public class ConnectionCheckTests
 
         Assert.Equal("Next · None needed.", Line(c.Ticket, "Next"));
         Assert.Equal("0|local-0a1b2c3d|all-answered", c.History);
-        Assert.EndsWith("Check Microsoft connections: all services answered (0, reference local-0a1b2c3d)", c.HistoryShown);
+        Assert.EndsWith("Check Microsoft connections: all services answered (exit code 0, run ID local-0a1b2c3d)", c.HistoryShown);
         Assert.Equal(HealthStatus.Pass, c.Home.Status);
-        Assert.Equal("manage.microsoft.com answered (HTTP " + status + ")", c.Home.Detail);
+        Assert.Equal("manage.microsoft.com answered (HTTP " + status + ": it is reachable)", c.Home.Detail);
     }
 
     [Fact]
@@ -576,10 +576,10 @@ public class ConnectionCheckTests
     {
         Assert.Equal("2026-10-15 14:02 +02:00  Check Microsoft connections: all required endpoints reachable (0)", RunWords.HistoryLine("2026-10-15 14:02:11 +02:00;user;ConnTest;0"));
         // An older line keeps its words.
-        Assert.EndsWith("all connections reachable (0, reference local-00000001)", RunWords.HistoryLine("2026-11-12 11:00:00 +01:00;user;ConnTest;0|local-00000001|all-reachable"));
-        Assert.EndsWith("Outlook on the web not reachable (0, reference local-00000004)", RunWords.HistoryLine("2026-11-12 11:00:00 +01:00;user;ConnTest;0|local-00000004|outlook-not-reachable"));
+        Assert.EndsWith("all connections reachable (exit code 0, run ID local-00000001)", RunWords.HistoryLine("2026-11-12 11:00:00 +01:00;user;ConnTest;0|local-00000001|all-reachable"));
+        Assert.EndsWith("Outlook on the web not reachable (exit code 0, run ID local-00000004)", RunWords.HistoryLine("2026-11-12 11:00:00 +01:00;user;ConnTest;0|local-00000004|outlook-not-reachable"));
         var b = RunWords.HistoryLine("2026-11-12 11:00:00 +01:00;user;ConnTest;0|local-00000002|captive-portal");
-        Assert.EndsWith("the network's sign-in page answered instead (0, reference local-00000002)", b);
+        Assert.EndsWith("the network's sign-in page answered instead (exit code 0, run ID local-00000002)", b);
         Assert.Equal("2026-11-12 11:00 +01:00  Check Microsoft connections: 0|local-00000003|later-word", RunWords.HistoryLine("2026-11-12 11:00:00 +01:00;user;ConnTest;0|local-00000003|later-word"));
     }
 

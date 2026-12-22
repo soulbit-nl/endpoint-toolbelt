@@ -9,14 +9,14 @@ using Xunit;
 namespace EndpointToolbelt.Tests;
 
 /// <summary>
-/// For IT's six tiles each have an icon in a colour of their own: never a result colour (green, amber,
+/// For IT's seven tiles each have an icon in a colour of their own: never a result colour (green, amber,
 /// red), at least 3:1 against the tile in the light and the dark theme, and the system's text colour in
 /// high contrast. The colour only adds to the tile's name; nothing is said by colour alone. Home's
 /// tiles and Choose a problem's rows use the colour of the For IT group their problem belongs to.
 /// </summary>
 public class TileColourTests
 {
-    internal static readonly string[] Keys = { "TileIconApps", "TileIconSignIn", "TileIconMicrosoft365", "TileIconWindows", "TileIconDefender", "TileIconNetwork" };
+    internal static readonly string[] Keys = { "TileIconApps", "TileIconSignIn", "TileIconMicrosoft365", "TileIconWindows", "TileIconDefender", "TileIconNetwork", "TileIconLogs" };
 
     private static readonly XNamespace X = "http://schemas.microsoft.com/winfx/2006/xaml";
 

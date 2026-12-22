@@ -825,7 +825,7 @@ public class RunGateTests
         Assert.True(state.Occupied);
         Assert.False(state.CanMoveAside);
         Assert.Equal(ButtonBlock.WindowBusy, state.Why(AppButton.Compliance));
-        Assert.Null(state.WhyText(AppButton.Compliance));
+        Assert.Equal(ButtonRules.WindowBusyText, state.WhyText(AppButton.Compliance));
         Assert.True(state.IsEnabled(AppButton.CheckDefender));
         // Two changes never run at once, beside the window's work or not.
         Assert.Equal(ButtonBlock.Conflict, state.Why(AppButton.SyncClock));
